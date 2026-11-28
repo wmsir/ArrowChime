@@ -1,10 +1,12 @@
 /**
- * 跨端通用 Canvas 2D 渲染引擎（同时兼容浏览器 HTML5 Canvas 与微信小程序 Canvas 2D！）
+ * 跨端通用 Canvas 2D 渲染引擎 v2.0（同时兼容浏览器 HTML5 Canvas 与微信小程序 Canvas 2D！）
  * 特性：
- *  - 零 window/document 依赖，宿主只需调用 setViewport(cssW, cssH, dpr)
- *  - 弧长参数化折线切片（丝滑列车轨道式抽离动画）
- *  - 四大机关矢量徽章、射线预览、提示流光
- *  - 新增：快速连点音符粒子（♪ ♫ ♬）与和声律动光晕波纹！
+ *  - 5 大精致画纸主题（原版纯白 / 暖纸墨韵 / 深夜蓝图 / 江南青瓷 / 暮樱晚霞）
+ *  - 极淡剪影底纹点阵（全图清空过程中依然赏心悦目）
+ *  - 开局箭阵丝滑展开入场动画 + 弧长参数化折线切片抽离
+ *  - 五大机关矢量徽章（金钥/锁门/冰封/炸弹/双子 + 全新 🔔 铃音箭）
+ *  - 反转模式悬停实时方向预览、拨弦扫箭发光丝带、弦光尾迹、高对比度浮字描边
+ *  - 音律乐章柔和节拍脉冲光环 + 疾速连点声波涟漪与音符粒子
  */
 
 import { getDirection, getHead, getRayCells } from './solver.js';
@@ -13,12 +15,13 @@ export const THEMES = {
   classic: {
     id: 'classic',
     name: '原版纯白',
+    isDark: false,
     bg: '#FFFFFF',
-    dot: 'rgba(15, 23, 42, 0.045)',
+    dot: 'rgba(15, 23, 42, 0.055)',
     normal: '#2B303A',
     normalHover: '#111827',
     blue: '#2D85F5',
-    blueGlow: 'rgba(45, 133, 245, 0.22)',
+    blueGlow: 'rgba(45, 133, 245, 0.24)',
     blockedFlash: '#EF4444',
     blockerFlash: '#F97316',
     hintGlow: '#10B981',
@@ -29,18 +32,22 @@ export const THEMES = {
     iceShell: 'rgba(56, 189, 248, 0.34)',
     bomb: '#DC2626',
     twin: '#7C3AED',
-    twinTether: 'rgba(124, 58, 237, 0.32)',
+    twinTether: 'rgba(124, 58, 237, 0.34)',
+    chime: '#CA8A04',
+    chimeGlow: 'rgba(234, 179, 8, 0.36)',
     badgeBg: '#FFFFFF',
+    strumColor: 'rgba(45, 133, 245, 0.55)',
   },
   paper: {
     id: 'paper',
     name: '暖纸墨韵',
+    isDark: false,
     bg: '#FAF6EE',
-    dot: 'rgba(68, 64, 60, 0.06)',
+    dot: 'rgba(68, 64, 60, 0.07)',
     normal: '#292524',
     normalHover: '#0C0A09',
     blue: '#2563EB',
-    blueGlow: 'rgba(37, 99, 235, 0.2)',
+    blueGlow: 'rgba(37, 99, 235, 0.22)',
     blockedFlash: '#DC2626',
     blockerFlash: '#EA580C',
     hintGlow: '#059669',
@@ -52,17 +59,73 @@ export const THEMES = {
     bomb: '#B91C1C',
     twin: '#6D28D9',
     twinTether: 'rgba(109, 40, 217, 0.32)',
+    chime: '#B45309',
+    chimeGlow: 'rgba(217, 119, 6, 0.34)',
     badgeBg: '#FAF6EE',
+    strumColor: 'rgba(180, 83, 9, 0.52)',
+  },
+  jade: {
+    id: 'jade',
+    name: '江南青瓷',
+    isDark: false,
+    bg: '#F2F9F6',
+    dot: 'rgba(15, 118, 110, 0.08)',
+    normal: '#1E3A3A',
+    normalHover: '#0F2929',
+    blue: '#0284C7',
+    blueGlow: 'rgba(2, 132, 199, 0.26)',
+    blockedFlash: '#E11D48',
+    blockerFlash: '#EA580C',
+    hintGlow: '#059669',
+    sightline: 'rgba(13, 148, 136, 0.28)',
+    key: '#D97706',
+    lock: '#92400E',
+    ice: '#0891B2',
+    iceShell: 'rgba(34, 211, 238, 0.32)',
+    bomb: '#DC2626',
+    twin: '#7C3AED',
+    twinTether: 'rgba(124, 58, 237, 0.32)',
+    chime: '#D97706',
+    chimeGlow: 'rgba(245, 158, 11, 0.36)',
+    badgeBg: '#F2F9F6',
+    strumColor: 'rgba(13, 148, 136, 0.55)',
+  },
+  sakura: {
+    id: 'sakura',
+    name: '暮樱晚霞',
+    isDark: false,
+    bg: '#FFF6F8',
+    dot: 'rgba(190, 24, 93, 0.07)',
+    normal: '#3B2838',
+    normalHover: '#1F111E',
+    blue: '#2563EB',
+    blueGlow: 'rgba(37, 99, 235, 0.24)',
+    blockedFlash: '#E11D48',
+    blockerFlash: '#F97316',
+    hintGlow: '#059669',
+    sightline: 'rgba(219, 39, 119, 0.24)',
+    key: '#D97706',
+    lock: '#92400E',
+    ice: '#0284C7',
+    iceShell: 'rgba(56, 189, 248, 0.32)',
+    bomb: '#DC2626',
+    twin: '#9333EA',
+    twinTether: 'rgba(147, 51, 234, 0.34)',
+    chime: '#D97706',
+    chimeGlow: 'rgba(245, 158, 11, 0.38)',
+    badgeBg: '#FFF6F8',
+    strumColor: 'rgba(236, 72, 153, 0.52)',
   },
   blueprint: {
     id: 'blueprint',
     name: '深夜蓝图',
+    isDark: true,
     bg: '#0F172A',
     dot: 'rgba(148, 163, 184, 0.14)',
     normal: '#E2E8F0',
     normalHover: '#FFFFFF',
     blue: '#38BDF8',
-    blueGlow: 'rgba(56, 189, 248, 0.35)',
+    blueGlow: 'rgba(56, 189, 248, 0.38)',
     blockedFlash: '#FB7185',
     blockerFlash: '#FB923C',
     hintGlow: '#34D399',
@@ -70,12 +133,25 @@ export const THEMES = {
     key: '#FBBF24',
     lock: '#F59E0B',
     ice: '#67E8F9',
-    iceShell: 'rgba(103, 232, 249, 0.3)',
+    iceShell: 'rgba(103, 232, 249, 0.32)',
     bomb: '#F87171',
     twin: '#A78BFA',
     twinTether: 'rgba(167, 139, 250, 0.42)',
+    chime: '#FDE047',
+    chimeGlow: 'rgba(250, 204, 21, 0.48)',
     badgeBg: '#0F172A',
+    strumColor: 'rgba(56, 189, 248, 0.65)',
   },
+};
+
+const DARK_TEXT_REMAP = {
+  '#0284C7': '#7DD3FC',
+  '#D97706': '#FDE047',
+  '#7C3AED': '#C4B5FD',
+  '#DC2626': '#FCA5A5',
+  '#059669': '#6EE7B7',
+  '#CA8A04': '#FDE047',
+  '#2563EB': '#93C5FD',
 };
 
 export function sampleArrowTrack(cells, dx, dy, s) {
@@ -159,7 +235,6 @@ export class BoardRenderer {
     this.shakeTime = duration;
   }
 
-  /** 宿主显式注入画布逻辑宽高与 DPR（浏览器与小程序通用） */
   setViewport(cssWidth, cssHeight, dpr = 1, boardW = 19, boardH = 17) {
     this.dpr = Math.min(dpr || 1, 2.5);
     this.cssWidth = Math.max(240, Math.floor(cssWidth));
@@ -184,7 +259,7 @@ export class BoardRenderer {
     const totalW = boardW * this.cellSize;
     const totalH = boardH * this.cellSize;
     this.originX = (this.cssWidth - totalW) * 0.5 + this.panX;
-    this.originY = padTop + (availH - totalH) * 0.34 + this.panY;
+    this.originY = padTop + (availH - totalH) * 0.36 + this.panY;
   }
 
   resetCamera(boardW, boardH) {
@@ -208,11 +283,11 @@ export class BoardRenderer {
     ];
   }
 
-  /** 传入相对 Canvas 左上角的逻辑坐标 (localX, localY) 进行宽松线段命中判定 */
-  hitTestLocal(localX, localY, arrows) {
+  /** 传入相对 Canvas 左上角的逻辑坐标进行宽松线段命中判定 */
+  hitTestLocal(localX, localY, arrows, tolerance = 0.5) {
     const [gx, gy] = this.screenToGrid(localX, localY);
     let bestArrow = null;
-    let bestDist = 0.5; // 移动端友好触控容差
+    let bestDist = tolerance;
 
     for (const a of arrows) {
       if (a.state === 'exiting' || a.state === 'gone') continue;
@@ -248,18 +323,30 @@ export class BoardRenderer {
     ctx.fillStyle = theme.bg;
     ctx.fillRect(0, 0, this.cssWidth, this.cssHeight);
 
-    // 高速连点音律狂想时，画布底部浮现柔和的音律光晕
-    if (state.musicTier >= 2) {
-      const pulse = 0.045 + Math.sin(nowSec * 5.2) * 0.02 + (state.musicTier >= 3 ? 0.035 : 0);
+    // 音律狂想 / 和声 / 音律乐章节拍脉动光晕
+    const beatPulse = state.isConcert ? Math.max(0, 1 - (state.beatPhase || 0) * 2.8) : 0;
+    if (state.musicTier >= 2 || beatPulse > 0.05) {
+      const baseAlpha =
+        state.musicTier >= 3
+          ? 0.09 + Math.sin(nowSec * 5.2) * 0.025
+          : state.musicTier >= 2
+            ? 0.055 + Math.sin(nowSec * 4.5) * 0.02
+            : beatPulse * 0.06;
       const grad = ctx.createRadialGradient(
         this.cssWidth * 0.5,
-        this.cssHeight * 0.45,
-        this.cssWidth * 0.05,
+        this.cssHeight * 0.44,
+        this.cssWidth * 0.04,
         this.cssWidth * 0.5,
-        this.cssHeight * 0.45,
-        this.cssWidth * 0.65
+        this.cssHeight * 0.44,
+        this.cssWidth * 0.66
       );
-      grad.addColorStop(0, state.musicTier >= 3 ? `rgba(245, 158, 11, ${pulse})` : `rgba(59, 130, 246, ${pulse})`);
+      const glowRgba =
+        state.musicTier >= 3
+          ? `rgba(245, 158, 11, ${baseAlpha})`
+          : state.isConcert
+            ? `rgba(236, 72, 153, ${baseAlpha})`
+            : `rgba(59, 130, 246, ${baseAlpha})`;
+      grad.addColorStop(0, glowRgba);
       grad.addColorStop(1, 'rgba(59, 130, 246, 0)');
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, this.cssWidth, this.cssHeight);
@@ -274,15 +361,16 @@ export class BoardRenderer {
       ctx.translate(ox, oy);
     }
 
-    // 深夜蓝图主题微网格点
-    if (theme.id === 'blueprint' && state.maskGrid) {
+    // 全主题极淡剪影点阵底纹（清空过程中始终保留优雅剪影感！）
+    if (state.maskGrid) {
       ctx.fillStyle = theme.dot;
+      const dotR = theme.isDark ? 1.2 : 1.15;
       for (let y = 0; y < state.height; y++) {
         for (let x = 0; x < state.width; x++) {
           if (state.maskGrid[y * state.width + x]) {
             const [px, py] = this.gridToScreen(x, y);
             ctx.beginPath();
-            ctx.arc(px, py, 1.1, 0, Math.PI * 2);
+            ctx.arc(px, py, dotR, 0, Math.PI * 2);
             ctx.fill();
           }
         }
@@ -305,7 +393,7 @@ export class BoardRenderer {
     // 2. 双子 / 钥匙连接线
     this._drawSpecialLinks(ctx, activeArrows, state.hoveredId, nowSec, theme);
 
-    // 3. 按层级绘制箭头
+    // 3. 按层级绘制箭头（含优雅开局展开动效）
     const drawOrder = activeArrows.slice().sort((a, b) => {
       const rank = (x) => {
         if (x.state === 'exiting') return 5;
@@ -322,9 +410,34 @@ export class BoardRenderer {
       this._drawArrow(ctx, arrow, state, nowSec, theme);
     }
 
-    // 4. 特效层（撞击火花、光环、开锁光球、彩色音符、彩带）
-    this._drawEffects(ctx, state.effects);
+    // 4. 拨弦扫箭发光丝带（Swipe-to-Strum）
+    if (state.strumTrail && state.strumTrail.length >= 2) {
+      this._drawStrumTrail(ctx, state.strumTrail, theme);
+    }
 
+    // 5. 特效层（撞击火花、光环、开锁光球、彩色音符、彩带、高对比度浮字）
+    this._drawEffects(ctx, state.effects, theme);
+
+    ctx.restore();
+  }
+
+  _drawStrumTrail(ctx, trail, theme) {
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (let i = 1; i < trail.length; i++) {
+      const p0 = trail[i - 1];
+      const p1 = trail[i];
+      const alpha = Math.max(0, 1 - p1.age / 0.24) * 0.72;
+      if (alpha <= 0.02) continue;
+      ctx.strokeStyle = theme.strumColor;
+      ctx.globalAlpha = alpha;
+      ctx.lineWidth = Math.max(2, (1 - p1.age / 0.24) * 6.5);
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -358,7 +471,7 @@ export class BoardRenderer {
 
     ctx.save();
     ctx.strokeStyle = theme.hintGlow;
-    ctx.globalAlpha = 0.42 + Math.sin(nowSec * 6) * 0.18;
+    ctx.globalAlpha = 0.45 + Math.sin(nowSec * 6) * 0.18;
     ctx.lineWidth = Math.max(2, this.cellSize * 0.11);
     ctx.setLineDash([this.cellSize * 0.25, this.cellSize * 0.2]);
     ctx.lineDashOffset = -nowSec * this.cellSize * 2.2;
@@ -394,7 +507,7 @@ export class BoardRenderer {
       const [bx, by] = this.gridToScreen(midB[0], midB[1]);
 
       ctx.save();
-      ctx.strokeStyle = isTwin ? theme.twinTether : 'rgba(217, 119, 6, 0.36)';
+      ctx.strokeStyle = isTwin ? theme.twinTether : 'rgba(217, 119, 6, 0.42)';
       ctx.lineWidth = isHovered ? 2.2 : 1.3;
       ctx.setLineDash([5, 5]);
       ctx.lineDashOffset = -nowSec * 18;
@@ -444,6 +557,11 @@ export class BoardRenderer {
     } else if (arrow.kind === 'twin') {
       color = theme.twin;
       widthMul = 1.12;
+    } else if (arrow.kind === 'chime') {
+      color = theme.chime;
+      glowColor = theme.chimeGlow;
+      glowBlur = 7 + Math.sin(nowSec * 5) * 2.5;
+      widthMul = 1.16;
     }
 
     if (arrow.flashTimer > 0) {
@@ -459,7 +577,7 @@ export class BoardRenderer {
     } else if (isHovered && arrow.state === 'idle') {
       if (isReverseMode) {
         color = '#8B5CF6';
-        glowColor = 'rgba(139, 92, 246, 0.4)';
+        glowColor = 'rgba(139, 92, 246, 0.42)';
         glowBlur = 8;
         widthMul = 1.28;
       } else {
@@ -470,7 +588,7 @@ export class BoardRenderer {
       }
     }
 
-    return { color, glowColor, glowBlur, widthMul };
+    return { color, glowColor, glowBlur, widthMul, isHovered, isReverseMode };
   }
 
   _drawArrow(ctx, arrow, state, nowSec, theme) {
@@ -479,23 +597,46 @@ export class BoardRenderer {
     const [dx, dy] = getDirection(arrow);
     const u = arrow.slideOffset || 0;
     const baseStroke = Math.max(1.9, Math.min(3.5, this.cellSize * 0.145));
-    const { color, glowColor, glowBlur, widthMul } = this._resolveArrowStyle(arrow, state, nowSec, theme);
+    const { color, glowColor, glowBlur, widthMul, isHovered, isReverseMode } = this._resolveArrowStyle(
+      arrow,
+      state,
+      nowSec,
+      theme
+    );
     const strokeW = baseStroke * widthMul;
+
+    // 轻盈开局渐显入场（不阻挡任何点击）
+    let alpha = 1;
+    if (state.enterAge != null && state.enterAge < 0.34 && arrow.state === 'idle') {
+      const delay = (arrow.id % 12) * 0.012;
+      alpha = Math.max(0.15, Math.min(1, (state.enterAge - delay) / 0.18));
+    }
+    if (arrow.state === 'exiting' && arrow.exitProgress != null && arrow.exitProgress > 0.72) {
+      alpha = Math.max(0, 1 - (arrow.exitProgress - 0.72) / 0.28);
+    }
 
     const tipInset = 0.17;
     const lineEnd = Math.max(u + 0.05, u + L - tipInset);
     const pts = sliceArrowTrack(cells, dx, dy, u, lineEnd);
     const [headGx, headGy] = sampleArrowTrack(cells, dx, dy, u + L);
 
-    let alpha = 1;
-    if (arrow.state === 'exiting' && arrow.exitProgress != null && arrow.exitProgress > 0.72) {
-      alpha = Math.max(0, 1 - (arrow.exitProgress - 0.72) / 0.28);
-    }
-
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+
+    // 飞出弦光尾迹（Exiting sonic trail）
+    if (arrow.state === 'exiting' && u > 0.25) {
+      const trailStart = Math.max(0, u - 2.6);
+      const trailPts = sliceArrowTrack(cells, dx, dy, trailStart, u + 0.2);
+      ctx.save();
+      ctx.strokeStyle = arrow.exitTrailColor || color;
+      ctx.globalAlpha = alpha * 0.32;
+      ctx.lineWidth = strokeW * 1.9;
+      this._traceScreenPath(ctx, trailPts);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     if (arrow.kind === 'ice' && (arrow.iceCount || 0) > 0) {
       ctx.save();
@@ -536,6 +677,27 @@ export class BoardRenderer {
     ctx.closePath();
     ctx.fill();
 
+    // 反转模式下悬停实时预览尾部反转方向！
+    if (isReverseMode && isHovered && arrow.state === 'idle' && cells.length >= 2) {
+      const [t0x, t0y] = cells[0];
+      const [t1x, t1y] = cells[1];
+      const rdx = Math.sign(t0x - t1x);
+      const rdy = Math.sign(t0y - t1y);
+      const [tx, ty] = this.gridToScreen(t0x, t0y);
+      const rpx = -rdy;
+      const rpy = rdx;
+      ctx.save();
+      ctx.globalAlpha = 0.72;
+      ctx.fillStyle = '#A855F7';
+      ctx.beginPath();
+      ctx.moveTo(tx + rdx * tipLen * 1.05, ty + rdy * tipLen * 1.05);
+      ctx.lineTo(tx - rdx * backLen + rpx * wingHalf, ty - rdy * backLen + rpy * wingHalf);
+      ctx.lineTo(tx - rdx * backLen - rpx * wingHalf, ty - rdy * backLen - rpy * wingHalf);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
     ctx.shadowBlur = 0;
 
     if (arrow.state !== 'exiting') {
@@ -560,7 +722,8 @@ export class BoardRenderer {
     const isKey = arrow.kind === 'key';
     const isBomb = arrow.kind === 'bomb';
     const isTwin = arrow.kind === 'twin';
-    if (!isIce && !isLock && !isKey && !isBomb && !isTwin) return;
+    const isChime = arrow.kind === 'chime';
+    if (!isIce && !isLock && !isKey && !isBomb && !isTwin && !isChime) return;
 
     const midS = u + L * 0.42;
     const [mgx, mgy] = sampleArrowTrack(arrow.cells, dx, dy, midS);
@@ -589,7 +752,15 @@ export class BoardRenderer {
       return;
     }
 
-    ctx.fillStyle = isBomb ? '#DC2626' : isIce ? '#0284C7' : isKey ? '#F59E0B' : '#92400E';
+    ctx.fillStyle = isBomb
+      ? '#DC2626'
+      : isIce
+        ? '#0284C7'
+        : isChime
+          ? '#EAB308'
+          : isKey
+            ? '#F59E0B'
+            : '#92400E';
     ctx.strokeStyle = theme.badgeBg;
     ctx.lineWidth = 1.8;
     ctx.beginPath();
@@ -597,7 +768,7 @@ export class BoardRenderer {
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = '#FFFFFF';
+    ctx.fillStyle = isChime ? '#1E293B' : '#FFFFFF';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
@@ -605,6 +776,9 @@ export class BoardRenderer {
       const label = isIce ? String(arrow.iceCount) : String(arrow.bombFuse);
       ctx.font = `bold ${Math.round(r * 1.25)}px sans-serif`;
       ctx.fillText(label, bx, by + 0.5);
+    } else if (isChime) {
+      ctx.font = `bold ${Math.round(r * 1.32)}px sans-serif`;
+      ctx.fillText('♪', bx, by + 0.5);
     } else if (isKey) {
       ctx.strokeStyle = '#FFFFFF';
       ctx.lineWidth = 1.6;
@@ -630,7 +804,7 @@ export class BoardRenderer {
     ctx.restore();
   }
 
-  _drawEffects(ctx, effects) {
+  _drawEffects(ctx, effects, theme) {
     for (const fx of effects) {
       const t = fx.age / fx.life;
       if (t >= 1) continue;
@@ -641,7 +815,7 @@ export class BoardRenderer {
         const rad = this.cellSize * (0.18 + t * fx.maxRad);
         ctx.strokeStyle = fx.color;
         ctx.globalAlpha = (1 - t) * 0.85;
-        ctx.lineWidth = 2.4 * (1 - t * 0.5);
+        ctx.lineWidth = (fx.lineWidth || 2.4) * (1 - t * 0.5);
         ctx.beginPath();
         ctx.arc(sx, sy, rad, 0, Math.PI * 2);
         ctx.stroke();
@@ -653,14 +827,13 @@ export class BoardRenderer {
         ctx.arc(sx, sy, fx.size * (1 - t * 0.4), 0, Math.PI * 2);
         ctx.fill();
       } else if (fx.type === 'note') {
-        // 飘逸音符粒子（连点成曲专属视觉反馈！）
         const [sx, sy] = this.gridToScreen(fx.gx, fx.gy);
         const swayX = Math.sin(t * Math.PI * 2.5 + fx.phase) * 10;
-        const riseY = -t * (34 + fx.tier * 10);
+        const riseY = -t * (36 + fx.tier * 10);
         const scale = 0.85 + Math.sin(Math.min(1, t * 3) * Math.PI * 0.5) * (0.28 + fx.tier * 0.08);
         ctx.translate(sx + swayX, sy + riseY);
         ctx.scale(scale, scale);
-        ctx.globalAlpha = t < 0.7 ? 0.95 : (1 - t) / 0.3;
+        ctx.globalAlpha = t < 0.7 ? 0.96 : (1 - t) / 0.3;
         ctx.font = `bold ${15 + fx.tier * 2}px sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
@@ -689,12 +862,19 @@ export class BoardRenderer {
         ctx.fillRect(-fx.w * 0.5, -fx.h * 0.5, fx.w, fx.h);
       } else if (fx.type === 'float_text') {
         const [sx, sy] = this.gridToScreen(fx.gx, fx.gy);
+        const clampedX = Math.max(54, Math.min(this.cssWidth - 54, sx));
+        const drawY = sy - t * 26;
         ctx.font = 'bold 13px sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.globalAlpha = 1 - t;
-        ctx.fillStyle = fx.color;
-        ctx.fillText(fx.text, sx, sy - t * 24);
+        ctx.globalAlpha = t < 0.65 ? 0.98 : (1 - t) / 0.35;
+        // 高对比度背景描边，彻底修复深色主题与重叠箭阵下浮字难以辨认的问题
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = theme.isDark ? 'rgba(15, 23, 42, 0.92)' : 'rgba(255, 255, 255, 0.92)';
+        ctx.strokeText(fx.text, clampedX, drawY);
+        ctx.fillStyle = theme.isDark ? DARK_TEXT_REMAP[fx.color] || fx.color : fx.color;
+        ctx.fillText(fx.text, clampedX, drawY);
       }
 
       ctx.restore();

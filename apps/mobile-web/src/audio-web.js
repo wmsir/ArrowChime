@@ -1,9 +1,10 @@
 /**
- * 《箭弦清音 · ArrowChime》高品质 Web Audio 多音色零版权合成器
+ * 《箭弦清音 · ArrowChime》高品质 Web Audio 多音色零版权合成器 v2.0
  * 内置：
- *  - 动态压缩器 + 温暖双抽头立体声混响总线（高速连点 8 次/秒也不破音！）
- *  - 6 种乐器物理包络音色：竖琴(harp) / 古筝(guzheng) / 钢琴(piano) / 八音盒(musicbox) / 钟琴(chime) / 拇指琴(kalimba)
- *  - 速度响应双声部伴奏和弦、八度泛音与轻快律动
+ *  - 动态压缩器 + 温暖双抽头立体声混响总线 + 立体声声像定位 (StereoPannerNode)
+ *  - 预分配可复用噪声缓冲（杜绝高速拨弦扫箭时的 GC 抖动）
+ *  - 9 种乐器物理包络音色：竖琴(harp) / 古筝(guzheng) / 钢琴(piano) / 八音盒(musicbox) / 钟琴(chime) / 拇指琴(kalimba) / 琵琶(pipa) / 钢片琴(celesta) / 羽管键琴(harpsichord)
+ *  - 铃音共鸣声波、和弦共鸣齐飞、撤回轻拨、通关音乐盒回放引擎 (playRecital)
  */
 
 export class WebAudioMusicEngine {
@@ -11,8 +12,11 @@ export class WebAudioMusicEngine {
     this.ctx = null;
     this.masterGain = null;
     this.reverbInput = null;
+    this.dryBus = null;
+    this.noiseBuffer = null;
     this.muted = false;
     this._iosUnlocked = false;
+    this._recitalTimers = [];
   }
 
   /** iOS Safari / WKWebView 需在首次 touchstart 内同步播放静音 1-sample 缓冲解锁音频 */
@@ -31,6 +35,7 @@ export class WebAudioMusicEngine {
 
   setMuted(muted) {
     this.muted = Boolean(muted);
+    if (this.muted) this.stopRecital();
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 0.9, this.ctx.currentTime, 0.02);
     }
@@ -62,7 +67,7 @@ export class WebAudioMusicEngine {
     this.masterGain = ctx.createGain();
     this.masterGain.gain.setValueAtTime(this.muted ? 0 : 0.9, ctx.currentTime);
 
-    // 柔和双抽头厅堂混响延迟总线（极低 CPU 消耗，音色瞬间有空气感！）
+    // 柔和双抽头厅堂混响延迟总线
     this.reverbInput = ctx.createGain();
     const d1 = ctx.createDelay(0.4);
     const d2 = ctx.createDelay(0.4);
@@ -71,10 +76,10 @@ export class WebAudioMusicEngine {
 
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(2500, ctx.currentTime);
+    lp.frequency.setValueAtTime(2600, ctx.currentTime);
 
     const fb = ctx.createGain();
-    fb.gain.setValueAtTime(0.22, ctx.currentTime);
+    fb.gain.setValueAtTime(0.23, ctx.currentTime);
 
     const wetGain = ctx.createGain();
     wetGain.gain.setValueAtTime(0.26, ctx.currentTime);
@@ -90,34 +95,60 @@ export class WebAudioMusicEngine {
     comp.connect(this.masterGain);
     this.masterGain.connect(ctx.destination);
     this.dryBus = comp;
+
+    // 预生成 0.35s 复用噪声缓冲，消除高频连击/拨弦时的 GC 分配
+    const len = Math.floor(ctx.sampleRate * 0.35);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.sin((i / len) * Math.PI);
+    }
+    this.noiseBuffer = buf;
+  }
+
+  _routeOutput(ctx, node, pan = 0) {
+    if (Math.abs(pan) > 0.03 && typeof ctx.createStereoPanner === 'function') {
+      const panner = ctx.createStereoPanner();
+      panner.pan.setValueAtTime(Math.max(-0.75, Math.min(0.75, pan)), ctx.currentTime);
+      node.connect(panner);
+      panner.connect(this.dryBus);
+      panner.connect(this.reverbInput);
+    } else {
+      node.connect(this.dryBus);
+      node.connect(this.reverbInput);
+    }
   }
 
   /** 按音色演奏单个音符 */
-  _playTimbreNote(ctx, freq, startTime, timbre, volume = 0.16, duration = 0.55) {
+  _playTimbreNote(ctx, freq, startTime, timbre, volume = 0.16, duration = 0.55, pan = 0) {
     const out = ctx.createGain();
     out.gain.setValueAtTime(0.0001, startTime);
 
-    if (timbre === 'guzheng') {
-      // 古筝拨弦：清亮锯齿波+三角波经低通快速滑落 + 微微滑音起音
+    if (timbre === 'guzheng' || timbre === 'pipa') {
+      const isPipa = timbre === 'pipa';
       const osc = ctx.createOscillator();
       const osc2 = ctx.createOscillator();
       osc.type = 'sawtooth';
-      osc2.type = 'triangle';
-      osc.frequency.setValueAtTime(freq * 0.992, startTime);
-      osc.frequency.exponentialRampToValueAtTime(freq, startTime + 0.025);
-      osc2.frequency.setValueAtTime(freq * 2, startTime);
+      osc2.type = isPipa ? 'square' : 'triangle';
+      osc.frequency.setValueAtTime(freq * (isPipa ? 1.008 : 0.992), startTime);
+      osc.frequency.exponentialRampToValueAtTime(freq, startTime + (isPipa ? 0.014 : 0.025));
+      osc2.frequency.setValueAtTime(freq * (isPipa ? 2.0 : 2.0), startTime);
 
       const lp = ctx.createBiquadFilter();
       lp.type = 'lowpass';
-      lp.Q.setValueAtTime(2.6, startTime);
-      lp.frequency.setValueAtTime(Math.min(6200, freq * 7.5), startTime);
-      lp.frequency.exponentialRampToValueAtTime(Math.max(420, freq * 1.4), startTime + duration * 0.85);
+      lp.Q.setValueAtTime(isPipa ? 3.4 : 2.6, startTime);
+      lp.frequency.setValueAtTime(Math.min(7200, freq * (isPipa ? 9.0 : 7.5)), startTime);
+      lp.frequency.exponentialRampToValueAtTime(
+        Math.max(400, freq * (isPipa ? 1.25 : 1.4)),
+        startTime + duration * (isPipa ? 0.6 : 0.85)
+      );
 
       const g2 = ctx.createGain();
-      g2.gain.setValueAtTime(0.22, startTime);
+      g2.gain.setValueAtTime(isPipa ? 0.14 : 0.22, startTime);
+      g2.gain.exponentialRampToValueAtTime(0.004, startTime + duration * 0.45);
 
-      out.gain.linearRampToValueAtTime(volume * 0.9, startTime + 0.006);
-      out.gain.exponentialRampToValueAtTime(0.0008, startTime + duration * 1.25);
+      out.gain.linearRampToValueAtTime(volume * 0.9, startTime + 0.005);
+      out.gain.exponentialRampToValueAtTime(0.0008, startTime + duration * (isPipa ? 0.95 : 1.25));
 
       osc.connect(lp);
       osc2.connect(g2);
@@ -127,8 +158,36 @@ export class WebAudioMusicEngine {
       osc2.start(startTime);
       osc.stop(startTime + duration * 1.3);
       osc2.stop(startTime + duration * 1.3);
+    } else if (timbre === 'harpsichord') {
+      // 巴洛克羽管键琴：清脆颗粒拨弦泛音
+      const osc1 = ctx.createOscillator();
+      const osc2 = ctx.createOscillator();
+      osc1.type = 'sawtooth';
+      osc2.type = 'triangle';
+      osc1.frequency.setValueAtTime(freq, startTime);
+      osc2.frequency.setValueAtTime(freq * 2, startTime);
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'lowpass';
+      bp.Q.setValueAtTime(1.8, startTime);
+      bp.frequency.setValueAtTime(Math.min(6800, freq * 8.5), startTime);
+      bp.frequency.exponentialRampToValueAtTime(Math.max(550, freq * 1.8), startTime + duration * 0.5);
+
+      const g2 = ctx.createGain();
+      g2.gain.setValueAtTime(0.28, startTime);
+
+      out.gain.linearRampToValueAtTime(volume * 0.82, startTime + 0.003);
+      out.gain.exponentialRampToValueAtTime(0.0008, startTime + duration * 0.88);
+
+      osc1.connect(bp);
+      osc2.connect(g2);
+      g2.connect(bp);
+      bp.connect(out);
+      osc1.start(startTime);
+      osc2.start(startTime);
+      osc1.stop(startTime + duration * 0.95);
+      osc2.stop(startTime + duration * 0.95);
     } else if (timbre === 'piano') {
-      // 温暖立式钢琴：基音 + 二次/三次泛音 + 轻脆琴槌起音
       const osc1 = ctx.createOscillator();
       const osc2 = ctx.createOscillator();
       const osc3 = ctx.createOscillator();
@@ -161,31 +220,31 @@ export class WebAudioMusicEngine {
       osc1.stop(startTime + duration * 1.4);
       osc2.stop(startTime + duration * 1.4);
       osc3.stop(startTime + duration * 1.4);
-    } else if (timbre === 'musicbox' || timbre === 'chime') {
-      // 星空八音盒 / 璀璨钟琴：晶莹高次泛音
+    } else if (timbre === 'musicbox' || timbre === 'chime' || timbre === 'celesta') {
       const osc1 = ctx.createOscillator();
       const osc2 = ctx.createOscillator();
       osc1.type = 'sine';
       osc2.type = 'sine';
       osc1.frequency.setValueAtTime(freq, startTime);
-      osc2.frequency.setValueAtTime(freq * (timbre === 'musicbox' ? 3.01 : 2.756), startTime);
+      const ratio = timbre === 'celesta' ? 4.0 : timbre === 'musicbox' ? 3.01 : 2.756;
+      osc2.frequency.setValueAtTime(freq * ratio, startTime);
 
       const g2 = ctx.createGain();
-      g2.gain.setValueAtTime(timbre === 'musicbox' ? 0.16 : 0.2, startTime);
-      g2.gain.exponentialRampToValueAtTime(0.002, startTime + duration * 0.65);
+      g2.gain.setValueAtTime(timbre === 'celesta' ? 0.14 : timbre === 'musicbox' ? 0.16 : 0.2, startTime);
+      g2.gain.exponentialRampToValueAtTime(0.002, startTime + duration * 0.6);
 
       out.gain.linearRampToValueAtTime(volume * 0.95, startTime + 0.004);
-      out.gain.exponentialRampToValueAtTime(0.0008, startTime + duration * 1.5);
+      out.gain.exponentialRampToValueAtTime(0.0008, startTime + duration * (timbre === 'celesta' ? 1.65 : 1.5));
 
       osc1.connect(out);
       osc2.connect(g2);
       g2.connect(out);
       osc1.start(startTime);
       osc2.start(startTime);
-      osc1.stop(startTime + duration * 1.55);
-      osc2.stop(startTime + duration * 1.55);
+      osc1.stop(startTime + duration * 1.7);
+      osc2.stop(startTime + duration * 1.7);
     } else {
-      // 竖琴(harp) / 拇指琴(kalimba)：清润柔和泛音
+      // 竖琴(harp) / 拇指琴(kalimba)
       const osc1 = ctx.createOscillator();
       const osc2 = ctx.createOscillator();
       osc1.type = 'sine';
@@ -209,52 +268,93 @@ export class WebAudioMusicEngine {
       osc2.stop(startTime + duration * 1.3);
     }
 
-    out.connect(this.dryBus);
-    out.connect(this.reverbInput);
+    this._routeOutput(ctx, out, pan);
   }
 
-  /** 演奏连点成曲的旋律事件（主音 + 速度触发的和弦伴奏 + 泛音 + 轻快律动） */
+  /** 演奏连点成曲的旋律事件 */
   playMelodyNote(evt, isBlue = false) {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
+    const pan = evt.pan || 0;
 
     const mainVol = isBlue ? 0.22 : 0.16 + evt.tier * 0.015;
     const mainDur = evt.tier >= 2 ? 0.62 : 0.45;
-    this._playTimbreNote(ctx, evt.melodyHz, now, evt.timbre, mainVol, mainDur);
+    this._playTimbreNote(ctx, evt.melodyHz, now, evt.timbre, mainVol, mainDur, pan);
 
-    // 速度达标时织入左手低音与温暖和弦伴奏！
     if (evt.harmonyHz && evt.harmonyHz.length > 0) {
       evt.harmonyHz.forEach((hz, idx) => {
         const padVol = idx === 0 ? 0.09 : 0.055;
-        this._playTimbreNote(ctx, hz, now + idx * 0.014, 'harp', padVol, 0.78);
+        this._playTimbreNote(ctx, hz, now + idx * 0.014, 'harp', padVol, 0.78, pan * 0.4);
       });
     }
 
-    // 音律狂想模式叠加晶莹高八度星光音
     if (evt.sparkleHz) {
-      this._playTimbreNote(ctx, evt.sparkleHz, now + 0.025, 'musicbox', 0.075, 0.5);
+      this._playTimbreNote(ctx, evt.sparkleHz, now + 0.025, 'musicbox', 0.075, 0.5, -pan * 0.5);
     }
 
-    // 柔和律动击拍
     if (evt.pulsePerc) {
       this._playSoftPulse(ctx, now, evt.tier >= 3 ? 0.07 : 0.04);
     }
 
-    // 轻盈滑出风声
-    this._playWhoosh(ctx, now, isBlue ? 0.1 : 0.04, isBlue ? 0.22 : 0.095, 760, isBlue ? 2400 : 1650);
+    this._playWhoosh(ctx, now, isBlue ? 0.095 : 0.036, isBlue ? 0.2 : 0.09, 760, isBlue ? 2400 : 1650);
   }
 
-  /** 曲目试听（选歌面板一键试听 4 音和声） */
+  /** 曲目试听（选歌面板一键试听 5 音乐句） */
   playSongPreview(song) {
     const ctx = this.ensureContext();
     if (!ctx || !song) return;
     const now = ctx.currentTime;
-    const sample = song.algorithmic ? [72, 76, 79, 84] : song.melody.slice(0, 4);
+    const sample = song.algorithmic ? [72, 76, 79, 84, 79] : song.melody.slice(0, 5);
     sample.forEach((midi, i) => {
       const hz = 440 * Math.pow(2, (midi - 69) / 12);
-      this._playTimbreNote(ctx, hz, now + i * 0.13, song.timbre, 0.15, 0.55);
+      this._playTimbreNote(ctx, hz, now + i * 0.135, song.timbre, 0.15, 0.55, (i - 2) * 0.18);
     });
+  }
+
+  /** 通关后回放本局所奏乐曲（音乐盒连奏安可！） */
+  playRecital(recital, onProgress = null, onDone = null) {
+    this.stopRecital();
+    const ctx = this.ensureContext();
+    if (!ctx || !recital || !recital.notes || recital.notes.length === 0) {
+      onDone?.();
+      return false;
+    }
+
+    const stepMs = Math.max(125, Math.min(240, Math.round((60000 / (recital.bpm || 100)) * 0.36)));
+    const notes = recital.notes;
+
+    notes.forEach((n, idx) => {
+      const id = setTimeout(() => {
+        const c = this.ensureContext();
+        if (!c) return;
+        const now = c.currentTime;
+        this._playTimbreNote(c, n.melodyHz, now, n.timbre || recital.timbre, 0.16, 0.56, n.pan || 0);
+        if (n.harmonyHz && n.harmonyHz.length > 0 && idx % 2 === 0) {
+          n.harmonyHz.forEach((hz, hi) => {
+            this._playTimbreNote(c, hz, now + hi * 0.015, 'harp', hi === 0 ? 0.075 : 0.045, 0.72, 0);
+          });
+        }
+        if (n.sparkleHz) {
+          this._playTimbreNote(c, n.sparkleHz, now + 0.02, 'celesta', 0.06, 0.45, -(n.pan || 0) * 0.5);
+        }
+        onProgress?.(idx + 1, notes.length);
+      }, idx * stepMs);
+      this._recitalTimers.push(id);
+    });
+
+    const endId = setTimeout(() => {
+      this._recitalTimers = [];
+      onDone?.();
+    }, notes.length * stepMs + 420);
+    this._recitalTimers.push(endId);
+    return true;
+  }
+
+  stopRecital() {
+    while (this._recitalTimers.length > 0) {
+      clearTimeout(this._recitalTimers.pop());
+    }
   }
 
   _playSoftPulse(ctx, startTime, vol) {
@@ -272,15 +372,9 @@ export class WebAudioMusicEngine {
   }
 
   _playWhoosh(ctx, startTime, vol, dur, fStart, fEnd) {
-    const sampleRate = ctx.sampleRate;
-    const len = Math.floor(sampleRate * dur);
-    const buf = ctx.createBuffer(1, len, sampleRate);
-    const data = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.sin((i / len) * Math.PI);
-    }
+    if (!this.noiseBuffer) return;
     const src = ctx.createBufferSource();
-    src.buffer = buf;
+    src.buffer = this.noiseBuffer;
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
@@ -296,6 +390,34 @@ export class WebAudioMusicEngine {
     filter.connect(g);
     g.connect(this.dryBus);
     src.start(startTime);
+    src.stop(startTime + Math.min(dur, 0.34));
+  }
+
+  playChimeWave() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [587.33, 739.99, 880, 1174.66, 1479.98].forEach((f, i) => {
+      this._playTimbreNote(ctx, f, now + i * 0.045, 'celesta', 0.13, 0.65, (i - 2) * 0.25);
+    });
+  }
+
+  playChordBurst() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [523.25, 659.25, 783.99, 1046.5, 1318.51].forEach((f, i) => {
+      this._playTimbreNote(ctx, f, now + i * 0.035, 'harp', 0.14, 0.72, (i - 2) * 0.28);
+    });
+  }
+
+  playUndo() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [659.25, 523.25].forEach((f, i) => {
+      this._playTimbreNote(ctx, f, now + i * 0.055, 'harp', 0.11, 0.24);
+    });
   }
 
   playBlocked() {
@@ -392,7 +514,7 @@ export class WebAudioMusicEngine {
     if (!ctx) return;
     const now = ctx.currentTime;
     [523.25, 659.25, 783.99, 987.77, 1046.5, 1318.51].forEach((f, i) => {
-      this._playTimbreNote(ctx, f, now + i * 0.065, 'harp', 0.14, 0.65);
+      this._playTimbreNote(ctx, f, now + i * 0.065, 'harp', 0.14, 0.65, (i - 2.5) * 0.18);
     });
   }
 

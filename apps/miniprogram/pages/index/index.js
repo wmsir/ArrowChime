@@ -1,6 +1,6 @@
 /**
- * 《箭弦清音 · ArrowChime》微信小程序主页面逻辑
- * 与手游版 100% 共享 core/ 引擎、1000 关固定种子棋盘与 6 首零版权连点曲库！
+ * 《箭弦清音 · ArrowChime》微信小程序主页面逻辑 v2.0
+ * 与手游版 100% 共享 core/ 引擎：6 大模式、拨弦扫箭、共鸣齐飞、撤回、10 首名曲、5 大主题与通关回放！
  */
 
 import { ArrowChimeEngine } from '../../core/engine.js';
@@ -13,16 +13,10 @@ import {
   REALMS,
 } from '../../core/levels.js';
 import { ENSEMBLE_LABELS, SONGS } from '../../core/melodies.js';
+import { SHAPES } from '../../core/shapes.js';
 import { MiniProgramAudioEngine } from '../../utils/mp-audio.js';
 
 const STORAGE_KEY = 'arrowchime_mp_save_v1';
-
-const SHAPE_ICONS = {
-  heart: '♥', diamond: '♦', star: '★', cat: '🐱', crown: '♛',
-  butterfly: '🦋', lightning: '⚡', rocket: '🚀', hourglass: '⏳',
-  infinity: '∞', clover: '🍀', master_heart: '💖', shield: '🛡',
-  tree: '🎄', trophy: '🏆', bear: '🐻',
-};
 
 Page({
   data: {
@@ -31,6 +25,7 @@ Page({
       { id: 'classic', label: '解救蓝箭' },
       { id: 'clear_all', label: '全图清空' },
       { id: 'twist', label: '机关奇遇' },
+      { id: 'concert', label: '乐章' },
       { id: 'daily', label: '每日' },
       { id: 'rush', label: '限时' },
     ],
@@ -44,6 +39,11 @@ Page({
       fingerprint: '687859',
       clearedCount: 0,
       reverseCharges: 2,
+      undoCharges: 2,
+      canUndo: false,
+      harmonyCharge: 0,
+      chordReady: false,
+      isPannedOrZoomed: false,
       zoomPercent: 100,
       showSightlines: false,
       toolMode: 'normal',
@@ -81,16 +81,27 @@ Page({
     const sys = wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync();
     this.setData({ statusBarHeight: sys.statusBarHeight || 24 });
 
-    this._initMode = ['classic', 'clear_all', 'twist', 'daily', 'rush'].includes(query.mode)
-      ? query.mode
-      : 'classic';
+    const validModes = ['classic', 'clear_all', 'twist', 'concert', 'daily', 'rush'];
+    this._initMode = validModes.includes(query.mode) ? query.mode : 'classic';
+    this._hasExplicitLevel = Boolean(query.level);
     this._initLevelIdx = Math.max(0, (parseInt(query.level || '1', 10) || 1) - 1);
 
     this.audio = new MiniProgramAudioEngine();
-    this.touchState = { dragging: false, startX: 0, startY: 0, panStartX: 0, panStartY: 0, pinchDist: 0, pinchZoom: 1 };
+    this.touchState = {
+      dragging: false,
+      strumming: false,
+      movedBeyondTap: false,
+      startX: 0,
+      startY: 0,
+      panStartX: 0,
+      panStartY: 0,
+      pinchDist: 0,
+      pinchZoom: 1,
+    };
     this.canvasRect = { left: 0, top: 0, width: 340, height: 420 };
     this._running = false;
     this._lastTs = Date.now();
+    this._lastRushText = '';
     this._toastTimer = null;
 
     this.engine = new ArrowChimeEngine({
@@ -135,6 +146,7 @@ Page({
 
   onUnload() {
     this._running = false;
+    this.audio?.stopRecital();
   },
 
   _initCanvas() {
@@ -153,7 +165,10 @@ Page({
         this.canvasNode = canvas;
         this.canvasRect = { left: info.left, top: info.top, width: info.width, height: info.height };
         this.engine.attachCanvas(canvas, ctx, info.width, info.height, dpr);
-        this.engine.startLevel(this._initMode, this._initLevelIdx);
+        const startIdx = this._hasExplicitLevel
+          ? this._initLevelIdx
+          : this.engine.getSavedLevelIdx(this._initMode);
+        this.engine.startLevel(this._initMode, startIdx);
 
         this._running = true;
         this._lastTs = Date.now();
@@ -163,8 +178,13 @@ Page({
           const dt = Math.min(0.05, Math.max(0.001, (now - this._lastTs) / 1000));
           this._lastTs = now;
           this.engine.step(dt, now / 1000);
+          // 节流刷新限时文本（仅在 0.1s 变化时 setData，彻底杜绝 60fps 桥接卡顿！）
           if (this.engine.mode === 'rush' && this.engine.state.status === 'playing') {
-            this.setData({ rushTimeText: `${Math.max(0, this.engine.rushTimeLeft).toFixed(1)}秒` });
+            const nextTxt = `${Math.max(0, this.engine.rushTimeLeft).toFixed(1)}秒`;
+            if (nextTxt !== this._lastRushText) {
+              this._lastRushText = nextTxt;
+              this.setData({ rushTimeText: nextTxt });
+            }
           }
           canvas.requestAnimationFrame(tick);
         };
@@ -178,26 +198,33 @@ Page({
       levelMetaText = `📅 ${snap.spec.name} · 难度 ${snap.spec.difficulty.toFixed(1)}`;
     } else if (snap.mode === 'rush') {
       levelMetaText = `⚡ ${snap.spec.name} · 积分 ${snap.rushScore}`;
+    } else if (snap.mode === 'concert') {
+      levelMetaText = `🎼 第 ${snap.spec.num} 乐章 · ${snap.spec.name}`;
     } else {
       const nLbl = snap.spec.num <= CAMPAIGN_LEVEL_COUNT ? `第 ${snap.spec.num} 关` : `无尽第 ${snap.spec.num} 关`;
       levelMetaText = `${nLbl} · ${snap.spec.name} · 难度 ${snap.spec.difficulty.toFixed(1)}`;
     }
 
     const statsMetaText =
-      snap.mode === 'clear_all' || snap.bonusClearing
-        ? `剩余 ${snap.remainingArrows}/${snap.totalArrows} · 步数 ${snap.moves}`
-        : `步数 ${snap.moves} · 最优 ${snap.parMoves}`;
+      snap.mode === 'concert'
+        ? `剩余 ${snap.remainingArrows}/${snap.totalArrows} · 乐分 ${snap.concertScore}`
+        : snap.objective === 'clear_all'
+          ? `剩余 ${snap.remainingArrows}/${snap.totalArrows} · 步数 ${snap.moves}`
+          : `步数 ${snap.moves} · 最优 ${snap.parMoves}`;
 
     let subBannerText = '';
-    if (snap.toolMode === 'reverse') subBannerText = '🔄 反转模式：点击任意箭头翻转首尾方向！';
+    if (snap.toolMode === 'reverse') subBannerText = '🔄 安全反转模式：点击任意箭头翻转首尾方向（自动防死锁）！';
     else if (snap.spec && snap.spec.desc) subBannerText = snap.spec.desc;
-    else if (snap.bonusClearing) subBannerText = '✨ 蓝箭已脱困！继续连点演奏清空全部箭头！';
+    else if (snap.bonusClearing) subBannerText = '✨ 蓝箭已脱困！滑动拨弦扫箭清空全部箭头！';
+
+    const rushTxt = `${Math.max(0, snap.rushTimeLeft).toFixed(1)}秒`;
+    this._lastRushText = rushTxt;
 
     this.setData({
       hud: snap,
       levelMetaText,
       statsMetaText,
-      rushTimeText: `${Math.max(0, snap.rushTimeLeft).toFixed(1)}秒`,
+      rushTimeText: rushTxt,
       musicTierLabel: ENSEMBLE_LABELS[snap.musicTier] || '清音独奏',
       subBannerText,
       hasCampaign: getCampaignLength(snap.mode) > 0,
@@ -210,7 +237,7 @@ Page({
     this._toastTimer = setTimeout(() => this.setData({ toastText: '' }), duration);
   },
 
-  // === 微信触摸与双指缩放 ===
+  // === 微信触摸：点击 + 拨弦扫箭 + 缩放拖拽 + 双指缩放 ===
   onTouchStart(e) {
     const touches = e.touches || [];
     if (touches.length === 2) {
@@ -219,14 +246,18 @@ Page({
       this.touchState.pinchDist = Math.hypot(dx, dy);
       this.touchState.pinchZoom = this.engine.renderer.zoom;
       this.touchState.dragging = true;
+      this.touchState.strumming = false;
       return;
     }
     if (touches.length === 1) {
       this.touchState.dragging = false;
+      this.touchState.strumming = false;
+      this.touchState.movedBeyondTap = false;
       this.touchState.startX = touches[0].clientX;
       this.touchState.startY = touches[0].clientY;
       this.touchState.panStartX = this.engine.renderer.panX;
       this.touchState.panStartY = this.engine.renderer.panY;
+      this.engine.beginStrum();
     }
   },
 
@@ -240,21 +271,36 @@ Page({
       this.engine.setZoom(this.touchState.pinchZoom * (dist / this.touchState.pinchDist));
       return;
     }
-    if (touches.length === 1 && this.engine.renderer.zoom > 1.02) {
+    if (touches.length === 1) {
       const dx = touches[0].clientX - this.touchState.startX;
       const dy = touches[0].clientY - this.touchState.startY;
-      if (Math.hypot(dx, dy) > 8) {
+      const moveDist = Math.hypot(dx, dy);
+      if (moveDist > 12) this.touchState.movedBeyondTap = true;
+
+      if (this.engine.renderer.zoom > 1.02 && moveDist > 8) {
         this.touchState.dragging = true;
         this.engine.setPan(this.touchState.panStartX + dx, this.touchState.panStartY + dy);
+      } else if (moveDist > 12 && this.engine.renderer.zoom <= 1.02 && this.engine.state.toolMode !== 'reverse') {
+        this.touchState.strumming = true;
+        const lx = touches[0].clientX - this.canvasRect.left;
+        const ly = touches[0].clientY - this.canvasRect.top;
+        this.engine.sweepAtLocal(lx, ly);
       }
     }
   },
 
   onTouchEnd(e) {
     const wasDrag = this.touchState.dragging;
-    if ((e.touches || []).length === 0) this.touchState.dragging = false;
+    const wasStrum = this.touchState.strumming;
+    const movedFar = this.touchState.movedBeyondTap;
+    if ((e.touches || []).length === 0) {
+      this.touchState.dragging = false;
+      this.touchState.strumming = false;
+      this.touchState.movedBeyondTap = false;
+      this.engine.endStrum();
+    }
     const ch = (e.changedTouches || [])[0];
-    if (!wasDrag && ch) {
+    if (!wasDrag && !wasStrum && !movedFar && ch) {
       const lx = ch.clientX - this.canvasRect.left;
       const ly = ch.clientY - this.canvasRect.top;
       this.engine.tapAtLocal(lx, ly);
@@ -265,11 +311,15 @@ Page({
   onSwitchMode(e) {
     const mode = e.currentTarget.dataset.mode;
     this.onCloseModals();
-    this.engine.startLevel(mode, 0);
+    const resumeIdx = mode === 'daily' || mode === 'rush' ? 0 : this.engine.getSavedLevelIdx(mode);
+    this.engine.startLevel(mode, resumeIdx);
   },
   onHint() { this.engine.triggerHint(); },
   onSightlines() { this.engine.toggleSightlines(); },
   onReverse() { this.engine.toggleReverseMode(); },
+  onUndo() { this.engine.undo(); },
+  onChordBurst() { this.engine.triggerChordBurst(); },
+  onRecenter() { this.engine.resetCamera(); },
   onZoom() { this.engine.cycleZoom(); },
   onRestart() {
     this.onCloseModals();
@@ -288,15 +338,22 @@ Page({
   onCycleTheme() { this.engine.cycleTheme(); },
   onToggleMute() { this.engine.toggleMute(); },
   onVictoryNext() {
+    this.audio.stopRecital();
     this.setData({ victoryData: null });
-    if (this.engine.mode === 'daily') this.engine.startLevel('twist', 0);
+    if (this.engine.mode === 'daily') this.engine.startLevel('twist', this.engine.getSavedLevelIdx('twist'));
     else this.engine.startLevel(this.engine.mode, this.engine.levelIdx + 1);
   },
+  onPlayRecital() {
+    const rec = this.data.victoryData && this.data.victoryData.recital;
+    if (rec) this.audio.playRecital(rec);
+  },
   onKeepClearing() {
+    this.audio.stopRecital();
     this.setData({ victoryData: null });
     this.engine.continueBonusClearing();
   },
   onVictoryReplay() {
+    this.audio.stopRecital();
     this.setData({ victoryData: null });
     this.engine.startLevel(this.engine.mode, this.engine.levelIdx);
   },
@@ -317,6 +374,7 @@ Page({
     if (found) this.audio.playSongPreview(found);
   },
   onCloseModals() {
+    this.audio.stopRecital();
     this.setData({ showMusicModal: false, showLevelsModal: false, victoryData: null, gameOverData: null });
   },
   noop() {},
@@ -377,7 +435,7 @@ Page({
         idx: startIdx + i,
         num: sp.num,
         name: sp.name,
-        icon: SHAPE_ICONS[sp.shapeId] || '➔',
+        icon: SHAPES[sp.shapeId]?.icon || '➔',
         diffText: d.toFixed(1),
         diffCls,
         tag: sp.tag,
@@ -399,11 +457,10 @@ Page({
     });
   },
 
-  // === 微信原生同题分享（好友点开直接进入完全一致的同一关！） ===
   onShareAppMessage() {
     const snap = this.engine.getHudSnapshot();
     return {
-      title: `我在《箭弦清音》挑战第${snap.spec.num}关（难度${snap.spec.difficulty.toFixed(1)}·编号${snap.fingerprint}），连点成曲来PK！`,
+      title: `我在《箭弦清音》挑战第${snap.spec.num}关（难度${snap.spec.difficulty.toFixed(1)}·编号${snap.fingerprint}），拨弦连点来PK！`,
       path: `/pages/index/index?mode=${snap.mode}&level=${snap.spec.num}`,
     };
   },

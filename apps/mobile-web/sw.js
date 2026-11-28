@@ -1,4 +1,4 @@
-const CACHE_NAME = 'arrowchime-v1.0.1';
+const CACHE_NAME = 'arrowchime-v2.0.0';
 const ASSETS = [
   './',
   './index.html',
@@ -26,24 +26,28 @@ self.addEventListener('install', (e) => {
 
 self.addEventListener('activate', (e) => {
   e.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
-    ).then(() => self.clients.claim())
+    caches
+      .keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
   );
 });
 
+/**
+ * Network-First with Cache Fallback:
+ * 在线优先拉取最新版本（确保 GitHub Pages 更新即时生效），离线自动回退至本地缓存！
+ */
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
   e.respondWith(
-    caches.match(e.request).then((cached) =>
-      cached ||
-      fetch(e.request).then((resp) => {
+    fetch(e.request)
+      .then((resp) => {
         if (resp && resp.status === 200 && resp.type === 'basic') {
           const clone = resp.clone();
           caches.open(CACHE_NAME).then((c) => c.put(e.request, clone));
         }
         return resp;
-      }).catch(() => cached)
-    )
+      })
+      .catch(() => caches.match(e.request))
   );
 });

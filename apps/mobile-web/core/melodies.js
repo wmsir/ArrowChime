@@ -1,19 +1,24 @@
 /**
- * 《箭弦清音 · ArrowChime》零版权交互式旋律引擎
+ * 《箭弦清音 · ArrowChime》零版权交互式旋律引擎 v2.0
  *
- * 精选 5 首全球公版经典名曲（已过版权保护期，零版权风险）+ 1 首 100% 算法即兴原创五声治愈曲：
- *  1. 卡农 · D大调清泉（帕赫贝尔 1680，公版）
- *  2. 茉莉花 · 江南古筝（中国传统民歌，公版）
- *  3. 致爱丽丝 · 灵动钢琴（贝多芬 1810，公版）
- *  4. 星空小星星 · 梦幻八音盒（莫扎特/法国民谣，公版）
- *  5. 欢乐颂 · 璀璨钟琴（贝多芬 1824，公版）
- *  6. 云端箭弦 · 算法即兴（原创和声马尔可夫作曲，每次快速连点都生成悦耳新乐句！）
+ * 精选 9 首全球公版经典名曲（作者逝世均超 130 年，零版权风险）+ 1 首 100% 算法即兴原创五声治愈曲：
+ *  1. 卡农 · D大调清泉（帕赫贝尔 1680，竖琴）
+ *  2. 茉莉花 · 江南古筝（中国传统民歌，古筝）
+ *  3. 致爱丽丝 · 灵动钢琴（贝多芬 1810，钢琴）
+ *  4. 星空小星星 · 梦幻八音盒（莫扎特变奏 1781，八音盒）
+ *  5. 欢乐颂 · 璀璨钟琴（贝多芬 1824，钟琴）
+ *  6. 云端箭弦 · 算法即兴曲（原创五声九和弦算法，拇指琴）
+ *  7. 春江花月夜 · 烟波琵琶（中国明清古曲，琵琶）
+ *  8. 绿袖子 · 凯尔特竖琴（英格兰古谣 1580，竖琴）
+ *  9. 天鹅湖 · 晶莹钢片琴（柴可夫斯基 1876，钢片琴）
+ * 10. 土耳其进行曲 · 跃动羽管键琴（莫扎特 1783，羽管键琴）
  *
  * 速度响应机制：
- *  - 慢速单点（间隔 > 1.1s）：清脆独奏单音，专注思考不吵闹
- *  - 流畅连点（2+ 连击 / 间隔 ≤ 1.1s）：推进曲目主旋律 + 飘出音符粒子
- *  - 高速连点（4+ 连击 且均速 ≤ 0.72s）：解锁【华彩和声】左手低音与三和弦伴奏！
- *  - 极速狂想（8+ 连击 且均速 ≤ 0.52s）：解锁【音律狂想】八度钟琴泛音 + 轻快律动 + 乐句光环！
+ *  - 慢速单点（间隔 > 1.15s）：清脆独奏单音，专注思考不吵闹
+ *  - 流畅连点（2+ 连击 / 间隔 ≤ 1.15s）：推进曲目主旋律 + 飘出音符粒子
+ *  - 高速连点（4+ 连击 且均速 ≤ 0.78s）：解锁【华彩和声】左手低音与三和弦伴奏！
+ *  - 极速狂想（8+ 连击 且均速 ≤ 0.56s）：解锁【音律狂想】八度泛音 + 轻快律动 + 声波涟漪！
+ *  - 新增：节拍共鸣窗判定（音律乐章模式）与本局演奏录谱（支持通关一键丝滑回放演奏！）
  */
 
 /** MIDI 音符号转赫兹频率（A4 = 69 -> 440Hz） */
@@ -25,18 +30,19 @@ export function midiToHz(midi) {
  * 每首曲目定义：
  *  - melody: MIDI 音符序列
  *  - chords: 按小节（每 chordSpan 个音符切换 1 组和弦）对应的伴奏低音与和弦音（MIDI 数组）
+ *  - bpm: 自然演奏节拍速度（供「音律乐章」节拍脉冲与通关演奏回放使用）
  */
 export const SONGS = [
   {
     id: 'canon',
     name: '卡农 · D大调清泉',
     shortName: '卡农清泉',
-    origin: '帕赫贝尔（1680 · 零版权公版）',
+    origin: '帕赫贝尔（1680 · 公版）',
     timbre: 'harp',
+    bpm: 96,
     accentColor: '#3B82F6',
     chordSpan: 4,
     melody: [
-      // 经典下行主题 + 分解卡农华彩
       78, 76, 74, 73, 71, 69, 71, 73,
       74, 73, 71, 69, 67, 66, 67, 64,
       62, 66, 69, 67, 66, 62, 66, 64,
@@ -59,12 +65,12 @@ export const SONGS = [
     id: 'jasmine',
     name: '茉莉花 · 江南古筝',
     shortName: '茉莉古筝',
-    origin: '中国传统民歌（零版权公版）',
+    origin: '中国传统民歌（公版）',
     timbre: 'guzheng',
+    bpm: 92,
     accentColor: '#10B981',
     chordSpan: 4,
     melody: [
-      // 好一朵美丽的茉莉花（C大调五声清雅版）
       76, 76, 79, 81, 84, 84, 81, 79,
       79, 81, 79, 76, 76, 79, 81, 84,
       84, 81, 79, 79, 81, 79, 79, 79,
@@ -88,8 +94,9 @@ export const SONGS = [
     id: 'elise',
     name: '致爱丽丝 · 灵动钢琴',
     shortName: '致爱丽丝',
-    origin: '贝多芬（1810 · 零版权公版）',
+    origin: '贝多芬（1810 · 公版）',
     timbre: 'piano',
+    bpm: 108,
     accentColor: '#8B5CF6',
     chordSpan: 6,
     melody: [
@@ -115,8 +122,9 @@ export const SONGS = [
     id: 'twinkle',
     name: '星空小星星 · 梦幻八音盒',
     shortName: '星空八音盒',
-    origin: '莫扎特变奏（1781 · 零版权公版）',
+    origin: '莫扎特变奏（1781 · 公版）',
     timbre: 'musicbox',
+    bpm: 104,
     accentColor: '#0EA5E9',
     chordSpan: 4,
     melody: [
@@ -142,8 +150,9 @@ export const SONGS = [
     id: 'ode',
     name: '欢乐颂 · 璀璨钟琴',
     shortName: '欢乐颂',
-    origin: '贝多芬（1824 · 零版权公版）',
+    origin: '贝多芬（1824 · 公版）',
     timbre: 'chime',
+    bpm: 112,
     accentColor: '#F59E0B',
     chordSpan: 4,
     melody: [
@@ -171,12 +180,12 @@ export const SONGS = [
     id: 'improv',
     name: '云端箭弦 · 算法即兴曲',
     shortName: '算法即兴',
-    origin: '原创五声和声算法（100% 原创零版权）',
+    origin: '原创五声和声算法（零版权）',
     timbre: 'kalimba',
+    bpm: 98,
     accentColor: '#EC4899',
     chordSpan: 4,
     algorithmic: true,
-    // C大调九和弦疗愈进行：Cmaj9 -> G6 -> Am7 -> Fmaj9 -> Em7 -> Am7 -> Dm9 -> G13
     chords: [
       [48, 55, 62], // Cmaj9
       [43, 50, 59], // G6
@@ -187,7 +196,6 @@ export const SONGS = [
       [50, 57, 64], // Dm9
       [43, 50, 57], // G13
     ],
-    // 每组和弦对应的安全悦耳高音五声池
     scalePools: [
       [72, 74, 76, 79, 84],
       [71, 74, 76, 79, 83],
@@ -197,6 +205,120 @@ export const SONGS = [
       [72, 76, 79, 81, 84],
       [74, 76, 79, 81, 86],
       [74, 76, 79, 83, 86],
+    ],
+  },
+  {
+    id: 'moonriver',
+    name: '春江花月夜 · 烟波琵琶',
+    shortName: '春江琵琶',
+    origin: '中国明清古曲（公版）',
+    timbre: 'pipa',
+    bpm: 90,
+    accentColor: '#14B8A6',
+    chordSpan: 4,
+    melody: [
+      76, 79, 81, 79, 76, 74, 72, 74,
+      76, 79, 81, 84, 81, 79, 76, 79,
+      81, 84, 86, 84, 81, 79, 81, 79,
+      76, 74, 72, 74, 76, 79, 76, 74,
+      72, 74, 76, 79, 76, 74, 72, 69,
+      67, 69, 72, 74, 76, 74, 72, 72,
+    ],
+    chords: [
+      [48, 55, 62], // Csus2
+      [45, 52, 60], // Am7
+      [53, 57, 64], // Fmaj7
+      [55, 60, 62], // Gsus4
+      [50, 57, 60], // Dm7
+      [52, 59, 62], // Em7
+      [55, 62, 67], // G5
+      [48, 55, 60], // C
+    ],
+  },
+  {
+    id: 'greensleeves',
+    name: '绿袖子 · 凯尔特竖琴',
+    shortName: '绿袖子',
+    origin: '英格兰古谣（1580 · 公版）',
+    timbre: 'harp',
+    bpm: 96,
+    accentColor: '#059669',
+    chordSpan: 4,
+    melody: [
+      69, 72, 74, 76, 77, 76, 74, 71,
+      67, 69, 71, 72, 69, 69, 68, 69,
+      71, 68, 64, 69, 72, 74, 76, 77,
+      76, 74, 71, 67, 69, 71, 72, 71,
+      69, 68, 66, 68, 69, 69, 79, 79,
+      78, 76, 74, 71, 67, 69, 71, 72,
+      69, 69, 68, 69, 71, 68, 64, 69,
+    ],
+    chords: [
+      [45, 52, 57], // Am
+      [43, 50, 55], // G
+      [41, 48, 53], // F
+      [40, 47, 52], // E
+      [48, 55, 60], // C
+      [43, 50, 55], // G
+      [45, 52, 57], // Am
+      [40, 47, 52], // E
+    ],
+  },
+  {
+    id: 'swanlake',
+    name: '天鹅湖 · 晶莹钢片琴',
+    shortName: '天鹅湖',
+    origin: '柴可夫斯基（1876 · 公版）',
+    timbre: 'celesta',
+    bpm: 100,
+    accentColor: '#6366F1',
+    chordSpan: 4,
+    melody: [
+      76, 69, 71, 72, 74, 76, 72, 76,
+      72, 76, 69, 72, 69, 65, 72, 69,
+      74, 72, 71, 76, 69, 71, 72, 74,
+      76, 72, 76, 72, 76, 69, 72, 69,
+      76, 77, 79, 81, 79, 77, 76, 74,
+      76, 77, 79, 76, 74, 72, 71, 69,
+    ],
+    chords: [
+      [45, 52, 57], // Am
+      [50, 57, 62], // Dm
+      [48, 55, 60], // C
+      [41, 48, 53], // F
+      [43, 50, 55], // G
+      [40, 47, 52], // E
+      [45, 52, 57], // Am
+      [40, 47, 52], // E
+    ],
+  },
+  {
+    id: 'turkish',
+    name: '土耳其进行曲 · 跃动键琴',
+    shortName: '土耳其进行曲',
+    origin: '莫扎特（1783 · 公版）',
+    timbre: 'harpsichord',
+    bpm: 124,
+    accentColor: '#F97316',
+    chordSpan: 4,
+    melody: [
+      71, 69, 68, 69, 72, 74, 72, 71,
+      72, 76, 77, 76, 75, 76, 83, 81,
+      80, 81, 83, 81, 80, 81, 84, 81,
+      84, 79, 81, 79, 77, 76, 71, 69,
+      68, 69, 72, 74, 72, 71, 72, 76,
+      77, 76, 75, 76, 83, 81, 80, 81,
+      84, 81, 79, 76, 74, 72, 71, 69,
+    ],
+    chords: [
+      [45, 52, 57], // Am
+      [45, 52, 57], // Am
+      [48, 55, 60], // C
+      [40, 47, 52], // E
+      [45, 52, 57], // Am
+      [41, 48, 53], // F
+      [40, 47, 52], // E
+      [45, 52, 57], // Am
     ],
   },
 ];
@@ -213,22 +335,25 @@ export const ENSEMBLE_LABELS = [
 
 /**
  * 速度感知旋律指挥官：
- * 每次成功飞出箭头时调用 nextEvent(nowSec, combo)，自动计算：
+ * 每次成功飞出箭头时调用 nextEvent(nowSec, combo, isBlue, options)，自动计算：
  *  - 当前演奏曲目与音色
  *  - 主音 MIDI / 频率
  *  - 根据连点手速自动生成的和弦伴奏音、八度泛音与律动脉冲
- *  - 视觉音符符号、颜色与当前合奏等级 (0..3)
+ *  - 节拍共鸣窗判定（音律乐章模式下精准踩点得 PERFECT！）
+ *  - 记录本局演奏的精简乐谱，支持通关后「一键回放本局演奏」！
  */
 export class MelodyDirector {
   constructor() {
     this.mode = 'auto'; // 'auto' | song.id
     this.songIndex = 0;
     this.noteCursor = 0;
-    this.recentTaps = []; // 最近 6 次有效点击时间戳（秒）
+    this.recentTaps = [];
     this.lastImprovNote = 76;
     this.improvState = 1337;
     this.ensembleTier = 0; // 0: 独奏, 1: 旋律, 2: 华彩和声, 3: 音律狂想
     this.tapsPerSec = 0;
+    this.recordedNotes = []; // 本局已演奏事件（供通关音乐盒回放）
+    this.beatPhase = 0;
   }
 
   getSongList() {
@@ -270,15 +395,19 @@ export class MelodyDirector {
     return { mode: this.mode, song: this.getCurrentSong() };
   }
 
-  /** 进入新关卡时自然轮换曲目（auto 模式下按关号确定性配曲） */
-  onLevelStart(levelNum = 1) {
-    if (this.mode === 'auto') {
+  /** 进入新关卡时自然轮换曲目（支持音律乐章指定曲目 forcedSongId） */
+  onLevelStart(levelNum = 1, forcedSongId = null) {
+    if (forcedSongId) {
+      const idx = SONGS.findIndex((s) => s.id === forcedSongId);
+      if (idx >= 0) this.songIndex = idx;
+    } else if (this.mode === 'auto') {
       this.songIndex = Math.max(0, (levelNum - 1) % SONGS.length);
     }
     this.noteCursor = 0;
     this.recentTaps = [];
     this.ensembleTier = 0;
     this.tapsPerSec = 0;
+    this.recordedNotes = [];
     this.improvState = (levelNum * 2654435761) >>> 0;
   }
 
@@ -288,7 +417,29 @@ export class MelodyDirector {
     this.tapsPerSec = 0;
   }
 
-  /** 轻量确定性随机数（用于算法即兴曲） */
+  /** 计算当前节拍相位 [0, 1) 与距最近节拍点的偏差 [0, 0.5] */
+  getBeatInfo(nowSec) {
+    const song = this.getCurrentSong();
+    const bpm = song.bpm || 100;
+    const beatDur = 60 / bpm;
+    const phase = ((nowSec % beatDur) + beatDur) % beatDur / beatDur;
+    const dist = Math.min(phase, 1 - phase); // 0 = 精准踩拍, 0.5 = 拍间正中
+    this.beatPhase = phase;
+    return { bpm, beatDur, phase, dist, onBeat: dist <= 0.24 };
+  }
+
+  getRecitalData() {
+    const song = this.getCurrentSong();
+    return {
+      songId: song.id,
+      songName: song.name,
+      shortName: song.shortName,
+      timbre: song.timbre,
+      bpm: song.bpm || 100,
+      notes: this.recordedNotes.slice(-48),
+    };
+  }
+
   _nextImprovRand() {
     let x = this.improvState | 0;
     x ^= x << 13;
@@ -299,14 +450,13 @@ export class MelodyDirector {
   }
 
   /** 根据点击速度与连击数返回本次演奏事件 */
-  nextEvent(nowSec, combo = 1, isBlue = false) {
+  nextEvent(nowSec, combo = 1, isBlue = false, options = {}) {
     const song = this.getCurrentSong();
 
     // 维护最近 6 次点击窗口，计算手速
     this.recentTaps.push(nowSec);
     if (this.recentTaps.length > 6) this.recentTaps.shift();
 
-    // 若停顿超过 2.6 秒，手速回落但乐句柔和重启
     const prevTap = this.recentTaps.length >= 2 ? this.recentTaps[this.recentTaps.length - 2] : nowSec - 9;
     const delta = nowSec - prevTap;
     if (delta > 2.6) {
@@ -329,10 +479,11 @@ export class MelodyDirector {
     } else if (combo >= 2 || delta <= 1.15) {
       tier = 1; // 旋律流淌
     }
-    if (isBlue) tier = Math.max(tier, 2);
+    if (isBlue || options.forceRich) tier = Math.max(tier, 2);
     this.ensembleTier = tier;
 
-    // 选取本次音符与对应和弦
+    const beatInfo = this.getBeatInfo(nowSec);
+
     const step = this.noteCursor++;
     const chordIdx = Math.floor(step / song.chordSpan) % song.chords.length;
     const chordMidi = song.chords[chordIdx];
@@ -341,18 +492,19 @@ export class MelodyDirector {
 
     let melodyMidi;
     if (song.algorithmic) {
-      // 原创和声马尔可夫即兴：每小节第 1 拍落在稳定和弦主音，其余音优先邻近级进，保证如行云流水般好听！
       const pool = song.scalePools[chordIdx];
       if (beatInBar === 0) {
         melodyMidi = pool[this._nextImprovRand() < 0.55 ? 0 : 2];
       } else {
-        // 偏向距离上一音符 <= 4 半音的丝滑级进
         const scored = pool.map((m) => ({
           m,
           dist: Math.abs(m - this.lastImprovNote),
         }));
         scored.sort((a, b) => a.dist - b.dist);
-        const pickIdx = this._nextImprovRand() < 0.72 ? Math.min(1, scored.length - 1) : Math.floor(this._nextImprovRand() * scored.length);
+        const pickIdx =
+          this._nextImprovRand() < 0.72
+            ? Math.min(1, scored.length - 1)
+            : Math.floor(this._nextImprovRand() * scored.length);
         melodyMidi = scored[pickIdx].m;
       }
       this.lastImprovNote = melodyMidi;
@@ -360,20 +512,18 @@ export class MelodyDirector {
       melodyMidi = song.melody[step % song.melody.length];
     }
 
-    // 依据合奏层次决定伴奏和弦与泛音
     const harmonyHz = [];
-    if (tier >= 2 && (beatInBar === 0 || beatInBar === 2 || isBlue)) {
+    if (tier >= 2 && (beatInBar % 2 === 0 || isBlue || options.forceRich)) {
       chordMidi.forEach((m) => harmonyHz.push(midiToHz(m)));
     } else if (tier === 1 && beatInBar === 0) {
-      // 流畅连点时每小节首拍加 1 个轻柔低音托底
       harmonyHz.push(midiToHz(chordMidi[0]));
     }
 
-    // 音律狂想模式叠加晶莹高八度泛音与轻快击拍
     const sparkleHz = tier >= 3 ? midiToHz(melodyMidi + 12) : null;
     const pulsePerc = tier >= 3 || (tier === 2 && beatInBar === 0);
+    const pan = typeof options.pan === 'number' ? Math.max(-0.7, Math.min(0.7, options.pan)) : 0;
 
-    return {
+    const evt = {
       songId: song.id,
       songName: song.name,
       shortName: song.shortName,
@@ -382,6 +532,7 @@ export class MelodyDirector {
       step,
       beatInBar,
       isPhrasePeak,
+      onBeat: beatInfo.onBeat,
       tier,
       tierLabel: ENSEMBLE_LABELS[tier],
       tapsPerSec: this.tapsPerSec,
@@ -390,8 +541,23 @@ export class MelodyDirector {
       harmonyHz,
       sparkleHz,
       pulsePerc,
+      pan,
       glyph: NOTE_GLYPHS[step % NOTE_GLYPHS.length],
       noteColor: tier >= 3 ? '#F59E0B' : NOTE_COLORS[step % NOTE_COLORS.length],
     };
+
+    // 记录供通关音乐盒回放（保留最多 64 音符）
+    if (this.recordedNotes.length < 64) {
+      this.recordedNotes.push({
+        melodyHz: evt.melodyHz,
+        harmonyHz: evt.harmonyHz.slice(),
+        sparkleHz: evt.sparkleHz,
+        timbre: evt.timbre,
+        tier: evt.tier,
+        pan: evt.pan,
+      });
+    }
+
+    return evt;
   }
 }

@@ -690,6 +690,26 @@ function injectTwists(arrows, width, height, twistConfig, rng, bombSlack = 4) {
     }
   }
 
+  // 5. Harmonic Chime arrows (铃音箭: frees with a sonic wave that melts ice -2 & extends bomb fuse +2!)
+  const chimeCount = twistConfig.chimes || 0;
+  if (chimeCount > 0) {
+    const chimeCands = clone
+      .filter((a) => !usedIds.has(a.id) && a.cells.length >= 3)
+      .sort((a, b) => (orderIndex.get(a.id) || 0) - (orderIndex.get(b.id) || 0) || a.id - b.id);
+    let chimesPlaced = 0;
+    for (const cand of chimeCands) {
+      if (chimesPlaced >= chimeCount) break;
+      const prev = { ...cand };
+      cand.kind = 'chime';
+      if (verifyPuzzle(clone, width, height).allClearable) {
+        usedIds.add(cand.id);
+        chimesPlaced++;
+      } else {
+        Object.assign(cand, prev);
+      }
+    }
+  }
+
   return clone;
 }
 

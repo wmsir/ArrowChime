@@ -9,6 +9,8 @@
   color: #1e293b;
 }
 .mp-shell.theme-paper { background: #ece5d8; color: #292524; }
+.mp-shell.theme-jade { background: #dff0ea; color: #134e4a; }
+.mp-shell.theme-sakura { background: #fcecf0; color: #3b2235; }
 .mp-shell.theme-blueprint { background: #070d19; color: #f1f5f9; }
 
 .mode-strip {
@@ -62,6 +64,8 @@
   margin-bottom: 12rpx;
 }
 .theme-paper .game-card { background: #faf6ee; }
+.theme-jade .game-card { background: #f2f9f6; }
+.theme-sakura .game-card { background: #fff6f8; }
 .theme-blueprint .game-card { background: #0f172a; }
 
 .card-banner {
@@ -72,6 +76,7 @@
 }
 .card-banner.mode-clear_all { background: linear-gradient(180deg, #3b82f6 0%, #2563eb 100%); }
 .card-banner.mode-twist { background: linear-gradient(180deg, #7c5cfa 0%, #6243e5 100%); }
+.card-banner.mode-concert { background: linear-gradient(180deg, #ec4899 0%, #db2777 100%); }
 .card-banner.mode-daily { background: linear-gradient(180deg, #0ea5e9 0%, #0284c7 100%); }
 .card-banner.mode-rush { background: linear-gradient(180deg, #f59e0b 0%, #d97706 100%); }
 
@@ -137,7 +142,42 @@
   color: #ffffff;
 }
 
-.music-row { display: flex; justify-content: center; padding: 4rpx 20rpx 0; }
+.music-row { display: flex; justify-content: center; align-items: center; gap: 10rpx; padding: 4rpx 20rpx 0; }
+.chord-burst-btn {
+  padding: 6rpx 18rpx;
+  border-radius: 999rpx;
+  background: linear-gradient(135deg, #f59e0b, #ec4899);
+  color: #ffffff;
+  font-size: 21rpx;
+  font-weight: 900;
+}
+.recenter-btn {
+  position: absolute;
+  top: 14rpx;
+  right: 18rpx;
+  padding: 6rpx 16rpx;
+  border-radius: 999rpx;
+  background: rgba(255, 255, 255, 0.9);
+  border: 2rpx solid #cbd5e1;
+  font-size: 20rpx;
+  font-weight: 800;
+  color: #1e293b;
+}
+.star-reason {
+  font-size: 21rpx;
+  font-weight: 700;
+  color: #2563eb;
+  margin-bottom: 10rpx;
+}
+.btn-recital {
+  padding: 20rpx;
+  border-radius: 20rpx;
+  font-size: 27rpx;
+  font-weight: 800;
+  text-align: center;
+  background: linear-gradient(135deg, #ec4899, #8b5cf6);
+  color: #ffffff;
+}
 .music-chip {
   display: flex;
   align-items: center;
@@ -199,11 +239,12 @@
 
 .tool-dock {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  padding: 12rpx 14rpx;
+  grid-template-columns: repeat(6, 1fr);
+  padding: 12rpx 10rpx;
   background: #f8fafc;
   border-top: 2rpx solid #e2e8f0;
 }
+.tool-btn.disabled { opacity: 0.4; }
 .theme-paper .tool-dock { background: #f3ede0; border-color: #e5dccb; }
 .theme-blueprint .tool-dock { background: #1e293b; border-color: #334155; }
 

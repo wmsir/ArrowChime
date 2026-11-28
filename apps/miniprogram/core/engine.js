@@ -1,6 +1,15 @@
 /**
- * 《箭弦清音 · ArrowChime》平台无关共享核心引擎
+ * 《箭弦清音 · ArrowChime》平台无关共享核心引擎 v2.0
  * 零 DOM / 零 wx API 依赖，手游版 (Mobile Web / PWA / Capacitor) 与微信小程序版 100% 共用！
+ *
+ * v2.0 新增核心玩法与完善：
+ *  - ✋ 拨弦扫箭 (sweepAtLocal)：100% 视角下滑动经过无遮挡箭头如拨古筝般连片扫飞，永不误触受阻箭！
+ *  - ✨ 和弦共鸣齐飞 (triggerChordBurst)：连击与铃音箭充能满 100%，一键同时扫飞 3 支自由箭并奏响华彩和弦！
+ *  - ⏪ 撤回一步 (undo)：每关 2 次战术撤回（还原棋盘状态，保留公平红心机制）
+ *  - 🛡️ 防死锁安全反转：反转前自动执行 DAG 可解性验证，杜绝反转卡死
+ *  - 🔔 第 5 种原创机关「铃音箭」：放飞时全体冰封 -2、炸弹引信 +2、共鸣充能 +25%
+ *  - 🎼 第 6 模式「音律乐章」+ 🛠️「自定义工坊试炼」+ 通关演奏回放数据
+ *  - 🏆 12 项生涯成就勋章、每日打卡连签、分模式断点续关记忆
  */
 
 import { BoardRenderer, sampleArrowTrack, THEMES } from './canvas-renderer.js';
@@ -8,22 +17,37 @@ import {
   buildLevel,
   CAMPAIGN_LEVEL_COUNT,
   getChapterSummary,
-  getLevelSpec,
   getTodayKey,
   MODE_INFO,
 } from './levels.js';
-import { MelodyDirector } from './melodies.js';
+import { MelodyDirector, SONGS } from './melodies.js';
 import {
   buildOccupancyGrid,
   checkArrowEscape,
   getDirection,
+  getFreeArrows,
   getHead,
   getOptimalHint,
-  isSelfBlocking,
+  validateReverseMove,
 } from './solver.js';
 
-export const THEME_ORDER = ['classic', 'paper', 'blueprint'];
+export const THEME_ORDER = ['classic', 'paper', 'jade', 'sakura', 'blueprint'];
 export const ZOOM_STEPS = [1, 1.35, 1.75];
+
+export const ACHIEVEMENTS = [
+  { id: 'first_clear', icon: '🌱', name: '初试清音', desc: '首次通关任意关卡' },
+  { id: 'arrows_100', icon: '🏹', name: '箭雨连珠', desc: '累计放飞 100 支箭头' },
+  { id: 'arrows_1000', icon: '🌟', name: '千箭齐发', desc: '累计放飞 1,000 支箭头' },
+  { id: 'combo_8', icon: '✨', name: '音律狂想家', desc: '触发最高阶【音律狂想】合奏' },
+  { id: 'combo_15', icon: '🔥', name: '疾风圣手', desc: '单局达成 15 连击' },
+  { id: 'strum_4', icon: '🎸', name: '拨弦圣手', desc: '单次划屏拨弦连续扫飞 4+ 支箭' },
+  { id: 'chord_burst', icon: '⚡', name: '和弦共振', desc: '释放一次「✨ 共鸣齐飞」' },
+  { id: 'perfect_5', icon: '⭐', name: '完美三星', desc: '累计获得 5 次满星 ★★★ 通关' },
+  { id: 'bomb_defuser', icon: '💣', name: '拆弹专家', desc: '累计成功放飞 10 支定时炸弹箭' },
+  { id: 'chime_master', icon: '🔔', name: '清音共鸣师', desc: '触发 5 次铃音箭治愈声波' },
+  { id: 'concert_s', icon: '🎼', name: '首席演奏家', desc: '在「音律乐章」获得 S 及以上评级' },
+  { id: 'daily_3', icon: '📅', name: '每日清音客', desc: '累计完成 3 天每日挑战' },
+];
 
 const DEFAULT_SAVE = {
   completed: {},
@@ -31,16 +55,48 @@ const DEFAULT_SAVE = {
   bestRush: 0,
   songMode: 'auto',
   muted: false,
+  lastLevelByMode: {
+    classic: 0,
+    clear_all: 0,
+    twist: 0,
+    concert: 0,
+  },
+  achievements: [],
+  stats: {
+    totalArrowsCleared: 0,
+    totalLevelsCleared: 0,
+    perfectThreeStars: 0,
+    maxComboEver: 0,
+    maxStrumEver: 0,
+    chordBurstsUsed: 0,
+    bombsDefused: 0,
+    chimesTriggered: 0,
+    dailyCompletedDates: [],
+    dailyStreak: 0,
+    songsPlayed: [],
+  },
 };
 
+function mergeSave(raw) {
+  const base = raw && typeof raw === 'object' ? raw : {};
+  return {
+    ...DEFAULT_SAVE,
+    ...base,
+    completed: { ...(base.completed || {}) },
+    lastLevelByMode: { ...DEFAULT_SAVE.lastLevelByMode, ...(base.lastLevelByMode || {}) },
+    achievements: Array.isArray(base.achievements) ? base.achievements.slice() : [],
+    stats: {
+      ...DEFAULT_SAVE.stats,
+      ...(base.stats || {}),
+      dailyCompletedDates: Array.isArray(base.stats?.dailyCompletedDates)
+        ? base.stats.dailyCompletedDates.slice()
+        : [],
+      songsPlayed: Array.isArray(base.stats?.songsPlayed) ? base.stats.songsPlayed.slice() : [],
+    },
+  };
+}
+
 export class ArrowChimeEngine {
-  /**
-   * @param {Object} adapters
-   * @param {Object} adapters.audio   - 平台音频驱动（playMelodyNote, playBlocked, playIceCrack, playKeyUnlock, playBombTick, playBombExplode, playReverse, playHint, playVictory, playGameOver）
-   * @param {Object} adapters.storage - { load(): obj|null, save(obj): void }
-   * @param {Object} adapters.haptic  - { light(), medium(), heavy(), success() }
-   * @param {Object} adapters.ui      - { onHud(snapshot), onToast(msg, ms), onVictory(data), onGameOver(data), onHeartBreak(idx) }
-   */
   constructor(adapters = {}) {
     this.audio = adapters.audio || {};
     this.storage = adapters.storage || { load: () => null, save: () => {} };
@@ -50,20 +106,21 @@ export class ArrowChimeEngine {
     this.renderer = new BoardRenderer(null, null);
     this.melody = new MelodyDirector();
 
-    this.save = { ...DEFAULT_SAVE, ...(this.storage.load() || {}) };
-    this.save.completed = this.save.completed || {};
+    this.save = mergeSave(this.storage.load());
     this.themeIdx = Math.max(0, THEME_ORDER.indexOf(this.save.theme || 'classic'));
     this.renderer.setTheme(THEME_ORDER[this.themeIdx]);
     this.melody.setSongMode(this.save.songMode || 'auto');
 
     this.mode = 'classic';
     this.levelIdx = 0;
+    this.customSpec = null;
     this.rushStage = 0;
     this.rushTimeLeft = 60;
     this.rushScore = 0;
     this.reviveUsed = false;
     this.sessionId = 0;
     this.nowSec = 0;
+    this._strumCountInGesture = 0;
 
     this.state = {
       width: 19,
@@ -72,6 +129,16 @@ export class ArrowChimeEngine {
       arrows: [],
       fingerprint: '687859',
       effects: [],
+      strumTrail: [],
+      undoStack: [],
+      undoCharges: 2,
+      harmonyCharge: 0,
+      chordReady: false,
+      enterAge: 0,
+      isConcert: false,
+      beatPhase: 0,
+      onBeatCount: 0,
+      concertScore: 0,
       status: 'playing',
       bonusClearing: false,
       lives: 3,
@@ -112,6 +179,10 @@ export class ArrowChimeEngine {
     } catch {}
   }
 
+  getSavedLevelIdx(mode) {
+    return Math.max(0, (this.save.lastLevelByMode?.[mode] || 0) | 0);
+  }
+
   _schedule(fn, ms) {
     const sid = this.sessionId;
     const id = setTimeout(() => {
@@ -126,6 +197,22 @@ export class ArrowChimeEngine {
     }
   }
 
+  _unlockAchievement(id) {
+    if (this.save.achievements.includes(id)) return;
+    const def = ACHIEVEMENTS.find((a) => a.id === id);
+    if (!def) return;
+    this.save.achievements.push(id);
+    this.persistSave();
+    this.ui.onToast?.(`🏆 解锁成就【${def.icon} ${def.name}】！`, 2600);
+  }
+
+  _recordSongPlayed(songId) {
+    if (!songId) return;
+    if (!this.save.stats.songsPlayed.includes(songId)) {
+      this.save.stats.songsPlayed.push(songId);
+    }
+  }
+
   startLevel(mode, idxOrSpec = 0, options = {}) {
     this.sessionId++;
     this._clearTimers();
@@ -136,8 +223,12 @@ export class ArrowChimeEngine {
       this.rushTimeLeft = 60.0;
       this.rushScore = 0;
     }
-    if (mode === 'classic' || mode === 'clear_all' || mode === 'twist') {
+    if (mode === 'classic' || mode === 'clear_all' || mode === 'twist' || mode === 'concert') {
       this.levelIdx = Math.max(0, idxOrSpec | 0);
+      this.save.lastLevelByMode[mode] = this.levelIdx;
+      this.persistSave();
+    } else if (mode === 'custom') {
+      this.customSpec = idxOrSpec && typeof idxOrSpec === 'object' ? idxOrSpec : this.customSpec || {};
     }
 
     const arg =
@@ -145,11 +236,13 @@ export class ArrowChimeEngine {
         ? getTodayKey()
         : mode === 'rush'
           ? this.rushStage
-          : this.levelIdx;
+          : mode === 'custom'
+            ? this.customSpec
+            : this.levelIdx;
 
     const built = buildLevel(mode, arg);
     this.reviveUsed = false;
-    this.melody.onLevelStart(built.spec.num);
+    this.melody.onLevelStart(built.spec.num, built.spec.forcedSongId || null);
 
     const runtimeArrows = built.arrows.map((a) => ({
       ...a,
@@ -158,6 +251,7 @@ export class ArrowChimeEngine {
       exitSpeed: 0,
       exitTarget: 0,
       exitProgress: 0,
+      exitTrailColor: null,
       bounceAge: 0,
       bounceDur: 0.28,
       bouncePeak: 0.24,
@@ -174,6 +268,16 @@ export class ArrowChimeEngine {
       arrows: runtimeArrows,
       fingerprint: built.fingerprint || '000000',
       effects: [],
+      strumTrail: [],
+      undoStack: [],
+      undoCharges: mode === 'rush' ? 1 : 2,
+      harmonyCharge: 0,
+      chordReady: false,
+      enterAge: 0,
+      isConcert: mode === 'concert',
+      beatPhase: 0,
+      onBeatCount: 0,
+      concertScore: 0,
       status: 'playing',
       bonusClearing: false,
       lives: 3,
@@ -188,7 +292,7 @@ export class ArrowChimeEngine {
       hintArrowId: null,
       showSightlines: this.state.showSightlines,
       toolMode: 'normal',
-      reverseCharges: built.spec.reverseCharges != null ? built.spec.reverseCharges : (mode === 'rush' ? 1 : 2),
+      reverseCharges: built.spec.reverseCharges != null ? built.spec.reverseCharges : mode === 'rush' ? 1 : 2,
       spec: built.spec,
       shape: built.shape,
       musicTier: 0,
@@ -199,17 +303,22 @@ export class ArrowChimeEngine {
     this.renderer.resetCamera(built.width, built.height);
     this.emitHud();
 
-    // 阶梯晋升/关主提示
     if (mode === 'classic' || mode === 'clear_all' || mode === 'twist') {
       const n = built.spec.num;
       if (n > 1 && n % 100 === 1) {
-        this.ui.onToast?.(`🏆 晋升新境界【${built.spec.realm.badge}${built.spec.realm.name}】！难度 ${built.spec.difficulty.toFixed(1)}`, 3200);
+        this.ui.onToast?.(
+          `🏆 晋升新境界【${built.spec.realm.badge}${built.spec.realm.name}】！难度 ${built.spec.difficulty.toFixed(1)}`,
+          3000
+        );
       } else if (n > 1 && n % 10 === 1) {
         const chap = getChapterSummary(mode, built.spec.chapter - 1);
-        this.ui.onToast?.(`🔥 踏入第 ${built.spec.chapter} 阶（${chap.range}关）！${chap.summary}`, 2800);
+        this.ui.onToast?.(`🔥 踏入第 ${built.spec.chapter} 阶（${chap.range}关）！${chap.summary}`, 2600);
       } else if (n % 10 === 0) {
-        this.ui.onToast?.(`👑 第 ${n} 关 · 十关大关主试炼（难度 ${built.spec.difficulty.toFixed(1)}）！`, 2500);
+        this.ui.onToast?.(`👑 第 ${n} 关 · 十关大关主试炼（难度 ${built.spec.difficulty.toFixed(1)}）！`, 2400);
       }
+    } else if (mode === 'concert') {
+      const song = this.melody.getCurrentSong();
+      this.ui.onToast?.(`🎼 第 ${built.spec.num} 乐章：《${song.name}》按住滑动可拨弦连奏！`, 2600);
     }
   }
 
@@ -217,18 +326,29 @@ export class ArrowChimeEngine {
     return this.state.arrows.filter((a) => a.state === 'idle' || a.state === 'bouncing');
   }
 
+  getCurrentObjective() {
+    if (this.state.bonusClearing) return 'clear_all';
+    if (this.mode === 'custom' && this.state.spec?.objective) {
+      return this.state.spec.objective;
+    }
+    return MODE_INFO[this.mode]?.objective || 'free_blue';
+  }
+
   getHudSnapshot() {
     const s = this.state;
     const song = this.melody.getCurrentSong();
     const remaining = this.getActiveArrows().length;
-    const clearedCount = Object.keys(this.save.completed).filter((k) => !k.startsWith('daily-')).length;
+    const clearedCount = Object.keys(this.save.completed).filter(
+      (k) => !k.startsWith('daily:') && !k.startsWith('custom:')
+    ).length;
 
     return {
       mode: this.mode,
-      modeInfo: MODE_INFO[this.mode],
+      modeInfo: MODE_INFO[this.mode] || MODE_INFO.classic,
       levelIdx: this.levelIdx,
       spec: s.spec,
       shape: s.shape,
+      objective: this.getCurrentObjective(),
       totalArrows: s.arrows.length,
       remainingArrows: remaining,
       fingerprint: s.fingerprint,
@@ -241,7 +361,15 @@ export class ArrowChimeEngine {
       showSightlines: s.showSightlines,
       toolMode: s.toolMode,
       reverseCharges: s.reverseCharges,
+      undoCharges: s.undoCharges,
+      canUndo: s.undoCharges > 0 && s.undoStack.length > 0 && s.status === 'playing',
+      harmonyCharge: Math.round(s.harmonyCharge),
+      chordReady: s.chordReady,
+      concertScore: s.concertScore,
+      onBeatCount: s.onBeatCount,
       zoomPercent: Math.round(this.renderer.zoom * 100),
+      isPannedOrZoomed:
+        this.renderer.zoom > 1.02 || Math.abs(this.renderer.panX) > 4 || Math.abs(this.renderer.panY) > 4,
       rushTimeLeft: this.rushTimeLeft,
       rushScore: this.rushScore,
       rushStage: this.rushStage,
@@ -249,16 +377,19 @@ export class ArrowChimeEngine {
       themeId: THEME_ORDER[this.themeIdx],
       themeName: THEMES[THEME_ORDER[this.themeIdx]].name,
       muted: Boolean(this.save.muted),
-      // 音乐状态
       songMode: this.melody.mode,
       songId: song.id,
       songName: song.name,
       songShortName: song.shortName,
       songOrigin: song.origin,
+      songBpm: song.bpm || 100,
       musicTier: s.musicTier,
       musicPulse: s.musicPulse,
       tapsPerSec: this.melody.tapsPerSec,
       lastMusicEvent: s.lastMusicEvent,
+      achievementsCount: this.save.achievements.length,
+      achievementsTotal: ACHIEVEMENTS.length,
+      stats: this.save.stats,
     };
   }
 
@@ -266,11 +397,78 @@ export class ArrowChimeEngine {
     this.ui.onHud?.(this.getHudSnapshot());
   }
 
+  _pushUndoSnapshot() {
+    const s = this.state;
+    const snap = {
+      moves: s.moves,
+      reverseCharges: s.reverseCharges,
+      harmonyCharge: s.harmonyCharge,
+      chordReady: s.chordReady,
+      concertScore: s.concertScore,
+      onBeatCount: s.onBeatCount,
+      arrows: s.arrows.map((a) => ({
+        id: a.id,
+        kind: a.kind,
+        pairId: a.pairId,
+        iceCount: a.iceCount || 0,
+        bombFuse: a.bombFuse || 0,
+        keyUnlocked: a.keyUnlocked,
+        state: a.state === 'exiting' || a.state === 'gone' ? 'gone' : 'idle',
+        cells: a.cells.map((c) => [c[0], c[1]]),
+      })),
+    };
+    s.undoStack.push(snap);
+    if (s.undoStack.length > 10) s.undoStack.shift();
+  }
+
   /** 点击棋盘局部坐标 (localX, localY) */
   tapAtLocal(localX, localY) {
     if (this.state.status !== 'playing') return;
     const hit = this.renderer.hitTestLocal(localX, localY, this.state.arrows);
     if (hit) this.handleArrowTap(hit);
+  }
+
+  /** 开始一次拨弦扫箭手势 */
+  beginStrum() {
+    this._strumCountInGesture = 0;
+  }
+
+  /**
+   * ✋ 拨弦扫箭（Swipe-to-Strum）：
+   * 在 100% 视角下按住滑过棋盘时调用，仅放飞当前畅通无阻的箭头，绝不误伤受阻箭头！
+   */
+  sweepAtLocal(localX, localY) {
+    const s = this.state;
+    if (s.status !== 'playing' || s.toolMode === 'reverse') return false;
+
+    s.strumTrail.push({ x: localX, y: localY, age: 0 });
+    if (s.strumTrail.length > 26) s.strumTrail.shift();
+
+    const hit = this.renderer.hitTestLocal(localX, localY, s.arrows, 0.44);
+    if (!hit || hit.state !== 'idle') return false;
+
+    const active = this.getActiveArrows();
+    const activeMap = new Map(active.map((a) => [a.id, a]));
+    const occ = buildOccupancyGrid(active, s.width, s.height);
+    const check = checkArrowEscape(hit, activeMap, occ, s.width, s.height);
+    if (!check.ok) return false;
+
+    this._strumCountInGesture++;
+    if (this._strumCountInGesture > this.save.stats.maxStrumEver) {
+      this.save.stats.maxStrumEver = this._strumCountInGesture;
+    }
+    this.launchArrowEscape(hit, activeMap, { isStrum: true });
+
+    if (this._strumCountInGesture === 4) {
+      const [hx, hy] = getHead(hit);
+      this.spawnFloatText(hx, hy, '🎸 拨弦连扫 ×4!', '#2563EB');
+      this._unlockAchievement('strum_4');
+    }
+    return true;
+  }
+
+  endStrum() {
+    this._strumCountInGesture = 0;
   }
 
   hoverAtLocal(localX, localY) {
@@ -306,7 +504,7 @@ export class ArrowChimeEngine {
       this.haptic.light?.();
       const mid = arrow.cells[Math.floor(arrow.cells.length / 2)];
       this.spawnFloatText(mid[0], mid[1], `❄️ 还需 ${arrow.iceCount} 步破冰`, '#0284C7');
-      this.ui.onToast?.(`❄️ 冰封箭：再放飞 ${arrow.iceCount} 支箭头即可自动解冻`);
+      this.ui.onToast?.(`❄️ 冰封箭：再放飞 ${arrow.iceCount} 支箭头即可解冻（不扣心）`);
     } else if (check.reason === 'locked') {
       arrow.flashTimer = 0.28;
       arrow.flashColor = '#F59E0B';
@@ -319,10 +517,14 @@ export class ArrowChimeEngine {
       this.haptic.light?.();
       const mid = arrow.cells[Math.floor(arrow.cells.length / 2)];
       this.spawnFloatText(mid[0], mid[1], '🔒 先放飞金钥箭!', '#D97706');
-      this.ui.onToast?.('🔑 请先放飞对应的金色钥匙箭来解锁！');
+      this.ui.onToast?.('🔑 请先放飞对应的金色钥匙箭来解锁（不扣心）！');
     } else if (check.reason === 'twin_blocked') {
       const partner = activeMap.get(check.twinId);
-      this.triggerBlockedBounce(partner || arrow, check, Boolean(partner));
+      if (partner && partner.state === 'idle') {
+        this.triggerBlockedBounce(partner, check, true);
+      } else {
+        this.triggerBlockedBounce(arrow, check, false);
+      }
       this.ui.onToast?.('🔗 双子箭必须两条路径同时畅通才能起飞！');
     } else {
       this.triggerBlockedBounce(arrow, check, false);
@@ -331,44 +533,59 @@ export class ArrowChimeEngine {
 
   applyReverseTool(arrow) {
     if (this.state.reverseCharges <= 0) return;
-    const reversedCells = arrow.cells.slice().reverse();
-    if (isSelfBlocking({ ...arrow, cells: reversedCells }, this.state.width, this.state.height)) {
-      arrow.flashTimer = 0.3;
+    const active = this.getActiveArrows();
+    const validation = validateReverseMove(active, arrow.id, this.state.width, this.state.height);
+    if (!validation.ok) {
+      arrow.flashTimer = 0.32;
       arrow.flashColor = '#EF4444';
       this.audio.playBlocked?.();
       this.haptic.medium?.();
-      this.ui.onToast?.('⚠️ 该箭头反转后会撞到自身，请换一支！');
+      this.ui.onToast?.(
+        validation.reason === 'self_block'
+          ? '⚠️ 该箭头反转后会撞到自身，请换一支！'
+          : '⚠️ 该箭头反转后会导致棋盘死锁，已保护未扣次数！'
+      );
       return;
     }
 
-    arrow.cells = reversedCells;
+    this._pushUndoSnapshot();
+    arrow.cells = arrow.cells.slice().reverse();
     this.state.reverseCharges--;
     this.state.toolMode = 'normal';
     this.audio.playReverse?.();
     this.haptic.medium?.();
 
     const [hx, hy] = getHead(arrow);
-    this.spawnRing(hx, hy, '#8B5CF6', 1.1);
+    this.spawnRing(hx, hy, '#8B5CF6', 1.15);
     this.spawnSparks(hx, hy, '#A78BFA', 10);
     this.spawnFloatText(hx, hy, '🔄 已反转!', '#7C3AED');
 
-    const active = this.getActiveArrows();
-    const activeMap = new Map(active.map((a) => [a.id, a]));
-    const occ = buildOccupancyGrid(active, this.state.width, this.state.height);
+    const activeAfter = this.getActiveArrows();
+    const activeMap = new Map(activeAfter.map((a) => [a.id, a]));
+    const occ = buildOccupancyGrid(activeAfter, this.state.width, this.state.height);
     const nowFree = checkArrowEscape(arrow, activeMap, occ, this.state.width, this.state.height).ok;
     this.ui.onToast?.(nowFree ? '🔄 反转成功！这条路径现在畅通无阻！' : '🔄 箭头方向已成功反转！');
     this.emitHud();
   }
 
-  launchArrowEscape(arrow, activeMap) {
+  launchArrowEscape(arrow, activeMap, options = {}) {
     const s = this.state;
     const now = this.nowSec;
+
+    if (!options.skipUndo) {
+      this._pushUndoSnapshot();
+    }
 
     if (now - s.lastEscapeTime <= 2.4) s.combo++;
     else s.combo = 1;
     s.lastEscapeTime = now;
     if (s.combo > s.maxCombo) s.maxCombo = s.combo;
-    s.moves++;
+    if (s.combo > this.save.stats.maxComboEver) {
+      this.save.stats.maxComboEver = s.combo;
+    }
+    if (!options.freeMove) {
+      s.moves++;
+    }
 
     const launching = [arrow];
     if (arrow.kind === 'twin' && arrow.pairId != null && activeMap.has(arrow.pairId)) {
@@ -377,18 +594,61 @@ export class ArrowChimeEngine {
     }
 
     let freedBlue = false;
+    let firedChime = false;
     for (const a of launching) {
       if (a.kind === 'blue') freedBlue = true;
+      if (a.kind === 'chime') firedChime = true;
+      if (a.kind === 'bomb') {
+        this.save.stats.bombsDefused++;
+        if (this.save.stats.bombsDefused >= 10) this._unlockAchievement('bomb_defuser');
+      }
     }
 
-    // 🎵 触发速度响应零版权旋律事件！
+    // 立体声声像位置 [-0.65, +0.65]：棋盘左侧偏左耳，右侧偏右耳！
+    const [headX0] = getHead(arrow);
+    const pan = ((headX0 + 0.5) / Math.max(1, s.width) - 0.5) * 1.25;
+
     const prevTier = s.musicTier;
-    const musicEvt = this.melody.nextEvent(now, s.combo, freedBlue);
+    const musicEvt = this.melody.nextEvent(now, s.combo, freedBlue, {
+      pan,
+      forceRich: Boolean(options.isChordBurst || firedChime),
+    });
     s.musicTier = musicEvt.tier;
     s.musicPulse = 1.0;
     s.lastMusicEvent = musicEvt;
+    this._recordSongPlayed(musicEvt.songId);
     this.audio.playMelodyNote?.(musicEvt, freedBlue);
     this.haptic.light?.();
+
+    // 统计与成就
+    this.save.stats.totalArrowsCleared += launching.length;
+    if (this.save.stats.totalArrowsCleared >= 100) this._unlockAchievement('arrows_100');
+    if (this.save.stats.totalArrowsCleared >= 1000) this._unlockAchievement('arrows_1000');
+    if (musicEvt.tier >= 3) this._unlockAchievement('combo_8');
+    if (s.combo >= 15) this._unlockAchievement('combo_15');
+
+    // 共鸣能量充能（满 100% 即可释放「✨ 和弦共鸣齐飞」！）
+    if (!options.isChordBurst) {
+      const gain = (firedChime ? 28 : musicEvt.tier >= 2 ? 18 : 13) + (s.isConcert && musicEvt.onBeat ? 6 : 0);
+      s.harmonyCharge = Math.min(100, s.harmonyCharge + gain);
+      if (s.harmonyCharge >= 100 && !s.chordReady) {
+        s.chordReady = true;
+        this.ui.onToast?.('✨ 共鸣已蓄满！点击「✨ 共鸣齐飞」一键扫飞 3 支自由箭！', 2200);
+      }
+    }
+
+    // 音律乐章实时计分与精准踩拍反馈
+    if (s.isConcert) {
+      const beatBonus = musicEvt.onBeat ? 1.5 : 1.0;
+      if (musicEvt.onBeat) {
+        s.onBeatCount++;
+        const [hx, hy] = getHead(arrow);
+        if (s.combo >= 2 && s.combo % 3 === 0) {
+          this.spawnFloatText(hx, hy - 0.5, '♪ PERFECT', '#EC4899');
+        }
+      }
+      s.concertScore += Math.round((100 + s.combo * 15) * beatBonus);
+    }
 
     if (musicEvt.tier === 2 && prevTier < 2) {
       this.ui.onToast?.(`🎵 疾速连击触发【华彩和声】正在演奏《${musicEvt.shortName}》！`, 1800);
@@ -403,29 +663,43 @@ export class ArrowChimeEngine {
       a.exitTarget = distOut;
       a.exitSpeed = Math.max(24, distOut * 1.65);
       a.exitProgress = 0;
+      a.exitTrailColor =
+        a.kind === 'blue'
+          ? '#3B82F6'
+          : a.kind === 'chime'
+            ? '#FACC15'
+            : musicEvt.tier >= 2
+              ? musicEvt.noteColor
+              : null;
 
       const [hx, hy] = getHead(a);
       const sparkColor =
         a.kind === 'blue'
           ? '#3B82F6'
-          : a.kind === 'key'
+          : a.kind === 'key' || a.kind === 'chime'
             ? '#F59E0B'
             : a.kind === 'twin'
               ? '#8B5CF6'
               : musicEvt.tier >= 2
                 ? musicEvt.noteColor
                 : '#64748B';
-      this.spawnSparks(hx, hy, sparkColor, a.kind === 'blue' ? 18 : musicEvt.tier >= 2 ? 9 : 6);
+      this.spawnSparks(hx, hy, sparkColor, a.kind === 'blue' || a.kind === 'chime' ? 18 : musicEvt.tier >= 2 ? 9 : 6);
 
-      // 飘出彩色音符粒子！
-      if (musicEvt.tier >= 1 || a.kind === 'blue') {
+      if (musicEvt.tier >= 1 || a.kind === 'blue' || a.kind === 'chime' || options.isStrum) {
         this.spawnMusicNote(hx, hy, musicEvt);
       }
-      if (musicEvt.isPhrasePeak && musicEvt.tier >= 2) {
-        this.spawnRing(hx, hy, musicEvt.noteColor, 1.6);
+      if ((musicEvt.isPhrasePeak && musicEvt.tier >= 2) || musicEvt.tier >= 3) {
+        this.spawnRing(hx, hy, musicEvt.noteColor, musicEvt.tier >= 3 ? 2.1 : 1.5, 2.2);
       }
       if (a.kind === 'blue') {
-        this.spawnRing(hx, hy, '#2D85F5', 1.8);
+        this.spawnRing(hx, hy, '#2D85F5', 2.0, 2.8);
+      }
+      if (a.kind === 'chime') {
+        this.spawnRing(hx, hy, '#FACC15', 3.4, 3.2);
+        this.spawnFloatText(hx, hy, '🔔 清音共鸣! 冰-2 弹+2', '#CA8A04');
+        this.audio.playChimeWave?.();
+        this.save.stats.chimesTriggered++;
+        if (this.save.stats.chimesTriggered >= 5) this._unlockAchievement('chime_master');
       }
 
       if (a.kind === 'key' && a.pairId != null && activeMap.has(a.pairId)) {
@@ -451,29 +725,36 @@ export class ArrowChimeEngine {
       }
     }
 
-    // 更新冰封与炸弹
+    // 更新冰封与炸弹（铃音箭释放时：冰封 -2，炸弹引信 +2！）
     const remainingActive = this.getActiveArrows();
     let anyIceMelted = false;
     let anyIceCracked = false;
     let lowestBomb = Infinity;
+    const iceDelta = firedChime ? 2 : 1;
 
     for (const rem of remainingActive) {
       if (rem.kind === 'ice' && (rem.iceCount || 0) > 0) {
-        rem.iceCount = Math.max(0, rem.iceCount - 1);
+        rem.iceCount = Math.max(0, rem.iceCount - iceDelta);
         const mid = rem.cells[Math.floor(rem.cells.length / 2)];
         this.spawnSparks(mid[0], mid[1], '#38BDF8', rem.iceCount === 0 ? 12 : 4);
         if (rem.iceCount === 0) {
           anyIceMelted = true;
-          this.spawnRing(mid[0], mid[1], '#0EA5E9', 1.1);
+          this.spawnRing(mid[0], mid[1], '#0EA5E9', 1.15);
           this.spawnFloatText(mid[0], mid[1], '❄️ 破冰!', '#0284C7');
         } else {
           anyIceCracked = true;
         }
       }
       if (rem.kind === 'bomb' && !freedBlue) {
-        rem.bombFuse -= 1;
-        if (rem.bombFuse < lowestBomb) lowestBomb = rem.bombFuse;
-        if (rem.bombFuse <= 0) this.triggerBombDetonation(rem);
+        if (firedChime) {
+          rem.bombFuse += 2;
+          const mid = rem.cells[Math.floor(rem.cells.length / 2)];
+          this.spawnFloatText(mid[0], mid[1], '🔔 +2 引信', '#CA8A04');
+        } else {
+          rem.bombFuse -= 1;
+          if (rem.bombFuse < lowestBomb) lowestBomb = rem.bombFuse;
+          if (rem.bombFuse <= 0) this.triggerBombDetonation(rem);
+        }
       }
     }
 
@@ -486,7 +767,7 @@ export class ArrowChimeEngine {
     this.emitHud();
 
     if (this.state.status !== 'playing') return;
-    const objective = s.bonusClearing ? 'clear_all' : MODE_INFO[this.mode].objective;
+    const objective = this.getCurrentObjective();
 
     if (objective === 'free_blue' && freedBlue) {
       if (this.mode === 'rush') {
@@ -511,6 +792,103 @@ export class ArrowChimeEngine {
     } else if (remainingActive.length === 0) {
       this.handleVictory('all_cleared');
     }
+  }
+
+  /**
+   * ✨ 和弦共鸣齐飞（Chord Burst）：
+   * 蓄满共鸣能量后，一键按最优优先级连续扫飞最多 3 支自由箭头！
+   */
+  triggerChordBurst() {
+    const s = this.state;
+    if (s.status !== 'playing' || !s.chordReady) return false;
+
+    const initialFree = getFreeArrows(this.getActiveArrows(), s.width, s.height);
+    if (initialFree.length === 0) {
+      this.ui.onToast?.('当前暂无可直接齐飞的自由箭头！');
+      return false;
+    }
+
+    this._pushUndoSnapshot();
+    s.harmonyCharge = 0;
+    s.chordReady = false;
+    s.toolMode = 'normal';
+    this.save.stats.chordBurstsUsed++;
+    this._unlockAchievement('chord_burst');
+    this.audio.playChordBurst?.();
+    this.haptic.success?.();
+
+    let fired = 0;
+    const maxHits = 3;
+    const objective = this.getCurrentObjective();
+
+    const fireOne = () => {
+      if (this.state.status !== 'playing' || fired >= maxHits) return;
+      const active = this.getActiveArrows();
+      if (active.length === 0) return;
+      const best = getOptimalHint(active, s.width, s.height, objective);
+      if (!best || best.state !== 'idle') return;
+      const activeMap = new Map(active.map((a) => [a.id, a]));
+      fired++;
+      this.launchArrowEscape(best, activeMap, {
+        skipUndo: true,
+        isChordBurst: true,
+        freeMove: fired > 1,
+      });
+      if (fired < maxHits && this.state.status === 'playing') {
+        this._schedule(fireOne, 75);
+      }
+    };
+
+    fireOne();
+    this.ui.onToast?.('✨ 和弦共鸣齐飞！华彩三连破阵！', 1800);
+    this.emitHud();
+    return true;
+  }
+
+  /**
+   * ⏪ 战术撤回一步（Undo）：还原上一手箭阵与机关状态（保留红心公平性）
+   */
+  undo() {
+    const s = this.state;
+    if (s.status !== 'playing') return false;
+    if (s.undoCharges <= 0 || s.undoStack.length === 0) {
+      this.ui.onToast?.(s.undoCharges <= 0 ? '本关撤回次数已用完' : '暂无可撤回的操作');
+      return false;
+    }
+
+    const snap = s.undoStack.pop();
+    s.undoCharges--;
+    s.moves = snap.moves;
+    s.reverseCharges = snap.reverseCharges;
+    s.harmonyCharge = snap.harmonyCharge;
+    s.chordReady = snap.chordReady;
+    s.concertScore = snap.concertScore;
+    s.onBeatCount = snap.onBeatCount;
+    s.hintArrowId = null;
+    s.toolMode = 'normal';
+    s.combo = 0;
+
+    const byId = new Map(snap.arrows.map((a) => [a.id, a]));
+    for (const arrow of s.arrows) {
+      const saved = byId.get(arrow.id);
+      if (!saved) continue;
+      arrow.kind = saved.kind;
+      arrow.pairId = saved.pairId;
+      arrow.iceCount = saved.iceCount;
+      arrow.bombFuse = saved.bombFuse;
+      arrow.keyUnlocked = saved.keyUnlocked;
+      arrow.state = saved.state;
+      arrow.cells = saved.cells.map((c) => [c[0], c[1]]);
+      arrow.slideOffset = 0;
+      arrow.exitProgress = 0;
+      arrow.flashTimer = 0;
+    }
+
+    this.audio.playUndo?.();
+    this.haptic.light?.();
+    this.ui.onToast?.(`⏪ 已撤回上一步（剩余 ${s.undoCharges} 次）`);
+    this.emitHud();
+    return true;
   }
 
   triggerBlockedBounce(arrow, check, isTwinPartner = false) {
@@ -541,8 +919,15 @@ export class ArrowChimeEngine {
     const impactPt = meta.hitCell || getHead(arrow);
     this.spawnRing(impactPt[0], impactPt[1], '#EF4444', 0.95);
     this.spawnSparks(impactPt[0], impactPt[1], '#EF4444', 8);
-    if (meta.isTwinPartner) {
-      this.spawnFloatText(impactPt[0], impactPt[1], '🔗 伙伴受阻!', '#DC2626');
+    this.spawnFloatText(
+      impactPt[0],
+      impactPt[1],
+      meta.isTwinPartner ? '🔗 伙伴受阻 -1❤️' : '前方受阻 -1❤️',
+      '#DC2626'
+    );
+
+    if (!meta.isTwinPartner) {
+      this.ui.onToast?.('💥 前方被橙色箭头挡住（扣除 1 颗 ❤️），先移开阻挡箭再点击！', 2000);
     }
 
     this.renderer.triggerShake(4.2, 0.2);
@@ -599,28 +984,70 @@ export class ArrowChimeEngine {
     this.haptic.success?.();
 
     let stars = 3;
-    if (s.lives === 2) stars = 2;
-    if (s.lives <= 1) stars = 1;
-    if (reason === 'blue_freed' && s.moves > s.parMoves * 2.2 && stars === 3) {
+    let starHint = '❤️ 满血完美通关';
+    if (s.lives === 2) {
       stars = 2;
+      starHint = '扣除 1 颗红心（满血通关可得 ★★★）';
+    } else if (s.lives <= 1) {
+      stars = 1;
+      starHint = '剩余 1 颗红心（减少误触可得 ★★★）';
+    } else if (reason === 'blue_freed' && s.moves > s.parMoves * 2.2) {
+      stars = 2;
+      starHint = `满血但步数偏多（≤ ${Math.floor(s.parMoves * 2.2)} 步可得 ★★★）`;
+    } else if (reason === 'blue_freed' && s.moves <= s.parMoves) {
+      starHint = '❤️ 满血 + 🎯 最优步数 · 完美 ★★★！';
+    }
+
+    // 音律乐章评级
+    let concertGrade = null;
+    if (this.mode === 'concert') {
+      const beatRatio = s.arrows.length > 0 ? s.onBeatCount / s.arrows.length : 0;
+      if (s.lives === 3 && (s.maxCombo >= 12 || beatRatio >= 0.45)) concertGrade = 'SSS';
+      else if (s.lives === 3 && s.maxCombo >= 6) concertGrade = 'SS';
+      else if (s.lives >= 2) concertGrade = 'S';
+      else concertGrade = 'A';
+      if (['SSS', 'SS', 'S'].includes(concertGrade)) {
+        this._unlockAchievement('concert_s');
+      }
+      starHint = `🎼 乐章评级 ${concertGrade} · 演奏分 ${s.concertScore} · 踩拍 ${s.onBeatCount} 次`;
+    }
+
+    // 生涯统计 & 每日打卡
+    this.save.stats.totalLevelsCleared++;
+    this._unlockAchievement('first_clear');
+    if (stars === 3) {
+      this.save.stats.perfectThreeStars++;
+      if (this.save.stats.perfectThreeStars >= 5) this._unlockAchievement('perfect_5');
+    }
+    if (this.mode === 'daily') {
+      const today = getTodayKey();
+      if (!this.save.stats.dailyCompletedDates.includes(today)) {
+        this.save.stats.dailyCompletedDates.push(today);
+        this.save.stats.dailyStreak = this.save.stats.dailyCompletedDates.length;
+        if (this.save.stats.dailyCompletedDates.length >= 3) this._unlockAchievement('daily_3');
+      }
     }
 
     const key = `${this.mode}:${s.spec.id}`;
     const prev = this.save.completed[key];
     if (!prev || stars > prev.stars || (stars === prev.stars && s.moves < prev.moves)) {
       this.save.completed[key] = { stars, moves: s.moves, time: Number(s.elapsedSec.toFixed(1)) };
-      this.persistSave();
     }
+    this.persistSave();
 
     this.emitHud();
     const remaining = this.getActiveArrows().length;
     const isAllCleared = reason === 'all_cleared';
+    const recital = this.melody.getRecitalData();
 
     this._schedule(() => {
       this.ui.onVictory?.({
         reason,
         isAllCleared,
         stars,
+        starHint,
+        concertGrade,
+        concertScore: s.concertScore,
         moves: s.moves,
         parMoves: s.parMoves,
         elapsedSec: s.elapsedSec,
@@ -632,12 +1059,17 @@ export class ArrowChimeEngine {
         levelIdx: this.levelIdx,
         fingerprint: s.fingerprint,
         songName: this.melody.getCurrentSong().name,
+        recital,
         nextLabel:
           this.mode === 'daily'
             ? '挑战机关奇遇 →'
-            : this.levelIdx + 1 >= CAMPAIGN_LEVEL_COUNT
-              ? `继续无尽第 ${this.levelIdx + 2} 关 →`
-              : `下一关（第 ${this.levelIdx + 2} 关）→`,
+            : this.mode === 'custom'
+              ? '随机新种子再来一局 →'
+              : this.mode === 'concert'
+                ? `下一乐章（第 ${this.levelIdx + 2} 乐章）→`
+                : this.levelIdx + 1 >= CAMPAIGN_LEVEL_COUNT
+                  ? `继续无尽第 ${this.levelIdx + 2} 关 →`
+                  : `下一关（第 ${this.levelIdx + 2} 关）→`,
       });
     }, 460);
   }
@@ -646,10 +1078,10 @@ export class ArrowChimeEngine {
   triggerHint() {
     if (this.state.status !== 'playing') return;
     const active = this.getActiveArrows();
-    const objective = this.state.bonusClearing ? 'clear_all' : MODE_INFO[this.mode].objective;
+    const objective = this.getCurrentObjective();
     const best = getOptimalHint(active, this.state.width, this.state.height, objective);
     if (!best) {
-      this.ui.onToast?.('当前没有可直接飞出的箭头，试试「🔄 反转」道具！');
+      this.ui.onToast?.('当前没有可直接飞出的箭头，试试「🔄 反转」或「⏪ 撤回」！');
       return;
     }
     this.state.hintArrowId = best.id;
@@ -687,6 +1119,12 @@ export class ArrowChimeEngine {
     this.emitHud();
   }
 
+  resetCamera() {
+    this.renderer.resetCamera(this.state.width, this.state.height);
+    this.emitHud();
+    this.ui.onToast?.('⌖ 视角已居中重置');
+  }
+
   setZoom(val) {
     this.renderer.zoom = Math.max(0.85, Math.min(2.4, val));
     if (Math.abs(this.renderer.zoom - 1) < 0.05) {
@@ -701,6 +1139,7 @@ export class ArrowChimeEngine {
     const limit = this.renderer.cssWidth * 0.55;
     this.renderer.panX = Math.max(-limit, Math.min(limit, panX));
     this.renderer.panY = Math.max(-limit, Math.min(limit, panY));
+    this.emitHud();
   }
 
   cycleTheme() {
@@ -712,6 +1151,16 @@ export class ArrowChimeEngine {
     this.emitHud();
     this.ui.onToast?.(`🎨 画纸主题：${THEMES[id].name}`);
     return id;
+  }
+
+  setTheme(id) {
+    const idx = THEME_ORDER.indexOf(id);
+    if (idx < 0) return;
+    this.themeIdx = idx;
+    this.renderer.setTheme(id);
+    this.save.theme = id;
+    this.persistSave();
+    this.emitHud();
   }
 
   toggleMute() {
@@ -746,7 +1195,7 @@ export class ArrowChimeEngine {
     this.state.status = 'playing';
     this.state.bonusClearing = true;
     this.emitHud();
-    this.ui.onToast?.('✨ 继续抽离剩余箭头，连点合奏冲击 100% 完美全清！');
+    this.ui.onToast?.('✨ 继续拨弦扫箭抽离剩余箭头，冲击 100% 完美全清！');
   }
 
   revive() {
@@ -754,12 +1203,12 @@ export class ArrowChimeEngine {
     this.state.lives = 1;
     this.state.status = 'playing';
     this.emitHud();
-    this.ui.onToast?.('❤️ 已复活！祝你一举通关！');
+    this.ui.onToast?.('❤️ 已续命复活（+1 颗红心）！祝你一举通关！');
   }
 
   // === 特效生成 ===
-  spawnRing(gx, gy, color, maxRad = 1.1) {
-    this.state.effects.push({ type: 'ring', gx, gy, color, maxRad, age: 0, life: 0.42 });
+  spawnRing(gx, gy, color, maxRad = 1.1, lineWidth = 2.4) {
+    this.state.effects.push({ type: 'ring', gx, gy, color, maxRad, lineWidth, age: 0, life: 0.44 });
   }
 
   spawnSparks(gx, gy, color, count = 8) {
@@ -795,7 +1244,7 @@ export class ArrowChimeEngine {
   }
 
   spawnFloatText(gx, gy, text, color) {
-    this.state.effects.push({ type: 'float_text', gx, gy, text, color, age: 0, life: 0.9 });
+    this.state.effects.push({ type: 'float_text', gx, gy, text, color, age: 0, life: 0.95 });
   }
 
   spawnConfetti(count = 60) {
@@ -824,13 +1273,30 @@ export class ArrowChimeEngine {
     this.nowSec = nowSec;
     const s = this.state;
 
-    // 音乐律动脉冲自然衰减
+    if (s.enterAge < 0.4) {
+      s.enterAge += dt;
+    }
+
+    if (s.isConcert && s.status === 'playing') {
+      s.beatPhase = this.melody.getBeatInfo(nowSec).phase;
+    } else {
+      s.beatPhase = 0;
+    }
+
+    // 音乐律动脉冲自然衰减 + 同步重置静默后的残留连击
     if (s.musicPulse > 0) {
       s.musicPulse = Math.max(0, s.musicPulse - dt * 2.4);
     }
-    if (s.musicTier > 0 && nowSec - s.lastEscapeTime > 2.6) {
+    if ((s.musicTier > 0 || s.combo > 0) && nowSec - s.lastEscapeTime > 2.6) {
       s.musicTier = 0;
+      s.combo = 0;
       this.emitHud();
+    }
+
+    // 拨弦光带衰减
+    for (let i = s.strumTrail.length - 1; i >= 0; i--) {
+      s.strumTrail[i].age += dt;
+      if (s.strumTrail[i].age >= 0.24) s.strumTrail.splice(i, 1);
     }
 
     if (s.status === 'playing') {
@@ -860,7 +1326,7 @@ export class ArrowChimeEngine {
         a.slideOffset += a.exitSpeed * dt;
         a.exitProgress = Math.min(1, a.slideOffset / a.exitTarget);
 
-        if (a.kind === 'blue' && Math.random() < 0.65) {
+        if ((a.kind === 'blue' || a.kind === 'chime') && Math.random() < 0.65) {
           const [dx, dy] = getDirection(a);
           const [gx, gy] = sampleArrowTrack(a.cells, dx, dy, a.slideOffset);
           this.state.effects.push({
@@ -870,7 +1336,7 @@ export class ArrowChimeEngine {
             vx: (Math.random() - 0.5) * 1.4,
             vy: (Math.random() - 0.5) * 1.4,
             size: 2.8,
-            color: '#60A5FA',
+            color: a.kind === 'chime' ? '#FACC15' : '#60A5FA',
             age: 0,
             life: 0.32,
           });

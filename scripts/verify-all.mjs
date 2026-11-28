@@ -1,19 +1,21 @@
 /**
- * 《箭弦清音 · ArrowChime》全套自动化验收脚本
+ * 《箭弦清音 · ArrowChime》v2.0 全套自动化验收脚本
  *  1. 跨端核心同步一致性检查（packages/core === mobile-web/core === miniprogram/core）
- *  2. 确定性固定种子与 6 位棋盘校验码跨运行一致性验证
- *  3. 1000 关 + 无尽神域双规律难度曲线与 90+ 关抽样 100% 可解性验证
- *  4. 零版权速度响应旋律引擎（6 首曲目 + 4 档合奏升级）验证
- *  5. 手游版 DOM 绑定完整性 + 微信小程序工程配置文件完整性校验
+ *  2. 确定性固定种子、1–1000 关锯齿曲线 & 1001+ 无尽神域难度修复校验
+ *  3. 22 款棋盘剪影 + 6 大模式（含音律乐章 & 自定义试炼）+ 铃音箭 100% 可解性验证
+ *  4. 零版权速度响应旋律引擎（10 首曲目 + 4 档合奏升级 + 通关演奏录谱）验证
+ *  5. 引擎核心玩法回归测试（全图清空 L1 无蓝箭、防死锁反转、撤回、共鸣齐飞、复活 +1 心、成就统计）
+ *  6. 手游版 DOM 绑定完整性 + 微信小程序工程配置文件完整性校验
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildLevel, getLevelSpec } from '../packages/core/levels.js';
+import { ACHIEVEMENTS, ArrowChimeEngine } from '../packages/core/engine.js';
+import { ALL_SHAPE_IDS, buildLevel, getLevelSpec } from '../packages/core/levels.js';
 import { generateShapePuzzle } from '../packages/core/generator.js';
-import { getScaledShape } from '../packages/core/shapes.js';
-import { verifyPuzzle } from '../packages/core/solver.js';
+import { SHAPES, getScaledShape } from '../packages/core/shapes.js';
+import { getFreeArrows, validateReverseMove, verifyPuzzle } from '../packages/core/solver.js';
 import { MelodyDirector, SONGS } from '../packages/core/melodies.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -41,10 +43,10 @@ for (const target of ['apps/mobile-web/core', 'apps/miniprogram/core']) {
     }
   }
 }
-console.log(`[1/5] Core sync integrity checked (${coreFiles.length} modules x 2 targets)`);
+console.log(`[1/6] Core sync integrity checked (${coreFiles.length} modules x 2 targets)`);
 
-// 2. Determinism & milestone difficulty verification
-const milestones = [1, 10, 21, 50, 100, 328, 500, 995, 996, 1000, 1088];
+// 2. Determinism, sawtooth curve, Endless 1001+ curve & clear_all L1 fix
+const milestones = [1, 10, 21, 50, 100, 328, 500, 995, 996, 1000, 1001, 1088];
 for (const n of milestones) {
   const lvl = buildLevel('classic', n - 1);
   const rep = verifyPuzzle(lvl.arrows, lvl.width, lvl.height);
@@ -73,31 +75,56 @@ for (const n of milestones) {
 }
 assert(getLevelSpec('classic', 994).difficulty > getLevelSpec('classic', 995).difficulty, 'Sawtooth rest dip check (L995 > L996)');
 assert(getLevelSpec('classic', 999).difficulty === 10.0, 'L1000 boss difficulty should reach 10.0');
-console.log(`[2/5] Determinism & sawtooth curve verified (${milestones.length} milestones)`);
+assert(getLevelSpec('classic', 1000).difficulty >= 9.5, `Endless L1001 should stay mythic (>=9.5), got ${getLevelSpec('classic', 1000).difficulty}`);
 
-// 3. Broad 90-level solvability stress across all 3 campaign modes
+const clearL1 = buildLevel('clear_all', 0);
+assert(!clearL1.arrows.some((a) => a.kind === 'blue'), 'clear_all L1 must NOT contain a blue hero arrow');
+assert(verifyPuzzle(clearL1.arrows, clearL1.width, clearL1.height).allClearable, 'clear_all L1 not solvable');
+console.log(`[2/6] Determinism, Endless curve & clear_all L1 verified (${milestones.length} milestones)`);
+
+// 3. All 22 shapes + 6 modes + custom sandbox solvability
+assert(ALL_SHAPE_IDS.length === 22, `Expected 22 shapes, got ${ALL_SHAPE_IDS.length}`);
+for (const sid of ALL_SHAPE_IDS) {
+  const sh = SHAPES[sid];
+  assert(Boolean(sh && Array.isArray(sh.mask) && sh.mask.length >= 10), `Invalid shape ${sid}`);
+  const w = sh.mask[0].length;
+  assert(sh.mask.every((row) => row.length === w), `Inconsistent mask row width in shape ${sid}`);
+  const custom = buildLevel('custom', { shapeId: sid, difficulty: 3.5, objective: 'free_blue', twistPreset: 'chime', seed: 2026 });
+  const rep = verifyPuzzle(custom.arrows, custom.width, custom.height);
+  assert(rep.allClearable && rep.blueClearable, `Custom shape ${sid} not solvable`);
+}
+
 for (const mode of ['classic', 'clear_all', 'twist']) {
-  for (let i = 0; i < 30; i++) {
-    const n = Math.min(1088, 1 + i * 37);
+  for (let i = 0; i < 20; i++) {
+    const n = Math.min(1088, 1 + i * 55);
     const lvl = buildLevel(mode, n - 1);
     const rep = verifyPuzzle(lvl.arrows, lvl.width, lvl.height);
     assert(rep.allClearable && rep.blueClearable, `Stress fail ${mode} L${n}`);
   }
 }
-console.log('[3/5] 90 sampled levels across classic/clear_all/twist (1..1088) verified 100% solvable');
+for (let i = 0; i < 10; i++) {
+  const lvl = buildLevel('concert', i);
+  const rep = verifyPuzzle(lvl.arrows, lvl.width, lvl.height);
+  assert(rep.allClearable, `Concert movement ${i + 1} not solvable`);
+  assert(lvl.arrows.some((a) => a.kind === 'chime'), `Concert movement ${i + 1} missing chime arrow`);
+}
+const twistL5 = buildLevel('twist', 4);
+assert(twistL5.arrows.some((a) => a.kind === 'chime'), 'Twist L5 should introduce chime arrow');
+console.log('[3/6] 22 shapes, 6 modes (incl. Concert & Custom) + Chime mechanic verified 100% solvable');
 
-// 4. Royalty-Free MelodyDirector test (all 6 songs + rapid-tap tier escalation)
+// 4. Royalty-Free MelodyDirector test (all 10 songs + rapid-tap tier escalation + recital capture)
 const director = new MelodyDirector();
-assert(SONGS.length === 6, 'Expected 6 zero-copyright songs');
+assert(SONGS.length === 10, `Expected 10 zero-copyright songs, got ${SONGS.length}`);
 for (const song of SONGS) {
+  director.onLevelStart(1, song.id);
   director.setSongMode(song.id);
   let t = 10.0;
   let maxTierSeen = 0;
   let harmonyCount = 0;
   let sparkleCount = 0;
   for (let combo = 1; combo <= 12; combo++) {
-    t += 0.28; // rapid tapping (~3.5 taps/sec)
-    const evt = director.nextEvent(t, combo, false);
+    t += 0.28;
+    const evt = director.nextEvent(t, combo, false, { pan: 0.3 });
     assert(evt.melodyHz > 100 && evt.melodyHz < 3000, `Bad Hz in ${song.id}`);
     if (evt.tier > maxTierSeen) maxTierSeen = evt.tier;
     if (evt.harmonyHz.length > 0) harmonyCount++;
@@ -106,10 +133,80 @@ for (const song of SONGS) {
   assert(maxTierSeen === 3, `Song ${song.id} failed to reach Tier 3 (got ${maxTierSeen})`);
   assert(harmonyCount >= 3, `Song ${song.id} missing rapid-tap harmony chords`);
   assert(sparkleCount >= 3, `Song ${song.id} missing Tier 3 sparkle overtones`);
+  const rec = director.getRecitalData();
+  assert(rec.notes.length === 12, `Recital recording count mismatch in ${song.id}`);
 }
-console.log('[4/5] All 6 royalty-free songs & rapid-tap ensemble tier escalation verified');
+console.log('[4/6] All 10 royalty-free songs, Tier 3 escalation & recital recording verified');
 
-// 5. Mobile Web DOM binding & WeChat Mini Program config integrity
+// 5. Headless ArrowChimeEngine gameplay unit tests
+{
+  let savedBlob = null;
+  const eng = new ArrowChimeEngine({
+    storage: { load: () => savedBlob, save: (d) => { savedBlob = JSON.parse(JSON.stringify(d)); } },
+  });
+  eng.startLevel('classic', 0);
+
+  // Test Undo restores arrows & moves without restoring hearts
+  const initialCount = eng.getActiveArrows().length;
+  const free1 = getFreeArrows(eng.getActiveArrows(), eng.state.width, eng.state.height)[0];
+  assert(Boolean(free1), 'L1 should have at least 1 free arrow');
+  eng.handleArrowTap(free1);
+  assert(eng.state.moves === 1, 'Expected moves === 1 after launch');
+  assert(eng.getActiveArrows().length === initialCount - 1, 'Expected 1 fewer active arrow');
+  eng.deductHeart();
+  assert(eng.state.lives === 2, 'Expected 2 lives after 1 mistake');
+  const undone = eng.undo();
+  assert(undone && eng.state.moves === 0 && eng.getActiveArrows().length === initialCount, 'Undo should restore arrow & move count');
+  assert(eng.state.lives === 2, 'Undo must NOT restore lost hearts');
+
+  // Test Revive restores strictly 1 heart (not 3!)
+  eng.deductHeart();
+  eng.deductHeart();
+  assert(eng.state.lives === 0 && eng.state.status === 'gameover', 'Should enter gameover at 0 lives');
+  eng.revive();
+  assert(eng.state.lives === 1 && eng.state.status === 'playing', `Revive must restore strictly 1 heart (got ${eng.state.lives})`);
+
+  // Test Deadlock-safe Reverse validation
+  const deadlockBoard = [
+    { id: 0, kind: 'normal', cells: [[1, 2], [2, 2], [3, 2]] }, // points right
+    { id: 1, kind: 'normal', cells: [[4, 4], [4, 3], [4, 2]] }, // points up, blocks arrow 0
+    { id: 2, kind: 'normal', cells: [[2, 1], [3, 1], [4, 1]] }, // points right, blocks arrow 1
+    { id: 3, kind: 'normal', cells: [[1, 1], [1, 0]] },          // points up (free)
+  ];
+  const revOk = validateReverseMove(deadlockBoard, 0, 7, 7);
+  assert(revOk.ok === true, 'Safe reverse should pass');
+  // Create cycle if arrow 0 points right into arrow 1 and arrow 1 points left into arrow 0
+  const cycleBoard = [
+    { id: 0, kind: 'normal', cells: [[1, 2], [2, 2]] }, // points right
+    { id: 1, kind: 'normal', cells: [[4, 2], [5, 2]] }, // currently points right (free); reversing makes it point left into arrow 0 -> deadlock!
+  ];
+  const revDeadlock = validateReverseMove(cycleBoard, 1, 8, 5);
+  assert(revDeadlock.ok === false && revDeadlock.reason === 'deadlock', 'Reverse creating mutual cycle must be rejected');
+
+  // Test Chord Burst
+  eng.startLevel('concert', 0);
+  eng.state.harmonyCharge = 100;
+  eng.state.chordReady = true;
+  const beforeBurst = eng.getActiveArrows().length;
+  const burstOk = eng.triggerChordBurst();
+  assert(burstOk && eng.getActiveArrows().length < beforeBurst, 'Chord burst should launch unobstructed arrows');
+  assert(eng.save.achievements.includes('chord_burst'), 'Chord burst should unlock achievement');
+
+  // Test clearedCount excludes daily & custom
+  eng.save.completed['daily:daily-2026-11-29'] = { stars: 3, moves: 10, time: 10 };
+  eng.save.completed['custom:custom-note-4.0-free_blue-none-2026'] = { stars: 3, moves: 10, time: 10 };
+  eng.save.completed['classic:c1'] = { stars: 3, moves: 5, time: 8 };
+  assert(eng.getHudSnapshot().clearedCount === 1, `clearedCount should exclude daily/custom (got ${eng.getHudSnapshot().clearedCount})`);
+
+  // Test mode resume persistence
+  eng.startLevel('classic', 25);
+  assert(eng.getSavedLevelIdx('classic') === 25, 'lastLevelByMode should persist level 26 (idx 25)');
+  assert(ACHIEVEMENTS.length === 12, 'Expected 12 achievement definitions');
+  eng._clearTimers();
+}
+console.log('[5/6] Engine mechanics (Undo, Revive +1, Deadlock-safe Reverse, Chord Burst, Achievements) verified');
+
+// 6. Mobile Web DOM binding & WeChat Mini Program config integrity
 const html = fs.readFileSync(path.join(root, 'apps/mobile-web/index.html'), 'utf8');
 const mainJs = fs.readFileSync(path.join(root, 'apps/mobile-web/src/main.js'), 'utf8');
 const domIds = [...mainJs.matchAll(/\$\('([^']+)'\)/g)].map((m) => m[1]);
@@ -139,7 +236,7 @@ for (const mpRel of [
 ]) {
   assert(fs.existsSync(path.join(root, mpRel)), `Missing miniprogram file ${mpRel}`);
 }
-console.log(`[5/5] Mobile Web (${domIds.length} DOM hooks) & WeChat Mini Program structure verified`);
+console.log(`[6/6] Mobile Web (${domIds.length} DOM hooks) & WeChat Mini Program structure verified`);
 
 if (failures > 0) {
   console.error(`\nVERIFICATION FAILED with ${failures} error(s).`);

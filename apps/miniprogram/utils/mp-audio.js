@@ -1,6 +1,6 @@
 /**
- * 微信小程序双引擎零版权音律合成器
- *  1. 优先使用微信官方 wx.createWebAudioContext() 实时物理合成 6 首零版权名曲 + 速度触发和声
+ * 微信小程序双引擎零版权音律合成器 v2.0
+ *  1. 优先使用微信官方 wx.createWebAudioContext() 实时物理合成 10 首零版权名曲 + 9 种音色 + 速度触发和声
  *  2. 自动降级：若旧版微信不支持 WebAudioContext，则使用纯 JS 实时编码 16-bit PCM WAV 并通过 InnerAudioContext 池播放
  */
 
@@ -19,8 +19,8 @@ function encodeSineWavBase64(freqHz, durationSec = 0.24, sampleRate = 16000) {
   writeStr(8, 'WAVE');
   writeStr(12, 'fmt ');
   view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true); // PCM
-  view.setUint16(22, 1, true); // mono
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
   view.setUint32(24, sampleRate, true);
   view.setUint32(28, sampleRate * 2, true);
   view.setUint16(32, 2, true);
@@ -49,10 +49,12 @@ export class MiniProgramAudioEngine {
     this.wavCache = new Map();
     this.innerPool = [];
     this.poolCursor = 0;
+    this._recitalTimers = [];
   }
 
   setMuted(muted) {
     this.muted = Boolean(muted);
+    if (this.muted) this.stopRecital();
   }
 
   _ensureCtx() {
@@ -101,11 +103,13 @@ export class MiniProgramAudioEngine {
       const g = ctx.createGain();
       const g2 = ctx.createGain();
 
-      osc.type = timbre === 'guzheng' ? 'sawtooth' : timbre === 'piano' ? 'triangle' : 'sine';
-      osc2.type = timbre === 'musicbox' || timbre === 'chime' ? 'sine' : 'triangle';
+      const isPlucked = timbre === 'guzheng' || timbre === 'pipa' || timbre === 'harpsichord';
+      osc.type = isPlucked ? 'sawtooth' : timbre === 'piano' ? 'triangle' : 'sine';
+      osc2.type = timbre === 'musicbox' || timbre === 'chime' || timbre === 'celesta' ? 'sine' : 'triangle';
 
       osc.frequency.setValueAtTime(freq, startTime);
-      osc2.frequency.setValueAtTime(freq * (timbre === 'musicbox' ? 3.01 : 2), startTime);
+      const ratio = timbre === 'celesta' ? 4.0 : timbre === 'musicbox' ? 3.01 : 2;
+      osc2.frequency.setValueAtTime(freq * ratio, startTime);
 
       g.gain.setValueAtTime(0.001, startTime);
       g.gain.linearRampToValueAtTime(vol, startTime + 0.007);
@@ -114,11 +118,11 @@ export class MiniProgramAudioEngine {
       g2.gain.setValueAtTime(vol * 0.22, startTime);
       g2.gain.exponentialRampToValueAtTime(0.001, startTime + dur * 0.55);
 
-      if (timbre === 'guzheng' && typeof ctx.createBiquadFilter === 'function') {
+      if (isPlucked && typeof ctx.createBiquadFilter === 'function') {
         const lp = ctx.createBiquadFilter();
         lp.type = 'lowpass';
-        lp.frequency.setValueAtTime(Math.min(4800, freq * 6), startTime);
-        lp.frequency.exponentialRampToValueAtTime(Math.max(480, freq * 1.5), startTime + dur * 0.8);
+        lp.frequency.setValueAtTime(Math.min(5400, freq * 6.5), startTime);
+        lp.frequency.exponentialRampToValueAtTime(Math.max(480, freq * 1.5), startTime + dur * 0.75);
         osc.connect(lp);
         lp.connect(g);
       } else {
@@ -158,7 +162,7 @@ export class MiniProgramAudioEngine {
   playSongPreview(song) {
     if (this.muted || !song) return;
     const ctx = this._ensureCtx();
-    const sample = song.algorithmic ? [72, 76, 79, 84] : song.melody.slice(0, 4);
+    const sample = song.algorithmic ? [72, 76, 79, 84, 79] : song.melody.slice(0, 5);
     if (!ctx) {
       this._playFallbackTone(440 * Math.pow(2, (sample[0] - 69) / 12), 0.28);
       return;
@@ -167,6 +171,62 @@ export class MiniProgramAudioEngine {
     sample.forEach((m, i) => {
       this._playOsc(ctx, 440 * Math.pow(2, (m - 69) / 12), now + i * 0.13, song.timbre, 0.15, 0.48);
     });
+  }
+
+  playRecital(recital, onDone = null) {
+    this.stopRecital();
+    if (this.muted || !recital || !recital.notes || recital.notes.length === 0) {
+      onDone?.();
+      return;
+    }
+    const stepMs = Math.max(130, Math.min(240, Math.round((60000 / (recital.bpm || 100)) * 0.36)));
+    recital.notes.forEach((n, idx) => {
+      const id = setTimeout(() => {
+        const ctx = this._ensureCtx();
+        if (!ctx) {
+          this._playFallbackTone(n.melodyHz, 0.2);
+          return;
+        }
+        this._playOsc(ctx, n.melodyHz, ctx.currentTime, n.timbre || recital.timbre, 0.15, 0.48);
+      }, idx * stepMs);
+      this._recitalTimers.push(id);
+    });
+    const endId = setTimeout(() => {
+      this._recitalTimers = [];
+      onDone?.();
+    }, recital.notes.length * stepMs + 360);
+    this._recitalTimers.push(endId);
+  }
+
+  stopRecital() {
+    while (this._recitalTimers.length > 0) {
+      clearTimeout(this._recitalTimers.pop());
+    }
+  }
+
+  playChimeWave() {
+    const ctx = this._ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [587.33, 739.99, 880, 1174.66].forEach((f, i) => {
+      this._playOsc(ctx, f, now + i * 0.045, 'celesta', 0.12, 0.55);
+    });
+  }
+
+  playChordBurst() {
+    const ctx = this._ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
+      this._playOsc(ctx, f, now + i * 0.04, 'harp', 0.13, 0.62);
+    });
+  }
+
+  playUndo() {
+    const ctx = this._ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [659.25, 523.25].forEach((f, i) => this._playOsc(ctx, f, now + i * 0.055, 'harp', 0.1, 0.24));
   }
 
   playBlocked() {
@@ -245,6 +305,8 @@ export class MiniProgramAudioEngine {
     const ctx = this._ensureCtx();
     if (!ctx) return;
     const now = ctx.currentTime;
-    [392, 349.23, 329.63, 261.63].forEach((f, i) => this._playOsc(ctx, f, now + i * 0.1, 'piano', 0.11, 0.32));
+    [392, 349.23, 329.63, 261.63].forEach((f, i) => {
+      this._playOsc(ctx, f, now + i * 0.1, 'piano', 0.11, 0.32);
+    });
   }
 }
