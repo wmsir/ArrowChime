@@ -1,0 +1,19 @@
+{
+  "name": "箭弦清音 · ArrowChime",
+  "short_name": "箭弦清音",
+  "description": "指尖箭阵 · 连点成曲 · 1000关零死锁解谜手游",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#EEF2F7",
+  "theme_color": "#619AF4",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

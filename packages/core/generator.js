@@ -1,0 +1,929 @@
+/**
+ * Deterministic DAG-guarded interlocking snake-arrow puzzle generator.
+ * Produces dense, screenshot-authentic silhouettes packed with spirals, U-bends,
+ * sweeping corridors, L-hooks, and edge accents — guaranteed 100% deadlock-free.
+ * Also supports Twist Lab special-mechanic injection (Key/Lock, Ice, Bomb, Twins).
+ */
+
+import { parseMask } from './shapes.js';
+import {
+  buildBlockingGraph,
+  computeDependencies,
+  getDirection,
+  getHead,
+  getRayCells,
+  isSelfBlocking,
+  verifyPuzzle,
+} from './solver.js';
+
+const DIRS = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+];
+
+/** Freeze generator algorithm version so level N remains bit-for-bit identical across all users forever */
+export const GENERATOR_VERSION = 'V1';
+
+/** Fast deterministic Mulberry32 PRNG (pure 32-bit integer arithmetic — identical across all JS engines) */
+export function createRng(seed) {
+  let a = seed >>> 0;
+  return function rng() {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Standard Fisher-Yates deterministic shuffle (never uses engine-dependent Array.sort with RNG!) */
+function shuffleInPlace(arr, rng) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = arr[i];
+    arr[i] = arr[j];
+    arr[j] = tmp;
+  }
+  return arr;
+}
+
+export function hashString(str) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+/**
+ * Compute a compact 6-digit numeric verification code for any generated board
+ * so two players on different devices can verify they share the exact same layout.
+ */
+export function computeBoardFingerprint(width, height, arrows) {
+  let h = hashString(`${GENERATOR_VERSION}:${width}x${height}:${arrows.length}`);
+  for (const a of arrows) {
+    h = Math.imul(h ^ hashString(`${a.kind}:${a.iceCount || 0}:${a.bombFuse || 0}:${a.pairId ?? -1}`), 16777619) >>> 0;
+    for (const [x, y] of a.cells) {
+      h = Math.imul(h ^ ((x << 8) | y), 16777619) >>> 0;
+    }
+  }
+  return String((h >>> 0) % 1000000).padStart(6, '0');
+}
+
+/**
+ * Incremental DAG state tracker for ultra-fast O(V+E) cycle checking.
+ */
+class DagBoard {
+  constructor(width, height, maskGrid) {
+    this.width = width;
+    this.height = height;
+    this.maskGrid = maskGrid;
+    this.occ = new Int32Array(width * height);
+    this.occ.fill(-1);
+    this.arrows = [];
+    this.arrowMap = new Map();
+    this.blockedBy = new Map(); // id -> Set(ids in ray(id))
+    this.blocks = new Map();    // id -> Set(ids whose ray hits id)
+    this.nextId = 0;
+  }
+
+  inMaskAndFree(x, y) {
+    if (x < 0 || x >= this.width || y < 0 || y >= this.height) return false;
+    const idx = y * this.width + x;
+    return this.maskGrid[idx] === 1 && this.occ[idx] === -1;
+  }
+
+  /**
+   * Test if placing candidate cells (tail->head) preserves 100% acyclicity & no self-block.
+   * Returns { valid, inSet, outSet } if valid, else { valid: false }.
+   */
+  testCandidate(cells) {
+    if (!cells || cells.length < 2) return { valid: false };
+
+    const tempArrow = { id: -999, cells };
+    if (isSelfBlocking(tempArrow, this.width, this.height)) {
+      return { valid: false };
+    }
+
+    // Check cell validity & uniqueness
+    const cellSet = new Set();
+    for (const [x, y] of cells) {
+      if (!this.inMaskAndFree(x, y)) return { valid: false };
+      const idx = y * this.width + x;
+      if (cellSet.has(idx)) return { valid: false };
+      cellSet.add(idx);
+    }
+
+    // inSet: existing arrows lying on ray(C) -> edges u -> C
+    const inSet = new Set();
+    const ray = getRayCells(tempArrow, this.width, this.height);
+    for (const [rx, ry] of ray) {
+      const hitId = this.occ[ry * this.width + rx];
+      if (hitId !== -1) inSet.add(hitId);
+    }
+
+    // outSet: existing arrows whose ray intersects any cell of C -> edges C -> v
+    const outSet = new Set();
+    for (const existing of this.arrows) {
+      const eRay = getRayCells(existing, this.width, this.height);
+      for (const [rx, ry] of eRay) {
+        if (cellSet.has(ry * this.width + rx)) {
+          outSet.add(existing.id);
+          break;
+        }
+      }
+    }
+
+    // Cycle check: does any v in outSet reach any u in inSet via existing `blocks` edges?
+    if (inSet.size > 0 && outSet.size > 0) {
+      for (const v of outSet) {
+        if (inSet.has(v)) return { valid: false };
+      }
+      const visited = new Set(outSet);
+      const queue = Array.from(outSet);
+      let head = 0;
+      while (head < queue.length) {
+        const cur = queue[head++];
+        const nexts = this.blocks.get(cur);
+        if (!nexts) continue;
+        for (const nxt of nexts) {
+          if (inSet.has(nxt)) return { valid: false };
+          if (!visited.has(nxt)) {
+            visited.add(nxt);
+            queue.push(nxt);
+          }
+        }
+      }
+    }
+
+    return { valid: true, inSet, outSet };
+  }
+
+  addArrow(cells, kind = 'normal', precomputed = null) {
+    const check = precomputed || this.testCandidate(cells);
+    if (!check.valid) return null;
+
+    const id = this.nextId++;
+    const arrow = { id, kind, cells: cells.map((c) => [c[0], c[1]]) };
+    this.arrows.push(arrow);
+    this.arrowMap.set(id, arrow);
+    this.blockedBy.set(id, new Set(check.inSet));
+    this.blocks.set(id, new Set(check.outSet));
+
+    for (const [x, y] of cells) {
+      this.occ[y * this.width + x] = id;
+    }
+    for (const u of check.inSet) {
+      this.blocks.get(u).add(id);
+    }
+    for (const v of check.outSet) {
+      this.blockedBy.get(v).add(id);
+    }
+    return arrow;
+  }
+
+  getFreeCells() {
+    const res = [];
+    for (let y = 0; y < this.height; y++) {
+      for (let x = 0; x < this.width; x++) {
+        if (this.inMaskAndFree(x, y)) res.push([x, y]);
+      }
+    }
+    return res;
+  }
+}
+
+/**
+ * Grow a clean, architectural polyline path (preferring long straights, U-turns, coils, L-hooks)
+ * starting from `startCell`.
+ */
+function growCandidatePath(board, startCell, rng, archetype, maxLen) {
+  const [sx, sy] = startCell;
+  const path = [[sx, sy]];
+  const used = new Set([sy * board.width + sx]);
+
+  const isFree = (x, y) => {
+    if (!board.inMaskAndFree(x, y)) return false;
+    return !used.has(y * board.width + x);
+  };
+
+  if (archetype === 'spiral') {
+    // Grow an inward-to-outward rectangular spiral coil!
+    // Pick initial direction and consistent turn orientation (+1 CW or -1 CCW)
+    const dirIdx0 = Math.floor(rng() * 4);
+    const cw = rng() < 0.5 ? 1 : -1;
+    const order = [
+      [1, 0],
+      [0, 1],
+      [-1, 0],
+      [0, -1],
+    ];
+    let di = dirIdx0;
+    let cx = sx;
+    let cy = sy;
+    let runLen = 1;
+    let stepsInRun = 0;
+    let runsDone = 0;
+
+    while (path.length < maxLen) {
+      const [dx, dy] = order[di];
+      const nx = cx + dx;
+      const ny = cy + dy;
+      if (isFree(nx, ny)) {
+        cx = nx;
+        cy = ny;
+        path.push([cx, cy]);
+        used.add(cy * board.width + cx);
+        stepsInRun++;
+        if (stepsInRun >= runLen) {
+          di = (di + cw + 4) % 4;
+          stepsInRun = 0;
+          runsDone++;
+          if (runsDone % 2 === 0) runLen++;
+        }
+      } else {
+        // Try turning in spiral direction once to escape cleanly
+        di = (di + cw + 4) % 4;
+        const [tdx, tdy] = order[di];
+        if (isFree(cx + tdx, cy + tdy)) {
+          cx += tdx;
+          cy += tdy;
+          path.push([cx, cy]);
+          used.add(cy * board.width + cx);
+          stepsInRun = 1;
+        } else {
+          break;
+        }
+      }
+    }
+    return path;
+  }
+
+  if (archetype === 'u_bend') {
+    // Sweep straight, make 90-degree step of 1-2 cells, sweep parallel back!
+    const dirs = shuffleInPlace(DIRS.slice(), rng);
+    let firstDir = null;
+    for (const d of dirs) {
+      if (isFree(sx + d[0], sy + d[1])) {
+        firstDir = d;
+        break;
+      }
+    }
+    if (!firstDir) return path;
+
+    let cx = sx;
+    let cy = sy;
+    const arm1Max = Math.max(3, Math.floor(maxLen * (0.4 + rng() * 0.2)));
+    for (let i = 0; i < arm1Max; i++) {
+      const nx = cx + firstDir[0];
+      const ny = cy + firstDir[1];
+      if (!isFree(nx, ny)) break;
+      cx = nx;
+      cy = ny;
+      path.push([cx, cy]);
+      used.add(cy * board.width + cx);
+    }
+
+    // Perpendicular turn of 1 cell (crisp tight U-turn like the screenshot!)
+    const perp =
+      firstDir[0] !== 0
+        ? [
+            [0, 1],
+            [0, -1],
+          ]
+        : [
+            [1, 0],
+            [-1, 0],
+          ];
+    if (rng() < 0.5) perp.reverse();
+    let turned = false;
+    for (const p of perp) {
+      const nx = cx + p[0];
+      const ny = cy + p[1];
+      if (isFree(nx, ny)) {
+        cx = nx;
+        cy = ny;
+        path.push([cx, cy]);
+        used.add(cy * board.width + cx);
+        // Occasionally step 2 cells on the U bridge
+        if (rng() < 0.2 && isFree(cx + p[0], cy + p[1])) {
+          cx += p[0];
+          cy += p[1];
+          path.push([cx, cy]);
+          used.add(cy * board.width + cx);
+        }
+        turned = true;
+        break;
+      }
+    }
+
+    if (turned) {
+      const backDir = [-firstDir[0], -firstDir[1]];
+      while (path.length < maxLen) {
+        const nx = cx + backDir[0];
+        const ny = cy + backDir[1];
+        if (!isFree(nx, ny)) break;
+        cx = nx;
+        cy = ny;
+        path.push([cx, cy]);
+        used.add(cy * board.width + cx);
+      }
+    }
+    return path;
+  }
+
+  // 'corridor' or 'bend': straight-biased architectural walk (avoids jagged staircases!)
+  let cx = sx;
+  let cy = sy;
+  let prevDir = null;
+  let straightStreak = 0;
+  const straightBias = archetype === 'corridor' ? 0.88 : 0.74;
+  const minRunBeforeTurn = archetype === 'corridor' ? 3 : 2;
+
+  while (path.length < maxLen) {
+    const candidates = [];
+    for (const d of DIRS) {
+      const nx = cx + d[0];
+      const ny = cy + d[1];
+      if (!isFree(nx, ny)) continue;
+      const isStraight = prevDir && d[0] === prevDir[0] && d[1] === prevDir[1];
+      candidates.push({ d, nx, ny, isStraight });
+    }
+    if (candidates.length === 0) break;
+
+    let pick = null;
+    const straightCand = candidates.find((c) => c.isStraight);
+    const turnCands = candidates.filter((c) => !c.isStraight);
+
+    if (straightCand && (straightStreak < minRunBeforeTurn || rng() < straightBias || turnCands.length === 0)) {
+      pick = straightCand;
+    } else if (turnCands.length > 0) {
+      // Prefer turns that have more open forward space (with deterministic tie-breaker)
+      turnCands.sort((a, b) => {
+        const sa = isFree(a.nx + a.d[0], a.ny + a.d[1]) ? 1 : 0;
+        const sb = isFree(b.nx + b.d[0], b.ny + b.d[1]) ? 1 : 0;
+        if (sb !== sa) return sb - sa;
+        if (a.d[0] !== b.d[0]) return a.d[0] - b.d[0];
+        return a.d[1] - b.d[1];
+      });
+      pick = rng() < 0.7 ? turnCands[0] : turnCands[Math.floor(rng() * turnCands.length)];
+    } else {
+      pick = candidates[0];
+    }
+
+    if (prevDir && pick.d[0] === prevDir[0] && pick.d[1] === prevDir[1]) {
+      straightStreak++;
+    } else {
+      straightStreak = 1;
+      prevDir = pick.d;
+    }
+
+    cx = pick.nx;
+    cy = pick.ny;
+    path.push([cx, cy]);
+    used.add(cy * board.width + cx);
+  }
+
+  return path;
+}
+
+/**
+ * Place the hero Blue Arrow cleanly inside the silhouette using shape.blueHint (or auto-centered).
+ */
+function placeHeroBlueArrow(board, shape, rng, variant = 0) {
+  const hint = shape.blueHint;
+  if (hint && variant === 0) {
+    const cells = [];
+    if (hint.y !== undefined) {
+      const step = hint.x1 >= hint.x0 ? 1 : -1;
+      for (let x = hint.x0; x !== hint.x1 + step; x += step) {
+        if (board.inMaskAndFree(x, hint.y)) cells.push([x, hint.y]);
+      }
+    } else if (hint.x !== undefined) {
+      const step = hint.y1 >= hint.y0 ? 1 : -1;
+      for (let y = hint.y0; y !== hint.y1 + step; y += step) {
+        if (board.inMaskAndFree(hint.x, y)) cells.push([hint.x, y]);
+      }
+    }
+    if (cells.length >= 4) {
+      const added = board.addArrow(cells, 'blue');
+      if (added) return added;
+    }
+  }
+
+  // Fallback / Endless variant: find a prominent long central horizontal or vertical blue arrow
+  const midY = Math.floor(board.height * (0.45 + (rng() - 0.5) * 0.16));
+  const rowCells = [];
+  for (let x = 0; x < board.width; x++) {
+    if (board.inMaskAndFree(x, midY)) rowCells.push([x, midY]);
+  }
+  if (rowCells.length >= 7) {
+    // Leave at least 2 cells on the heading side so blockers can trap the blue arrow!
+    const trimLeft = Math.min(3, Math.floor(rowCells.length * 0.2));
+    const trimRight = Math.min(4, Math.floor(rowCells.length * 0.25));
+    const slice = rowCells.slice(trimLeft, Math.max(trimLeft + 4, rowCells.length - trimRight));
+    if (rng() < 0.35) slice.reverse();
+    const added = board.addArrow(slice, 'blue');
+    if (added) return added;
+  }
+
+  // Last resort: any valid 3-cell arrow near center (exact integer squared distance + stable tie-breaker)
+  const free = board.getFreeCells();
+  const cx2 = board.width;
+  const cy2 = board.height;
+  free.sort((a, b) => {
+    const da = (2 * a[0] - cx2) * (2 * a[0] - cx2) + (2 * a[1] - cy2) * (2 * a[1] - cy2);
+    const db = (2 * b[0] - cx2) * (2 * b[0] - cx2) + (2 * b[1] - cy2) * (2 * b[1] - cy2);
+    return da - db || a[1] - b[1] || a[0] - b[0];
+  });
+  for (const cell of free) {
+    const path = growCandidatePath(board, cell, rng, 'corridor', 7);
+    if (path.length >= 3) {
+      const added = board.addArrow(path, 'blue');
+      if (added) return added;
+    }
+  }
+  return null;
+}
+
+/**
+ * Score candidate orientation: prefer interlocking arrows that block the hero/chain
+ * and have outgoing or incoming dependencies so the puzzle feels rich and tangled.
+ */
+function scoreOrientation(check, blueDepsSet, blueRayCellSet, candidateCells, rng) {
+  let score = 0;
+  // Reward arrows that directly block the blue arrow or its existing blockers!
+  let blocksChain = false;
+  for (const v of check.outSet) {
+    if (blueDepsSet.has(v)) {
+      score += 18;
+      blocksChain = true;
+    }
+  }
+  // Reward arrows that are themselves blocked by something (interlocking!)
+  if (check.inSet.size > 0) score += 7 + Math.min(check.inSet.size, 3) * 2;
+  if (check.outSet.size > 0) score += 5;
+
+  // Reward placing a cell directly on blue arrow's ray early
+  for (const [x, y] of candidateCells) {
+    if (blueRayCellSet.has(`${x},${y}`)) {
+      score += 12;
+      break;
+    }
+  }
+  if (!blocksChain) score += rng() * 3;
+  return score;
+}
+
+/**
+ * Fill remaining tiny 2-4 cell pockets cleanly so the silhouette outline reads super crisp.
+ */
+function fillSmallPockets(board, rng) {
+  let improved = true;
+  let guard = 0;
+  while (improved && guard < 120) {
+    improved = false;
+    guard++;
+    const free = board.getFreeCells();
+    if (free.length < 2) break;
+
+    // Shuffle free cells deterministically
+    for (let i = free.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [free[i], free[j]] = [free[j], free[i]];
+    }
+
+    for (const cell of free) {
+      if (!board.inMaskAndFree(cell[0], cell[1])) continue;
+      // Try growing a short 2..5 cell bend from this free cell
+      const path = growCandidatePath(board, cell, rng, 'bend', 2 + Math.floor(rng() * 4));
+      if (path.length < 2) continue;
+
+      const fwd = board.testCandidate(path);
+      const revPath = path.slice().reverse();
+      const rev = board.testCandidate(revPath);
+
+      if (fwd.valid && rev.valid) {
+        const useFwd = fwd.inSet.size >= rev.inSet.size ? rng() < 0.7 : rng() < 0.3;
+        board.addArrow(useFwd ? path : revPath, 'normal', useFwd ? fwd : rev);
+        improved = true;
+        break;
+      } else if (fwd.valid) {
+        board.addArrow(path, 'normal', fwd);
+        improved = true;
+        break;
+      } else if (rev.valid) {
+        board.addArrow(revPath, 'normal', rev);
+        improved = true;
+        break;
+      }
+    }
+  }
+}
+
+/**
+ * Inject Twist Lab special arrow mechanics into a verified base DAG while preserving 100% solvability.
+ * twistConfig: { keys?: number, ice?: number, bombs?: number, twins?: number }
+ */
+function injectTwists(arrows, width, height, twistConfig, rng, bombSlack = 4) {
+  if (!twistConfig) return arrows;
+  const clone = arrows.map((a) => ({ ...a, cells: a.cells.map((c) => [...c]) }));
+  const baseReport = verifyPuzzle(clone, width, height);
+  if (!baseReport.allClearable) return clone;
+
+  const { blockedBy } = buildBlockingGraph(clone, width, height);
+  const arrowMap = new Map(clone.map((a) => [a.id, a]));
+  const blue = clone.find((a) => a.kind === 'blue');
+  const blueDeps = blue ? computeDependencies(blue.id, arrowMap, blockedBy) : new Set();
+
+  const orderIndex = new Map();
+  baseReport.solveOrder.forEach((id, idx) => orderIndex.set(id, idx));
+
+  const usedIds = new Set();
+  if (blue) usedIds.add(blue.id);
+
+  const isAncestor = (candidateAncId, nodeId) => {
+    const deps = computeDependencies(nodeId, arrowMap, blockedBy);
+    return deps.has(candidateAncId);
+  };
+
+  // 1. Key & Lock pairs
+  const keyPairs = twistConfig.keys || 0;
+  for (let p = 0; p < keyPairs; p++) {
+    const lockCands = clone
+      .filter((a) => !usedIds.has(a.id) && a.cells.length >= 3 && (orderIndex.get(a.id) || 0) >= 4)
+      .sort((a, b) => {
+        const aIn = blueDeps.has(a.id) ? 1 : 0;
+        const bIn = blueDeps.has(b.id) ? 1 : 0;
+        if (aIn !== bIn) return bIn - aIn;
+        const ordDiff = (orderIndex.get(b.id) || 0) - (orderIndex.get(a.id) || 0);
+        return ordDiff !== 0 ? ordDiff : a.id - b.id;
+      });
+
+    let placed = false;
+    for (const lockCand of lockCands) {
+      const keyCands = clone.filter(
+        (a) =>
+          !usedIds.has(a.id) &&
+          a.id !== lockCand.id &&
+          a.cells.length >= 3 &&
+          !isAncestor(lockCand.id, a.id) &&
+          !isAncestor(a.id, lockCand.id)
+      );
+      if (keyCands.length === 0) continue;
+
+      // Pick key furthest spatially using exact integer squared distance + deterministic id tie-breaker
+      const [lx, ly] = getHead(lockCand);
+      keyCands.sort((a, b) => {
+        const [ax, ay] = getHead(a);
+        const [bx, by] = getHead(b);
+        const da = (ax - lx) * (ax - lx) + (ay - ly) * (ay - ly);
+        const db = (bx - lx) * (bx - lx) + (by - ly) * (by - ly);
+        return db - da || a.id - b.id;
+      });
+
+      const keyCand = keyCands[Math.floor(rng() * Math.min(3, keyCands.length))];
+      const prevLock = { ...lockCand };
+      const prevKey = { ...keyCand };
+      lockCand.kind = 'lock';
+      lockCand.pairId = keyCand.id;
+      lockCand.keyUnlocked = false;
+      keyCand.kind = 'key';
+      keyCand.pairId = lockCand.id;
+
+      if (verifyPuzzle(clone, width, height).allClearable) {
+        usedIds.add(lockCand.id);
+        usedIds.add(keyCand.id);
+        placed = true;
+        break;
+      } else {
+        Object.assign(lockCand, prevLock);
+        Object.assign(keyCand, prevKey);
+      }
+    }
+    if (!placed) break;
+  }
+
+  // 2. Linked Twin pairs
+  const twinPairs = twistConfig.twins || 0;
+  for (let p = 0; p < twinPairs; p++) {
+    const pool = clone.filter((a) => !usedIds.has(a.id) && a.cells.length >= 3);
+    pool.sort((a, b) => ((blueDeps.has(b.id) ? 1 : 0) - (blueDeps.has(a.id) ? 1 : 0)) || a.id - b.id);
+    let placed = false;
+    for (let i = 0; i < Math.min(pool.length, 10) && !placed; i++) {
+      const a = pool[i];
+      for (let j = i + 1; j < pool.length; j++) {
+        const b = pool[j];
+        if (isAncestor(a.id, b.id) || isAncestor(b.id, a.id)) continue;
+        if (blockedBy.get(a.id)?.has(b.id) || blockedBy.get(b.id)?.has(a.id)) continue;
+
+        const prevA = { ...a };
+        const prevB = { ...b };
+        a.kind = 'twin';
+        a.pairId = b.id;
+        b.kind = 'twin';
+        b.pairId = a.id;
+
+        if (verifyPuzzle(clone, width, height).allClearable) {
+          usedIds.add(a.id);
+          usedIds.add(b.id);
+          placed = true;
+          break;
+        } else {
+          Object.assign(a, prevA);
+          Object.assign(b, prevB);
+        }
+      }
+    }
+  }
+
+  // 3. Frozen Ice arrows
+  const iceCount = twistConfig.ice || 0;
+  const iceCands = clone
+    .filter((a) => !usedIds.has(a.id) && a.cells.length >= 3 && (orderIndex.get(a.id) || 0) >= 3)
+    .sort((a, b) => {
+      const aIn = blueDeps.has(a.id) ? 1 : 0;
+      const bIn = blueDeps.has(b.id) ? 1 : 0;
+      if (aIn !== bIn) return bIn - aIn;
+      const ordDiff = (orderIndex.get(a.id) || 0) - (orderIndex.get(b.id) || 0);
+      return ordDiff !== 0 ? ordDiff : a.id - b.id;
+    });
+
+  let icePlaced = 0;
+  for (const cand of iceCands) {
+    if (icePlaced >= iceCount) break;
+    const idx = orderIndex.get(cand.id) || 3;
+    const frost = Math.max(2, Math.min(5, Math.floor(idx * 0.6)));
+    const prev = { ...cand };
+    cand.kind = 'ice';
+    cand.iceCount = frost;
+    if (verifyPuzzle(clone, width, height).allClearable) {
+      usedIds.add(cand.id);
+      icePlaced++;
+    } else {
+      Object.assign(cand, prev);
+    }
+  }
+
+  // 4. Fuse Bomb arrows (slack scales cleanly with difficulty!)
+  const bombCount = twistConfig.bombs || 0;
+  const bombCands = clone
+    .filter((a) => !usedIds.has(a.id) && a.cells.length >= 3)
+    .map((a) => ({ a, deps: computeDependencies(a.id, arrowMap, blockedBy).size }))
+    .filter((x) => x.deps >= 1 && x.deps <= 7)
+    .sort((x, y) => x.deps - y.deps || x.a.id - y.a.id);
+
+  let bombsPlaced = 0;
+  for (const { a, deps } of bombCands) {
+    if (bombsPlaced >= bombCount) break;
+    const prev = { ...a };
+    a.kind = 'bomb';
+    a.bombFuse = Math.max(4, deps + bombSlack + bombsPlaced * 3);
+    if (verifyPuzzle(clone, width, height).allClearable) {
+      usedIds.add(a.id);
+      bombsPlaced++;
+    } else {
+      Object.assign(a, prev);
+    }
+  }
+
+  return clone;
+}
+
+/**
+ * Generate a dense, 100% verified solvable Arrow Puzzle for any silhouette shape!
+ */
+export function generateShapePuzzle(shape, options = {}) {
+  const {
+    seed = 1001,
+    hasBlue = true,
+    minBlueMoves = 7,
+    targetMaxLen = 14,
+    spiralRate = 0.22,
+    trapLayers = 6,
+    bombSlack = 4,
+    twistConfig = null,
+    variant = 0,
+    attempts = 8,
+  } = options;
+
+  const { width, height, grid: maskGrid, cellCount } = parseMask(shape.mask);
+  let bestResult = null;
+  let bestScore = -Infinity;
+
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const rng = createRng(seed + attempt * 7919);
+    const board = new DagBoard(width, height, maskGrid);
+
+    let blueArrow = null;
+    const blueRaySet = new Set();
+
+    if (hasBlue) {
+      blueArrow = placeHeroBlueArrow(board, shape, rng, variant);
+      if (blueArrow) {
+        for (const [rx, ry] of getRayCells(blueArrow, width, height)) {
+          blueRaySet.add(`${rx},${ry}`);
+        }
+      }
+    }
+
+    const blueDeps = new Set();
+    if (blueArrow) blueDeps.add(blueArrow.id);
+
+    // Phase 1: Seed trapLayers key blockers directly across the Blue Arrow's escape ray & its blockers' rays
+    if (blueArrow) {
+      let frontierCells = getRayCells(blueArrow, width, height).filter(([x, y]) =>
+        board.inMaskAndFree(x, y)
+      );
+
+      for (let layer = 0; layer < trapLayers && frontierCells.length > 0; layer++) {
+        const start = frontierCells[Math.floor(rng() * frontierCells.length)];
+        if (!board.inMaskAndFree(start[0], start[1])) {
+          frontierCells = frontierCells.filter(([x, y]) => board.inMaskAndFree(x, y));
+          continue;
+        }
+        const arch = layer % 2 === 0 ? 'u_bend' : 'bend';
+        const maxLen = Math.min(targetMaxLen, 6 + Math.floor(rng() * 8));
+        const path = growCandidatePath(board, start, rng, arch, maxLen);
+        if (path.length < 3) {
+          frontierCells = frontierCells.filter((c) => c[0] !== start[0] || c[1] !== start[1]);
+          continue;
+        }
+
+        const fwd = board.testCandidate(path);
+        const revPath = path.slice().reverse();
+        const rev = board.testCandidate(revPath);
+
+        let chosenPath = null;
+        let chosenCheck = null;
+        if (fwd.valid && rev.valid) {
+          const sf = scoreOrientation(fwd, blueDeps, blueRaySet, path, rng);
+          const sr = scoreOrientation(rev, blueDeps, blueRaySet, revPath, rng);
+          if (sf >= sr) {
+            chosenPath = path;
+            chosenCheck = fwd;
+          } else {
+            chosenPath = revPath;
+            chosenCheck = rev;
+          }
+        } else if (fwd.valid) {
+          chosenPath = path;
+          chosenCheck = fwd;
+        } else if (rev.valid) {
+          chosenPath = revPath;
+          chosenCheck = rev;
+        }
+
+        if (chosenPath) {
+          const added = board.addArrow(chosenPath, 'normal', chosenCheck);
+          if (added) {
+            const blocksBlueChain = Array.from(chosenCheck.outSet).some((id) => blueDeps.has(id));
+            if (blocksBlueChain) {
+              blueDeps.add(added.id);
+              const nextRay = getRayCells(added, width, height).filter(([x, y]) =>
+                board.inMaskAndFree(x, y)
+              );
+              frontierCells = nextRay.length > 0 ? nextRay : frontierCells;
+            }
+          }
+        }
+        frontierCells = frontierCells.filter(([x, y]) => board.inMaskAndFree(x, y));
+      }
+    }
+
+    // Phase 2: Main dense packing pass (spirals, U-bends, sweeping corridors, L-bends)
+    let failures = 0;
+    const uBendCut = Math.min(0.68, spiralRate + 0.34);
+    const corridorCut = Math.min(0.86, uBendCut + 0.22);
+
+    while (failures < 65) {
+      const free = board.getFreeCells();
+      if (free.length < 2) break;
+
+      const start = free[Math.floor(rng() * free.length)];
+      const r = rng();
+      let arch = 'bend';
+      let maxLen = 5 + Math.floor(rng() * Math.max(3, targetMaxLen - 4));
+      if (r < spiralRate) {
+        arch = 'spiral';
+        maxLen = Math.min(targetMaxLen + 6, 10 + Math.floor(rng() * 11));
+      } else if (r < uBendCut) {
+        arch = 'u_bend';
+        maxLen = 6 + Math.floor(rng() * Math.max(3, targetMaxLen - 3));
+      } else if (r < corridorCut) {
+        arch = 'corridor';
+        maxLen = 4 + Math.floor(rng() * Math.max(4, targetMaxLen - 4));
+      }
+
+      const path = growCandidatePath(board, start, rng, arch, maxLen);
+      if (path.length < 2) {
+        failures++;
+        continue;
+      }
+
+      const fwd = board.testCandidate(path);
+      const revPath = path.slice().reverse();
+      const rev = board.testCandidate(revPath);
+
+      let chosenPath = null;
+      let chosenCheck = null;
+      if (fwd.valid && rev.valid) {
+        const sf = scoreOrientation(fwd, blueDeps, blueRaySet, path, rng);
+        const sr = scoreOrientation(rev, blueDeps, blueRaySet, revPath, rng);
+        if (sf >= sr) {
+          chosenPath = path;
+          chosenCheck = fwd;
+        } else {
+          chosenPath = revPath;
+          chosenCheck = rev;
+        }
+      } else if (fwd.valid) {
+        chosenPath = path;
+        chosenCheck = fwd;
+      } else if (rev.valid) {
+        chosenPath = revPath;
+        chosenCheck = rev;
+      }
+
+      if (chosenPath) {
+        const added = board.addArrow(chosenPath, 'normal', chosenCheck);
+        if (added) {
+          if (Array.from(chosenCheck.outSet).some((id) => blueDeps.has(id))) {
+            blueDeps.add(added.id);
+          }
+          failures = 0;
+        } else {
+          failures++;
+        }
+      } else {
+        failures++;
+      }
+    }
+
+    // Phase 3: Cleanly fill small 2-4 cell pockets for razor-sharp silhouette coverage
+    fillSmallPockets(board, rng);
+
+    // Optional Phase 4: Inject Twist Lab mechanics
+    const finalArrows = twistConfig
+      ? injectTwists(board.arrows, width, height, twistConfig, rng, bombSlack)
+      : board.arrows;
+
+    const report = verifyPuzzle(finalArrows, width, height);
+    if (!report.allClearable) continue;
+
+    let filledCells = 0;
+    let bendsCount = 0;
+    for (const a of finalArrows) {
+      filledCells += a.cells.length;
+      if (a.cells.length >= 5) bendsCount++;
+    }
+    const coverage = filledCells / cellCount;
+    const blueQuality = hasBlue
+      ? Math.min(report.minMovesToFreeBlue, minBlueMoves + 8) * 3 + report.blueDepth * 6
+      : 0;
+    const quality = coverage * 100 + blueQuality + bendsCount * 1.2;
+
+    if (quality > bestScore) {
+      bestScore = quality;
+      bestResult = {
+        width,
+        height,
+        maskGrid,
+        arrows: finalArrows,
+        coverage,
+        report,
+        fingerprint: computeBoardFingerprint(width, height, finalArrows),
+      };
+    }
+
+    if (coverage >= 0.92 && (!hasBlue || report.minMovesToFreeBlue >= minBlueMoves)) {
+      break;
+    }
+  }
+
+  return bestResult;
+}
+
+/**
+ * Helper to take a handcrafted arrow blueprint, resolve any residual empty pockets cleanly,
+ * and verify 100% solvability.
+ */
+export function finalizeBlueprint(width, height, maskGrid, arrows, seed = 42) {
+  const board = new DagBoard(width, height, maskGrid);
+  for (const a of arrows) {
+    board.addArrow(a.cells, a.kind);
+  }
+  const rng = createRng(seed);
+  fillSmallPockets(board, rng);
+  const report = verifyPuzzle(board.arrows, width, height);
+  return {
+    width,
+    height,
+    maskGrid,
+    arrows: board.arrows,
+    report,
+  };
+}

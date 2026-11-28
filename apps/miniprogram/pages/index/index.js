@@ -1,0 +1,418 @@
+/**
+ * 《箭弦清音 · ArrowChime》微信小程序主页面逻辑
+ * 与手游版 100% 共享 core/ 引擎、1000 关固定种子棋盘与 6 首零版权连点曲库！
+ */
+
+import { ArrowChimeEngine } from '../../core/engine.js';
+import {
+  CAMPAIGN_LEVEL_COUNT,
+  getCampaignLength,
+  getChapterSummary,
+  getLevelSpec,
+  MODE_INFO,
+  REALMS,
+} from '../../core/levels.js';
+import { ENSEMBLE_LABELS, SONGS } from '../../core/melodies.js';
+import { MiniProgramAudioEngine } from '../../utils/mp-audio.js';
+
+const STORAGE_KEY = 'arrowchime_mp_save_v1';
+
+const SHAPE_ICONS = {
+  heart: '♥', diamond: '♦', star: '★', cat: '🐱', crown: '♛',
+  butterfly: '🦋', lightning: '⚡', rocket: '🚀', hourglass: '⏳',
+  infinity: '∞', clover: '🍀', master_heart: '💖', shield: '🛡',
+  tree: '🎄', trophy: '🏆', bear: '🐻',
+};
+
+Page({
+  data: {
+    statusBarHeight: 24,
+    modes: [
+      { id: 'classic', label: '解救蓝箭' },
+      { id: 'clear_all', label: '全图清空' },
+      { id: 'twist', label: '机关奇遇' },
+      { id: 'daily', label: '每日' },
+      { id: 'rush', label: '限时' },
+    ],
+    hud: {
+      mode: 'classic',
+      modeInfo: MODE_INFO.classic,
+      themeId: 'classic',
+      lives: 3,
+      combo: 0,
+      remainingArrows: 37,
+      fingerprint: '687859',
+      clearedCount: 0,
+      reverseCharges: 2,
+      zoomPercent: 100,
+      showSightlines: false,
+      toolMode: 'normal',
+      muted: false,
+      songMode: 'auto',
+      songName: '卡农 · D大调清泉',
+      musicTier: 0,
+      rushTimeLeft: 60,
+    },
+    levelMetaText: '第 1 关 · 经典爱心 · 难度 1.0',
+    statsMetaText: '步数 0 · 最优 5',
+    rushTimeText: '60.0秒',
+    musicTierLabel: '清音独奏',
+    subBannerText: '',
+    toastText: '',
+    hasCampaign: true,
+    victoryData: null,
+    victoryTimeText: '0.0秒',
+    gameOverData: null,
+    showMusicModal: false,
+    showLevelsModal: false,
+    songs: SONGS,
+    realms: REALMS,
+    levelsModalTitle: '解救蓝箭 · 1000关+无尽',
+    jumpInput: '1',
+    activeRealmIdx: 0,
+    activeChapter: 0,
+    chapterTabs: [],
+    chapterSummaryText: '',
+    chapterStars: 0,
+    levelCards: [],
+  },
+
+  onLoad(query = {}) {
+    const sys = wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync();
+    this.setData({ statusBarHeight: sys.statusBarHeight || 24 });
+
+    this._initMode = ['classic', 'clear_all', 'twist', 'daily', 'rush'].includes(query.mode)
+      ? query.mode
+      : 'classic';
+    this._initLevelIdx = Math.max(0, (parseInt(query.level || '1', 10) || 1) - 1);
+
+    this.audio = new MiniProgramAudioEngine();
+    this.touchState = { dragging: false, startX: 0, startY: 0, panStartX: 0, panStartY: 0, pinchDist: 0, pinchZoom: 1 };
+    this.canvasRect = { left: 0, top: 0, width: 340, height: 420 };
+    this._running = false;
+    this._lastTs = Date.now();
+    this._toastTimer = null;
+
+    this.engine = new ArrowChimeEngine({
+      audio: this.audio,
+      storage: {
+        load: () => {
+          try {
+            return wx.getStorageSync(STORAGE_KEY) || null;
+          } catch {
+            return null;
+          }
+        },
+        save: (obj) => {
+          try {
+            wx.setStorageSync(STORAGE_KEY, obj);
+          } catch {}
+        },
+      },
+      haptic: {
+        light: () => wx.vibrateShort && wx.vibrateShort({ type: 'light' }),
+        medium: () => wx.vibrateShort && wx.vibrateShort({ type: 'medium' }),
+        heavy: () => wx.vibrateShort && wx.vibrateShort({ type: 'heavy' }),
+        success: () => wx.vibrateShort && wx.vibrateShort({ type: 'medium' }),
+      },
+      ui: {
+        onHud: (snap) => this._applyHud(snap),
+        onToast: (msg, ms) => this._showToast(msg, ms),
+        onVictory: (data) =>
+          this.setData({
+            victoryData: data,
+            victoryTimeText: `${data.elapsedSec.toFixed(1)}秒`,
+          }),
+        onGameOver: (data) => this.setData({ gameOverData: data }),
+      },
+    });
+    this.audio.setMuted(Boolean(this.engine.save.muted));
+  },
+
+  onReady() {
+    this._initCanvas();
+  },
+
+  onUnload() {
+    this._running = false;
+  },
+
+  _initCanvas() {
+    const query = wx.createSelectorQuery();
+    query
+      .select('#gameCanvas')
+      .fields({ node: true, size: true, rect: true })
+      .exec((res) => {
+        if (!res || !res[0] || !res[0].node) return;
+        const info = res[0];
+        const canvas = info.node;
+        const ctx = canvas.getContext('2d');
+        const sys = wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync();
+        const dpr = Math.min(sys.pixelRatio || 2, 2.5);
+
+        this.canvasNode = canvas;
+        this.canvasRect = { left: info.left, top: info.top, width: info.width, height: info.height };
+        this.engine.attachCanvas(canvas, ctx, info.width, info.height, dpr);
+        this.engine.startLevel(this._initMode, this._initLevelIdx);
+
+        this._running = true;
+        this._lastTs = Date.now();
+        const tick = () => {
+          if (!this._running) return;
+          const now = Date.now();
+          const dt = Math.min(0.05, Math.max(0.001, (now - this._lastTs) / 1000));
+          this._lastTs = now;
+          this.engine.step(dt, now / 1000);
+          if (this.engine.mode === 'rush' && this.engine.state.status === 'playing') {
+            this.setData({ rushTimeText: `${Math.max(0, this.engine.rushTimeLeft).toFixed(1)}秒` });
+          }
+          canvas.requestAnimationFrame(tick);
+        };
+        canvas.requestAnimationFrame(tick);
+      });
+  },
+
+  _applyHud(snap) {
+    let levelMetaText;
+    if (snap.mode === 'daily') {
+      levelMetaText = `📅 ${snap.spec.name} · 难度 ${snap.spec.difficulty.toFixed(1)}`;
+    } else if (snap.mode === 'rush') {
+      levelMetaText = `⚡ ${snap.spec.name} · 积分 ${snap.rushScore}`;
+    } else {
+      const nLbl = snap.spec.num <= CAMPAIGN_LEVEL_COUNT ? `第 ${snap.spec.num} 关` : `无尽第 ${snap.spec.num} 关`;
+      levelMetaText = `${nLbl} · ${snap.spec.name} · 难度 ${snap.spec.difficulty.toFixed(1)}`;
+    }
+
+    const statsMetaText =
+      snap.mode === 'clear_all' || snap.bonusClearing
+        ? `剩余 ${snap.remainingArrows}/${snap.totalArrows} · 步数 ${snap.moves}`
+        : `步数 ${snap.moves} · 最优 ${snap.parMoves}`;
+
+    let subBannerText = '';
+    if (snap.toolMode === 'reverse') subBannerText = '🔄 反转模式：点击任意箭头翻转首尾方向！';
+    else if (snap.spec && snap.spec.desc) subBannerText = snap.spec.desc;
+    else if (snap.bonusClearing) subBannerText = '✨ 蓝箭已脱困！继续连点演奏清空全部箭头！';
+
+    this.setData({
+      hud: snap,
+      levelMetaText,
+      statsMetaText,
+      rushTimeText: `${Math.max(0, snap.rushTimeLeft).toFixed(1)}秒`,
+      musicTierLabel: ENSEMBLE_LABELS[snap.musicTier] || '清音独奏',
+      subBannerText,
+      hasCampaign: getCampaignLength(snap.mode) > 0,
+    });
+  },
+
+  _showToast(text, duration = 2000) {
+    clearTimeout(this._toastTimer);
+    this.setData({ toastText: text });
+    this._toastTimer = setTimeout(() => this.setData({ toastText: '' }), duration);
+  },
+
+  // === 微信触摸与双指缩放 ===
+  onTouchStart(e) {
+    const touches = e.touches || [];
+    if (touches.length === 2) {
+      const dx = touches[1].clientX - touches[0].clientX;
+      const dy = touches[1].clientY - touches[0].clientY;
+      this.touchState.pinchDist = Math.hypot(dx, dy);
+      this.touchState.pinchZoom = this.engine.renderer.zoom;
+      this.touchState.dragging = true;
+      return;
+    }
+    if (touches.length === 1) {
+      this.touchState.dragging = false;
+      this.touchState.startX = touches[0].clientX;
+      this.touchState.startY = touches[0].clientY;
+      this.touchState.panStartX = this.engine.renderer.panX;
+      this.touchState.panStartY = this.engine.renderer.panY;
+    }
+  },
+
+  onTouchMove(e) {
+    const touches = e.touches || [];
+    if (touches.length === 2 && this.touchState.pinchDist > 0) {
+      const dist = Math.hypot(
+        touches[1].clientX - touches[0].clientX,
+        touches[1].clientY - touches[0].clientY
+      );
+      this.engine.setZoom(this.touchState.pinchZoom * (dist / this.touchState.pinchDist));
+      return;
+    }
+    if (touches.length === 1 && this.engine.renderer.zoom > 1.02) {
+      const dx = touches[0].clientX - this.touchState.startX;
+      const dy = touches[0].clientY - this.touchState.startY;
+      if (Math.hypot(dx, dy) > 8) {
+        this.touchState.dragging = true;
+        this.engine.setPan(this.touchState.panStartX + dx, this.touchState.panStartY + dy);
+      }
+    }
+  },
+
+  onTouchEnd(e) {
+    const wasDrag = this.touchState.dragging;
+    if ((e.touches || []).length === 0) this.touchState.dragging = false;
+    const ch = (e.changedTouches || [])[0];
+    if (!wasDrag && ch) {
+      const lx = ch.clientX - this.canvasRect.left;
+      const ly = ch.clientY - this.canvasRect.top;
+      this.engine.tapAtLocal(lx, ly);
+    }
+  },
+
+  // === 模式、工具栏与弹窗交互 ===
+  onSwitchMode(e) {
+    const mode = e.currentTarget.dataset.mode;
+    this.onCloseModals();
+    this.engine.startLevel(mode, 0);
+  },
+  onHint() { this.engine.triggerHint(); },
+  onSightlines() { this.engine.toggleSightlines(); },
+  onReverse() { this.engine.toggleReverseMode(); },
+  onZoom() { this.engine.cycleZoom(); },
+  onRestart() {
+    this.onCloseModals();
+    this.engine.startLevel(this.engine.mode, this.engine.mode === 'rush' ? 0 : this.engine.levelIdx);
+  },
+  onPrevLevel() {
+    if (this.engine.levelIdx > 0) this.engine.startLevel(this.engine.mode, this.engine.levelIdx - 1);
+  },
+  onNextLevel() {
+    if (getCampaignLength(this.engine.mode) > 0) {
+      this.engine.startLevel(this.engine.mode, this.engine.levelIdx + 1);
+    } else {
+      this.engine.startLevel(this.engine.mode, 0);
+    }
+  },
+  onCycleTheme() { this.engine.cycleTheme(); },
+  onToggleMute() { this.engine.toggleMute(); },
+  onVictoryNext() {
+    this.setData({ victoryData: null });
+    if (this.engine.mode === 'daily') this.engine.startLevel('twist', 0);
+    else this.engine.startLevel(this.engine.mode, this.engine.levelIdx + 1);
+  },
+  onKeepClearing() {
+    this.setData({ victoryData: null });
+    this.engine.continueBonusClearing();
+  },
+  onVictoryReplay() {
+    this.setData({ victoryData: null });
+    this.engine.startLevel(this.engine.mode, this.engine.levelIdx);
+  },
+  onRevive() {
+    this.setData({ gameOverData: null });
+    this.engine.revive();
+  },
+  onOpenMusic() { this.setData({ showMusicModal: true }); },
+  onSelectSong(e) {
+    const id = e.currentTarget.dataset.song;
+    this.engine.selectSong(id);
+    const found = SONGS.find((s) => s.id === id);
+    if (found) this.audio.playSongPreview(found);
+  },
+  onPreviewSong(e) {
+    const id = e.currentTarget.dataset.preview;
+    const found = SONGS.find((s) => s.id === id);
+    if (found) this.audio.playSongPreview(found);
+  },
+  onCloseModals() {
+    this.setData({ showMusicModal: false, showLevelsModal: false, victoryData: null, gameOverData: null });
+  },
+  noop() {},
+
+  // === 1000 关选关器 ===
+  onOpenLevels() {
+    const mode = this.engine.mode === 'daily' || this.engine.mode === 'rush' ? 'classic' : this.engine.mode;
+    const chap = this.engine.mode === mode ? Math.floor(this.engine.levelIdx / 10) : 0;
+    this._renderLevelsSheet(mode, chap);
+  },
+  onSelectRealm(e) {
+    const r = Number(e.currentTarget.dataset.realm);
+    const mode = this.engine.mode === 'daily' || this.engine.mode === 'rush' ? 'classic' : this.engine.mode;
+    this._renderLevelsSheet(mode, r * 10);
+  },
+  onSelectChapter(e) {
+    const c = Number(e.currentTarget.dataset.chap);
+    const mode = this.engine.mode === 'daily' || this.engine.mode === 'rush' ? 'classic' : this.engine.mode;
+    this._renderLevelsSheet(mode, c);
+  },
+  onJumpInput(e) { this.setData({ jumpInput: e.detail.value }); },
+  onJumpConfirm() {
+    const val = parseInt(this.data.jumpInput, 10);
+    if (!Number.isFinite(val) || val < 1) {
+      this._showToast('请输入大于等于 1 的关号！');
+      return;
+    }
+    const mode = this.engine.mode === 'daily' || this.engine.mode === 'rush' ? 'classic' : this.engine.mode;
+    this.setData({ showLevelsModal: false });
+    this.engine.startLevel(mode, Math.min(9999, val) - 1);
+  },
+  onPickLevel(e) {
+    const idx = Number(e.currentTarget.dataset.idx);
+    const mode = this.engine.mode === 'daily' || this.engine.mode === 'rush' ? 'classic' : this.engine.mode;
+    this.setData({ showLevelsModal: false });
+    this.engine.startLevel(mode, idx);
+  },
+
+  _renderLevelsSheet(mode, activeChapter) {
+    const activeRealmIdx = Math.min(REALMS.length - 1, Math.floor(activeChapter / 10));
+    const realmStart = Math.floor(activeChapter / 10) * 10;
+    const chapterTabs = [];
+    for (let i = 0; i < 10; i++) {
+      const idx = realmStart + i;
+      chapterTabs.push({ idx, label: `${idx * 10 + 1}-${idx * 10 + 10}` });
+    }
+    const startIdx = activeChapter * 10;
+    let chapterStars = 0;
+    const levelCards = [];
+    for (let i = 0; i < 10; i++) {
+      const sp = getLevelSpec(mode, startIdx + i);
+      const rec = this.engine.save.completed[`${mode}:${sp.id}`];
+      const stars = rec ? rec.stars : 0;
+      chapterStars += stars;
+      const d = sp.difficulty;
+      const diffCls = d >= 8 ? 'master' : d >= 6 ? 'expert' : d >= 4 ? 'hard' : d >= 2.2 ? 'mid' : '';
+      levelCards.push({
+        idx: startIdx + i,
+        num: sp.num,
+        name: sp.name,
+        icon: SHAPE_ICONS[sp.shapeId] || '➔',
+        diffText: d.toFixed(1),
+        diffCls,
+        tag: sp.tag,
+        starsText: '★'.repeat(stars) + '☆'.repeat(3 - stars),
+        current: this.engine.mode === mode && this.engine.levelIdx === startIdx + i,
+      });
+    }
+    const chapInfo = getChapterSummary(mode, activeChapter);
+    this.setData({
+      showLevelsModal: true,
+      levelsModalTitle: `${MODE_INFO[mode].title} · 1000关+无尽`,
+      jumpInput: String(this.engine.mode === mode ? this.engine.levelIdx + 1 : 1),
+      activeRealmIdx,
+      activeChapter,
+      chapterTabs,
+      chapterSummaryText: `第 ${chapInfo.chapter} 阶（${chapInfo.range}关）· ${chapInfo.summary}`,
+      chapterStars,
+      levelCards,
+    });
+  },
+
+  // === 微信原生同题分享（好友点开直接进入完全一致的同一关！） ===
+  onShareAppMessage() {
+    const snap = this.engine.getHudSnapshot();
+    return {
+      title: `我在《箭弦清音》挑战第${snap.spec.num}关（难度${snap.spec.difficulty.toFixed(1)}·编号${snap.fingerprint}），连点成曲来PK！`,
+      path: `/pages/index/index?mode=${snap.mode}&level=${snap.spec.num}`,
+    };
+  },
+
+  onShareTimeline() {
+    const snap = this.engine.getHudSnapshot();
+    return {
+      title: `箭弦清音 · 第${snap.spec.num}关（编号${snap.fingerprint}）连点奏响《${snap.songShortName}》`,
+      query: `mode=${snap.mode}&level=${snap.spec.num}`,
+    };
+  },
+});

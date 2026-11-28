@@ -1,0 +1,208 @@
+<view class="mp-shell theme-{{hud.themeId}}" style="padding-top: {{statusBarHeight}}px;">
+  <!-- 顶部胶囊栏：5大模式 + 工具图标 -->
+  <view class="mode-strip">
+    <view class="mode-pills">
+      <view
+        wx:for="{{modes}}"
+        wx:key="id"
+        class="mode-pill {{hud.mode === item.id ? 'active' : ''}}"
+        data-mode="{{item.id}}"
+        bindtap="onSwitchMode"
+      >{{item.label}}</view>
+    </view>
+    <view class="top-icons">
+      <view class="icon-btn" bindtap="onOpenMusic">🎵</view>
+      <view class="icon-btn" bindtap="onOpenLevels">⊞</view>
+      <view class="icon-btn" bindtap="onCycleTheme">◐</view>
+      <view class="icon-btn" bindtap="onToggleMute">{{hud.muted ? '🔇' : '🔊'}}</view>
+    </view>
+  </view>
+
+  <!-- 主游戏卡片 -->
+  <view class="game-card">
+    <!-- 顶部横幅 -->
+    <view class="card-banner mode-{{hud.mode}}">
+      <view class="banner-meta">
+        <text class="meta-badge">{{levelMetaText}}</text>
+        <text class="meta-right">{{statsMetaText}}</text>
+      </view>
+      <view class="banner-title">{{hud.modeInfo.banner}}</view>
+    </view>
+
+    <!-- 棋盘舞台 -->
+    <view class="play-stage">
+      <!-- 居中 3 颗红心 -->
+      <view class="status-row">
+        <view wx:if="{{hud.mode === 'rush'}}" class="rush-timer {{hud.rushTimeLeft <= 12 ? 'urgent' : ''}}">{{rushTimeText}}</view>
+        <view class="hearts-bar">
+          <text wx:for="{{[0, 1, 2]}}" wx:key="*this" class="heart {{index >= hud.lives ? 'lost' : ''}}">❤</text>
+        </view>
+        <view wx:if="{{hud.combo >= 3}}" class="combo-pill">连击 ×{{hud.combo}}</view>
+      </view>
+
+      <!-- 🎵 实时零版权音律条 -->
+      <view class="music-row">
+        <view class="music-chip tier-{{hud.musicTier}}" bindtap="onOpenMusic">
+          <text class="music-ico">🎵</text>
+          <text class="music-name">{{hud.songName}}</text>
+          <text class="music-tier">{{musicTierLabel}}</text>
+        </view>
+      </view>
+
+      <!-- 微信原生 Canvas 2D -->
+      <view class="canvas-wrap">
+        <canvas
+          type="2d"
+          id="gameCanvas"
+          class="game-canvas"
+          bindtouchstart="onTouchStart"
+          bindtouchmove="onTouchMove"
+          bindtouchend="onTouchEnd"
+          bindtouchcancel="onTouchEnd"
+        ></canvas>
+        <view wx:if="{{subBannerText}}" class="sub-banner {{hud.toolMode === 'reverse' ? 'reverse-active' : ''}}">{{subBannerText}}</view>
+        <view wx:if="{{toastText}}" class="toast-msg">{{toastText}}</view>
+      </view>
+
+      <!-- 底部道具栏 -->
+      <view class="tool-dock">
+        <view class="tool-btn" bindtap="onHint">
+          <text class="tool-ico">💡</text>
+          <text class="tool-lbl">提示</text>
+        </view>
+        <view class="tool-btn {{hud.showSightlines ? 'active' : ''}}" bindtap="onSightlines">
+          <text class="tool-ico">🔦</text>
+          <text class="tool-lbl">射线</text>
+        </view>
+        <view class="tool-btn {{hud.toolMode === 'reverse' ? 'reverse-on' : ''}}" bindtap="onReverse">
+          <text class="tool-ico">🔄</text>
+          <text class="tool-lbl">反转 {{hud.reverseCharges}}</text>
+        </view>
+        <view class="tool-btn" bindtap="onZoom">
+          <text class="tool-ico">🔍</text>
+          <text class="tool-lbl">{{hud.zoomPercent}}%</text>
+        </view>
+        <view class="tool-btn" bindtap="onRestart">
+          <text class="tool-ico">↩️</text>
+          <text class="tool-lbl">重来</text>
+        </view>
+      </view>
+    </view>
+
+    <!-- 底栏 + 微信好友同题分享 -->
+    <view class="card-footer">
+      <view class="brand-info">
+        <text class="brand-title">箭弦清音 · 指尖音律解谜</text>
+        <text class="brand-sub">剩余 {{hud.remainingArrows}} 箭 · 编号 {{hud.fingerprint}} · 已过 {{hud.clearedCount}} 关</text>
+      </view>
+      <view class="level-nav">
+        <button class="nav-chip share-btn" open-type="share">分享</button>
+        <view wx:if="{{hasCampaign}}" class="nav-chip" bindtap="onPrevLevel">‹</view>
+        <view class="nav-chip primary" bindtap="onNextLevel">{{hasCampaign ? '下一关 ›' : '重来'}}</view>
+      </view>
+    </view>
+  </view>
+
+  <!-- 胜利弹窗 -->
+  <view wx:if="{{victoryData}}" class="modal-backdrop">
+    <view class="modal-box">
+      <view class="stars-row">
+        <text wx:for="{{[0,1,2]}}" wx:key="*this" class="star {{index < victoryData.stars ? 'lit' : ''}}">★</text>
+      </view>
+      <view class="modal-title">{{victoryData.isAllCleared ? '全图完美清空！' : '蓝箭成功逃脱！'}}</view>
+      <view class="modal-sub">演奏曲目《{{victoryData.songName}}》 · 编号 {{victoryData.fingerprint}}</view>
+      <view class="stat-grid">
+        <view class="stat-cell"><text class="stat-val">{{victoryData.moves}}</text><text class="stat-key">本次步数</text></view>
+        <view class="stat-cell"><text class="stat-val">{{victoryData.parMoves}}</text><text class="stat-key">最优步数</text></view>
+        <view class="stat-cell"><text class="stat-val">{{victoryTimeText}}</text><text class="stat-key">通关用时</text></view>
+        <view class="stat-cell"><text class="stat-val">×{{victoryData.maxCombo}}</text><text class="stat-key">最高连击</text></view>
+      </view>
+      <view class="modal-actions">
+        <view class="btn-primary" bindtap="onVictoryNext">{{victoryData.nextLabel}}</view>
+        <view wx:if="{{!victoryData.isAllCleared && victoryData.remaining > 0}}" class="btn-secondary" bindtap="onKeepClearing">继续连点清空剩余 {{victoryData.remaining}} 箭 🎵</view>
+        <button class="btn-secondary share-full" open-type="share">分享本关给微信好友同题挑战</button>
+        <view class="btn-ghost" bindtap="onVictoryReplay">重玩本关</view>
+      </view>
+    </view>
+  </view>
+
+  <!-- 失败弹窗 -->
+  <view wx:if="{{gameOverData}}" class="modal-backdrop">
+    <view class="modal-box">
+      <view class="modal-emoji">{{gameOverData.cause === 'timeout' ? '⏰' : '💔'}}</view>
+      <view class="modal-title">{{gameOverData.cause === 'timeout' ? '限时结束' : '红心耗尽'}}</view>
+      <view class="modal-sub">{{gameOverData.cause === 'timeout' ? '本局连闯 ' + gameOverData.rushStage + ' 关，总分 ' + gameOverData.rushScore : '提示：先观察前方直线上无阻挡的箭头再点击！'}}</view>
+      <view class="modal-actions">
+        <view wx:if="{{gameOverData.canRevive}}" class="btn-primary" bindtap="onRevive">续命复活 (+1 ❤️)</view>
+        <view class="btn-secondary" bindtap="onRestart">重新挑战本关</view>
+      </view>
+    </view>
+  </view>
+
+  <!-- 🎵 箭弦乐坊选曲弹窗 -->
+  <view wx:if="{{showMusicModal}}" class="modal-backdrop" bindtap="onCloseModals">
+    <view class="modal-box sheet-box" catchtap="noop">
+      <view class="modal-head">
+        <text class="modal-title">🎵 箭弦乐坊 · 零版权曲库</text>
+        <view class="close-btn" bindtap="onCloseModals">✕</view>
+      </view>
+      <scroll-view scroll-y class="modal-scroll">
+        <view class="song-item {{hud.songMode === 'auto' ? 'active' : ''}}" data-song="auto" bindtap="onSelectSong">
+          <view class="song-meta">
+            <text class="song-name">✨ 自动随关换曲（推荐）</text>
+            <text class="song-origin">6 首零版权名曲与即兴乐章随关卡轮换</text>
+          </view>
+          <text class="song-btn">{{hud.songMode === 'auto' ? '当前' : '选用'}}</text>
+        </view>
+        <view wx:for="{{songs}}" wx:key="id" class="song-item {{hud.songMode === item.id ? 'active' : ''}}" data-song="{{item.id}}" bindtap="onSelectSong">
+          <view class="song-meta">
+            <text class="song-name">🎵 {{item.name}}</text>
+            <text class="song-origin">{{item.origin}}</text>
+          </view>
+          <text class="song-btn" data-preview="{{item.id}}" catchtap="onPreviewSong">试听</text>
+        </view>
+      </scroll-view>
+    </view>
+  </view>
+
+  <!-- 1000 关选关弹窗 -->
+  <view wx:if="{{showLevelsModal}}" class="modal-backdrop" bindtap="onCloseModals">
+    <view class="modal-box sheet-box" catchtap="noop">
+      <view class="modal-head">
+        <text class="modal-title">{{levelsModalTitle}}</text>
+        <view class="close-btn" bindtap="onCloseModals">✕</view>
+      </view>
+      <view class="jump-bar">
+        <text class="jump-label">直达任意关号（1–1000+）</text>
+        <view class="jump-controls">
+          <input class="jump-input" type="number" value="{{jumpInput}}" bindinput="onJumpInput" placeholder="328" />
+          <view class="jump-btn" bindtap="onJumpConfirm">前往</view>
+        </view>
+      </view>
+      <view class="realm-tabs">
+        <view wx:for="{{realms}}" wx:key="id" class="realm-tab {{item.id === activeRealmIdx ? 'active' : ''}}" data-realm="{{item.id}}" bindtap="onSelectRealm">
+          <text>{{item.short}}</text>
+          <text class="sub-r">{{item.range}}</text>
+        </view>
+      </view>
+      <view class="tier-tabs">
+        <view wx:for="{{chapterTabs}}" wx:key="idx" class="tier-tab {{item.idx === activeChapter ? 'active' : ''}}" data-chap="{{item.idx}}" bindtap="onSelectChapter">{{item.label}}</view>
+      </view>
+      <view class="tier-summary">
+        <text>{{chapterSummaryText}}</text>
+        <text class="ts-stars">★ {{chapterStars}}/30</text>
+      </view>
+      <scroll-view scroll-y class="modal-scroll">
+        <view class="levels-grid">
+          <view wx:for="{{levelCards}}" wx:key="num" class="level-card {{item.current ? 'current' : ''}}" data-idx="{{item.idx}}" bindtap="onPickLevel">
+            <text class="lc-ico">{{item.icon}}</text>
+            <text class="lc-name">第{{item.num}}关 · {{item.name}}</text>
+            <text class="lc-diff {{item.diffCls}}">难度 {{item.diffText}}</text>
+            <text class="lc-tag">{{item.tag}}</text>
+            <text class="lc-stars">{{item.starsText}}</text>
+          </view>
+        </view>
+      </scroll-view>
+    </view>
+  </view>
+</view>

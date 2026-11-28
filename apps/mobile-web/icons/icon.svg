@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#619AF4"/>
+      <stop offset="100%" stop-color="#2D6CDF"/>
+    </linearGradient>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#0F172A" flood-opacity="0.22"/>
+    </filter>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#bg)"/>
+  <!-- White crisp heart badge -->
+  <path d="M256 418 C256 418 88 314 88 194 C88 132 136 86 196 86 C228 86 248 104 256 124 C264 104 284 86 316 86 C376 86 424 132 424 194 C424 314 256 418 256 418 Z" fill="#FFFFFF" filter="url(#sh)"/>
+  <!-- Decorative charcoal puzzle lines inside heart -->
+  <g fill="none" stroke="#2B303A" stroke-width="14" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M168 158 H228 V192 H152"/>
+    <path d="M286 154 H348 V204 H296"/>
+    <path d="M180 306 H244 V352"/>
+    <path d="M286 346 V298 H330"/>
+  </g>
+  <!-- Hero Azure Blue Arrow right across the heart -->
+  <line x1="150" y1="246" x2="332" y2="246" stroke="#2D85F5" stroke-width="22" stroke-linecap="round"/>
+  <polygon points="366,246 318,216 318,276" fill="#2D85F5"/>
+  <!-- Golden floating chime note -->
+  <g transform="translate(364, 72)" fill="#FBBF24" filter="url(#sh)">
+    <path d="M26 0 L76 -12 V54 C76 68 62 78 46 78 C32 78 22 69 22 57 C22 45 34 36 48 36 C54 36 59 38 62 40 V12 L34 19 V66 C34 80 20 90 4 90 C-10 90 -20 81 -20 69 C-20 57 -8 48 6 48 C12 48 17 50 20 52 V0 Z"/>
+  </g>
+</svg>

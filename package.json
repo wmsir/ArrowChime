@@ -1,0 +1,22 @@
+{
+  "name": "arrowchime",
+  "version": "1.0.0",
+  "description": "箭弦清音 (ArrowChime) — 指尖箭阵解谜 × 连点成曲零版权音律 × 1000关固定种子（手游 PWA/Capacitor 版 + 微信小程序原生版）",
+  "type": "module",
+  "scripts": {
+    "sync": "node scripts/sync-core.mjs",
+    "dev": "node scripts/dev-server.mjs",
+    "verify": "node scripts/sync-core.mjs && node scripts/verify-all.mjs"
+  },
+  "keywords": [
+    "arrow-puzzle",
+    "arrowchime",
+    "miniprogram",
+    "wechat-miniprogram",
+    "pwa",
+    "capacitor",
+    "web-audio",
+    "puzzle-game"
+  ],
+  "license": "MIT"
+}
