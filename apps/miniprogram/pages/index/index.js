@@ -168,7 +168,7 @@ Page({
         const startIdx = this._hasExplicitLevel
           ? this._initLevelIdx
           : this.engine.getSavedLevelIdx(this._initMode);
-        this.engine.startLevel(this._initMode, startIdx);
+        this.engine.startLevel(this._initMode, startIdx, { clampToUnlocked: true });
 
         this._running = true;
         this._lastTs = Date.now();
@@ -403,12 +403,22 @@ Page({
       return;
     }
     const mode = this.engine.mode === 'daily' || this.engine.mode === 'rush' ? 'classic' : this.engine.mode;
+    const targetIdx = Math.min(9999, val) - 1;
+    if (!this.engine.isLevelUnlocked(mode, targetIdx)) {
+      const maxNum = this.engine.getMaxUnlockedIdx(mode) + 1;
+      this._showToast(`🔒 第 ${val} 关尚未解锁，请先通关第 ${maxNum} 关！`);
+      return;
+    }
     this.setData({ showLevelsModal: false });
-    this.engine.startLevel(mode, Math.min(9999, val) - 1);
+    this.engine.startLevel(mode, targetIdx);
   },
   onPickLevel(e) {
     const idx = Number(e.currentTarget.dataset.idx);
     const mode = this.engine.mode === 'daily' || this.engine.mode === 'rush' ? 'classic' : this.engine.mode;
+    if (!this.engine.isLevelUnlocked(mode, idx)) {
+      this.engine.startLevel(mode, idx);
+      return;
+    }
     this.setData({ showLevelsModal: false });
     this.engine.startLevel(mode, idx);
   },
@@ -416,6 +426,7 @@ Page({
   _renderLevelsSheet(mode, activeChapter) {
     const activeRealmIdx = Math.min(REALMS.length - 1, Math.floor(activeChapter / 10));
     const realmStart = Math.floor(activeChapter / 10) * 10;
+    const maxUnlockedNum = this.engine.getMaxUnlockedIdx(mode) + 1;
     const chapterTabs = [];
     for (let i = 0; i < 10; i++) {
       const idx = realmStart + i;
@@ -425,29 +436,32 @@ Page({
     let chapterStars = 0;
     const levelCards = [];
     for (let i = 0; i < 10; i++) {
-      const sp = getLevelSpec(mode, startIdx + i);
+      const idx = startIdx + i;
+      const locked = !this.engine.isLevelUnlocked(mode, idx);
+      const sp = getLevelSpec(mode, idx);
       const rec = this.engine.save.completed[`${mode}:${sp.id}`];
       const stars = rec ? rec.stars : 0;
       chapterStars += stars;
       const d = sp.difficulty;
       const diffCls = d >= 8 ? 'master' : d >= 6 ? 'expert' : d >= 4 ? 'hard' : d >= 2.2 ? 'mid' : '';
       levelCards.push({
-        idx: startIdx + i,
+        idx,
         num: sp.num,
         name: sp.name,
-        icon: SHAPES[sp.shapeId]?.icon || '➔',
+        icon: locked ? '🔒' : SHAPES[sp.shapeId]?.icon || '➔',
         diffText: d.toFixed(1),
         diffCls,
-        tag: sp.tag,
-        starsText: '★'.repeat(stars) + '☆'.repeat(3 - stars),
-        current: this.engine.mode === mode && this.engine.levelIdx === startIdx + i,
+        tag: locked ? `需先通关第 ${idx} 关` : sp.tag,
+        starsText: locked ? '未解锁' : '★'.repeat(stars) + '☆'.repeat(3 - stars),
+        current: this.engine.mode === mode && this.engine.levelIdx === idx,
+        locked,
       });
     }
     const chapInfo = getChapterSummary(mode, activeChapter);
     this.setData({
       showLevelsModal: true,
-      levelsModalTitle: `${MODE_INFO[mode].title} · 1000关+无尽`,
-      jumpInput: String(this.engine.mode === mode ? this.engine.levelIdx + 1 : 1),
+      levelsModalTitle: `${MODE_INFO[mode].title}（已解锁至第 ${maxUnlockedNum} 关）`,
+      jumpInput: String(this.engine.mode === mode ? this.engine.levelIdx + 1 : maxUnlockedNum),
       activeRealmIdx,
       activeChapter,
       chapterTabs,

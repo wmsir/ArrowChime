@@ -617,10 +617,21 @@ body[data-theme="blueprint"] .tool-lbl em { color: #c4b5fd; }
   color: #ffffff;
   border-color: #111827;
 }
+.nav-chip.primary.locked {
+  background: var(--dock-bg);
+  color: var(--text-muted);
+  border-color: var(--dock-border);
+  opacity: 0.78;
+}
 body[data-theme="blueprint"] .nav-chip.primary {
   background: #38bdf8;
   color: #0f172a;
   border-color: #38bdf8;
+}
+body[data-theme="blueprint"] .nav-chip.primary.locked {
+  background: var(--dock-bg);
+  color: var(--text-muted);
+  border-color: var(--dock-border);
 }
 
 /* 弹窗通用 */
@@ -941,6 +952,9 @@ body[data-theme="blueprint"] .realm-tab.active { background: #38bdf8; border-col
 }
 .level-card:hover { border-color: var(--accent-blue); }
 .level-card.current { border-color: var(--accent-blue); background: rgba(45, 133, 245, 0.11); }
+.level-card.locked { opacity: 0.56; cursor: not-allowed; }
+.level-card.locked:hover { border-color: var(--dock-border); }
+.lc-lock-txt { font-size: 10px; font-weight: 700; color: var(--text-muted); }
 .level-card .lc-ico { font-size: 18px; }
 .level-card .lc-name { font-size: 11.5px; font-weight: 800; text-align: center; }
 .level-card .lc-diff {

@@ -198,13 +198,38 @@ console.log('[4/6] All 10 royalty-free songs, Tier 3 escalation & recital record
   eng.save.completed['classic:c1'] = { stars: 3, moves: 5, time: 8 };
   assert(eng.getHudSnapshot().clearedCount === 1, `clearedCount should exclude daily/custom (got ${eng.getHudSnapshot().clearedCount})`);
 
-  // Test mode resume persistence
+  // Test strict sequential progression lock (must clear level N before level N+1!)
+  const engProg = new ArrowChimeEngine({
+    storage: { load: () => null, save: () => {} },
+  });
+  engProg.startLevel('classic', 0);
+  assert(engProg.getMaxUnlockedIdx('classic') === 0, 'Fresh save should only unlock classic L1');
+  assert(engProg.getHudSnapshot().canGoNext === false, 'canGoNext must be false before clearing L1');
+  assert(engProg.startLevel('classic', 1) === false, 'Must block entering L2 before clearing L1');
+  assert(engProg.levelIdx === 0, 'Blocked startLevel must stay on L1');
+  assert(engProg.startLevel('classic', 50) === false, 'Must block jumping to L51 before clearing prior levels');
+
+  // Clear L1 -> L2 unlocks, L3 still locked!
+  engProg.handleVictory('blue_freed');
+  assert(engProg.getMaxUnlockedIdx('classic') === 1, 'Clearing L1 must unlock L2');
+  assert(engProg.getHudSnapshot().canGoNext === true, 'canGoNext must become true after clearing L1');
+  assert(engProg.startLevel('classic', 1) === true && engProg.levelIdx === 1, 'Entering unlocked L2 must succeed');
+  assert(engProg.getHudSnapshot().canGoNext === false, 'At L2 before clearing it, canGoNext must be false');
+  assert(engProg.startLevel('classic', 2) === false, 'Must block entering L3 before clearing L2');
+  // Replaying L1 still allows moving to L2
+  assert(engProg.startLevel('classic', 0) === true && engProg.getHudSnapshot().canGoNext === true, 'Replay L1 can advance to unlocked L2');
+  // URL clampToUnlocked clamps locked jump cleanly to current frontier (L2, idx=1)
+  assert(engProg.startLevel('classic', 99, { clampToUnlocked: true }) === true && engProg.levelIdx === 1, 'clampToUnlocked must clamp L100 to unlocked frontier L2');
+  engProg._clearTimers();
+
+  // Test mode resume persistence (within unlocked frontier)
+  eng.save.unlockedLevelByMode.classic = 30;
   eng.startLevel('classic', 25);
   assert(eng.getSavedLevelIdx('classic') === 25, 'lastLevelByMode should persist level 26 (idx 25)');
   assert(ACHIEVEMENTS.length === 12, 'Expected 12 achievement definitions');
   eng._clearTimers();
 }
-console.log('[5/6] Engine mechanics (Undo, Revive +1, Deadlock-safe Reverse, Chord Burst, Achievements) verified');
+console.log('[5/6] Engine mechanics (Sequential Lock, Undo, Revive +1, Deadlock-safe Reverse, Chord Burst, Achievements) verified');
 
 // 6. Mobile Web DOM binding & WeChat Mini Program config integrity
 const html = fs.readFileSync(path.join(root, 'apps/mobile-web/index.html'), 'utf8');

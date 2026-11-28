@@ -33,6 +33,15 @@ import {
 
 export const THEME_ORDER = ['classic', 'paper', 'jade', 'sakura', 'blueprint'];
 export const ZOOM_STEPS = [1, 1.35, 1.75];
+export const CAMPAIGN_MODES = ['classic', 'clear_all', 'twist', 'concert'];
+
+export function isCampaignMode(mode) {
+  return CAMPAIGN_MODES.includes(mode);
+}
+
+function getSpecIdPrefix(mode) {
+  return mode === 'concert' ? 'm' : mode[0];
+}
 
 export const ACHIEVEMENTS = [
   { id: 'first_clear', icon: '🌱', name: '初试清音', desc: '首次通关任意关卡' },
@@ -61,6 +70,12 @@ const DEFAULT_SAVE = {
     twist: 0,
     concert: 0,
   },
+  unlockedLevelByMode: {
+    classic: 0,
+    clear_all: 0,
+    twist: 0,
+    concert: 0,
+  },
   achievements: [],
   stats: {
     totalArrowsCleared: 0,
@@ -79,11 +94,27 @@ const DEFAULT_SAVE = {
 
 function mergeSave(raw) {
   const base = raw && typeof raw === 'object' ? raw : {};
+  const completed = { ...(base.completed || {}) };
+  const unlockedLevelByMode = { ...DEFAULT_SAVE.unlockedLevelByMode };
+  const lastLevelByMode = { ...DEFAULT_SAVE.lastLevelByMode, ...(base.lastLevelByMode || {}) };
+
+  for (const m of CAMPAIGN_MODES) {
+    const prefix = getSpecIdPrefix(m);
+    let consecutive = 0;
+    while (completed[`${m}:${prefix}${consecutive + 1}`]) {
+      consecutive++;
+    }
+    const savedUnlocked = Math.max(0, (base.unlockedLevelByMode?.[m] || 0) | 0);
+    unlockedLevelByMode[m] = Math.max(consecutive, savedUnlocked);
+    lastLevelByMode[m] = Math.min(Math.max(0, (lastLevelByMode[m] || 0) | 0), unlockedLevelByMode[m]);
+  }
+
   return {
     ...DEFAULT_SAVE,
     ...base,
-    completed: { ...(base.completed || {}) },
-    lastLevelByMode: { ...DEFAULT_SAVE.lastLevelByMode, ...(base.lastLevelByMode || {}) },
+    completed,
+    lastLevelByMode,
+    unlockedLevelByMode,
     achievements: Array.isArray(base.achievements) ? base.achievements.slice() : [],
     stats: {
       ...DEFAULT_SAVE.stats,
@@ -179,8 +210,19 @@ export class ArrowChimeEngine {
     } catch {}
   }
 
+  getMaxUnlockedIdx(mode) {
+    if (!isCampaignMode(mode)) return 0;
+    return Math.max(0, (this.save.unlockedLevelByMode?.[mode] || 0) | 0);
+  }
+
+  isLevelUnlocked(mode, idx) {
+    if (!isCampaignMode(mode)) return true;
+    return (idx | 0) <= this.getMaxUnlockedIdx(mode);
+  }
+
   getSavedLevelIdx(mode) {
-    return Math.max(0, (this.save.lastLevelByMode?.[mode] || 0) | 0);
+    const saved = Math.max(0, (this.save.lastLevelByMode?.[mode] || 0) | 0);
+    return isCampaignMode(mode) ? Math.min(saved, this.getMaxUnlockedIdx(mode)) : saved;
   }
 
   _schedule(fn, ms) {
@@ -214,6 +256,24 @@ export class ArrowChimeEngine {
   }
 
   startLevel(mode, idxOrSpec = 0, options = {}) {
+    let targetIdx = Math.max(0, idxOrSpec | 0);
+
+    // 严格闯关顺序校验：上一关通过以后才可以继续下一关！
+    if (isCampaignMode(mode)) {
+      const maxUnlocked = this.getMaxUnlockedIdx(mode);
+      if (targetIdx > maxUnlocked) {
+        if (options.clampToUnlocked) {
+          this.ui.onToast?.(`🔒 第 ${targetIdx + 1} 关尚未解锁，已定位至当前第 ${maxUnlocked + 1} 关！`, 2400);
+          targetIdx = maxUnlocked;
+        } else {
+          this.audio.playBlocked?.();
+          this.haptic.light?.();
+          this.ui.onToast?.(`🔒 请先通关第 ${maxUnlocked + 1} 关，才可解锁后续关卡！`, 2200);
+          return false;
+        }
+      }
+    }
+
     this.sessionId++;
     this._clearTimers();
     this.mode = mode;
@@ -223,8 +283,8 @@ export class ArrowChimeEngine {
       this.rushTimeLeft = 60.0;
       this.rushScore = 0;
     }
-    if (mode === 'classic' || mode === 'clear_all' || mode === 'twist' || mode === 'concert') {
-      this.levelIdx = Math.max(0, idxOrSpec | 0);
+    if (isCampaignMode(mode)) {
+      this.levelIdx = targetIdx;
       this.save.lastLevelByMode[mode] = this.levelIdx;
       this.persistSave();
     } else if (mode === 'custom') {
@@ -320,6 +380,7 @@ export class ArrowChimeEngine {
       const song = this.melody.getCurrentSong();
       this.ui.onToast?.(`🎼 第 ${built.spec.num} 乐章：《${song.name}》按住滑动可拨弦连奏！`, 2600);
     }
+    return true;
   }
 
   getActiveArrows() {
@@ -346,6 +407,8 @@ export class ArrowChimeEngine {
       mode: this.mode,
       modeInfo: MODE_INFO[this.mode] || MODE_INFO.classic,
       levelIdx: this.levelIdx,
+      maxUnlockedIdx: this.getMaxUnlockedIdx(this.mode),
+      canGoNext: !isCampaignMode(this.mode) || this.isLevelUnlocked(this.mode, this.levelIdx + 1),
       spec: s.spec,
       shape: s.shape,
       objective: this.getCurrentObjective(),
@@ -1032,6 +1095,13 @@ export class ArrowChimeEngine {
     const prev = this.save.completed[key];
     if (!prev || stars > prev.stars || (stars === prev.stars && s.moves < prev.moves)) {
       this.save.completed[key] = { stars, moves: s.moves, time: Number(s.elapsedSec.toFixed(1)) };
+    }
+    // 通关当前关后立即解锁下一关！
+    if (isCampaignMode(this.mode)) {
+      const nextIdx = this.levelIdx + 1;
+      if (nextIdx > this.getMaxUnlockedIdx(this.mode)) {
+        this.save.unlockedLevelByMode[this.mode] = nextIdx;
+      }
     }
     this.persistSave();
 

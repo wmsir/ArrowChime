@@ -286,7 +286,9 @@
 .share-btn { margin: 0; border: none; }
 .share-btn::after { border: none; }
 .nav-chip.primary { background: #111827; color: #ffffff; }
+.nav-chip.primary.locked { background: #f1f5f9; color: #94a3b8; opacity: 0.78; }
 .theme-blueprint .nav-chip.primary { background: #38bdf8; color: #0f172a; }
+.theme-blueprint .nav-chip.primary.locked { background: #1e293b; color: #64748b; }
 
 /* 弹窗 */
 .modal-backdrop {
@@ -393,6 +395,7 @@
   gap: 4rpx;
 }
 .level-card.current { border-color: #2d85f5; background: rgba(45, 133, 245, 0.1); }
+.level-card.locked { opacity: 0.56; }
 .lc-ico { font-size: 34rpx; }
 .lc-name { font-size: 22rpx; font-weight: 800; }
 .lc-diff { font-size: 19rpx; font-weight: 800; padding: 2rpx 12rpx; border-radius: 999rpx; background: rgba(16, 185, 129, 0.14); color: #047857; }

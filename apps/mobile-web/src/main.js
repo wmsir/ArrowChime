@@ -118,7 +118,7 @@ class MobileApp {
       const initLvl = params.has('level')
         ? Math.max(0, (parseInt(params.get('level') || '1', 10) || 1) - 1)
         : this.engine.getSavedLevelIdx(initMode);
-      this.engine.startLevel(initMode, initLvl);
+      this.engine.startLevel(initMode, initLvl, { clampToUnlocked: true });
     }
 
     requestAnimationFrame((ts) => this.loop(ts));
@@ -349,10 +349,19 @@ class MobileApp {
     const hasCampaign = getCampaignLength(snap.mode) > 0;
     this.dom.btnPrevLevel.classList.toggle('hidden', !hasCampaign);
     this.dom.btnPrevLevel.disabled = snap.levelIdx <= 0;
+    const nextLocked = hasCampaign && !snap.canGoNext;
+    this.dom.btnNextLevelQuick.classList.toggle('locked', nextLocked);
+    this.dom.btnNextLevelQuick.title = nextLocked
+      ? `请先通关当前第 ${snap.levelIdx + 1} 关后再继续下一关`
+      : '下一关 [→]';
     this.dom.btnNextLevelQuick.textContent = hasCampaign
-      ? snap.mode === 'concert'
-        ? '下乐章 ›'
-        : '下一关 ›'
+      ? nextLocked
+        ? snap.mode === 'concert'
+          ? '🔒 下乐章'
+          : '🔒 下一关'
+        : snap.mode === 'concert'
+          ? '下乐章 ›'
+          : '下一关 ›'
       : snap.mode === 'rush'
         ? '重冲'
         : snap.mode === 'custom'
@@ -536,11 +545,16 @@ class MobileApp {
           : 0;
     const isConcert = mode === 'concert';
     const activeRealmIdx = Math.min(REALMS.length - 1, Math.floor(activeChapter / 10));
+    const maxUnlockedIdx = this.engine.getMaxUnlockedIdx(mode);
+    const maxUnlockedNum = maxUnlockedIdx + 1;
 
     this.dom.levelsModalTitle.textContent = isConcert
-      ? '🎼 音律乐章 · 曲目关卡'
-      : `${MODE_INFO[mode].title} · 1000关+无尽`;
-    this.dom.jumpLevelInput.value = String(this.engine.mode === mode ? this.engine.levelIdx + 1 : 1);
+      ? `🎼 音律乐章（已解锁至第 ${maxUnlockedNum} 乐章）`
+      : `${MODE_INFO[mode].title}（已解锁至第 ${maxUnlockedNum} 关）`;
+    this.dom.jumpLevelInput.value = String(this.engine.mode === mode ? this.engine.levelIdx + 1 : maxUnlockedNum);
+    this.dom.jumpLevelInput.max = String(maxUnlockedNum);
+    const jumpLbl = document.querySelector('label[for="jumpLevelInput"]');
+    if (jumpLbl) jumpLbl.textContent = `快速直达已解锁关号（1–${maxUnlockedNum}）`;
 
     this.dom.realmTabs.classList.toggle('hidden', isConcert);
     if (!isConcert) {
@@ -586,20 +600,30 @@ class MobileApp {
     this.dom.levelsGrid.innerHTML = '';
     specs.forEach((lvl, offset) => {
       const idx = startIdx + offset;
+      const locked = !this.engine.isLevelUnlocked(mode, idx);
       const rec = this.engine.save.completed[`${mode}:${lvl.id}`];
       const stars = rec ? rec.stars : 0;
       const btn = document.createElement('button');
-      btn.className = 'level-card' + (this.engine.mode === mode && this.engine.levelIdx === idx ? ' current' : '');
-      const starHtml = [0, 1, 2].map((i) => `<span class="${i < stars ? 'on' : ''}">★</span>`).join('');
-      const icon = SHAPES[lvl.shapeId]?.icon || '➔';
+      btn.className =
+        'level-card' +
+        (this.engine.mode === mode && this.engine.levelIdx === idx ? ' current' : '') +
+        (locked ? ' locked' : '');
+      const starHtml = locked
+        ? '<span class="lc-lock-txt">🔒 通关前置解锁</span>'
+        : [0, 1, 2].map((i) => `<span class="${i < stars ? 'on' : ''}">★</span>`).join('');
+      const icon = locked ? '🔒' : SHAPES[lvl.shapeId]?.icon || '➔';
       btn.innerHTML = `
         <span class="lc-ico">${icon}</span>
         <span class="lc-name">第${lvl.num}关 · ${lvl.name}</span>
         <span class="lc-diff ${this.getDiffClass(lvl.difficulty)}">难度 ${lvl.difficulty.toFixed(1)}</span>
-        <span class="lc-tag">${lvl.tag}</span>
+        <span class="lc-tag">${locked ? `需先通关第 ${idx} 关` : lvl.tag}</span>
         <span class="lc-stars">${starHtml}</span>
       `;
       btn.addEventListener('click', () => {
+        if (locked) {
+          this.engine.startLevel(mode, idx); // 触发锁定音效与明确提示，不关闭弹窗
+          return;
+        }
         this.hideAllModals();
         this.engine.startLevel(mode, idx);
       });
@@ -714,8 +738,14 @@ class MobileApp {
         this.engine.mode === 'daily' || this.engine.mode === 'rush' || this.engine.mode === 'custom'
           ? 'classic'
           : this.engine.mode;
+      const targetIdx = Math.min(9999, val) - 1;
+      if (!this.engine.isLevelUnlocked(targetMode, targetIdx)) {
+        const maxNum = this.engine.getMaxUnlockedIdx(targetMode) + 1;
+        this.showToast(`🔒 第 ${val} 关尚未解锁，请先通关第 ${maxNum} 关！`);
+        return;
+      }
       this.hideAllModals();
-      this.engine.startLevel(targetMode, Math.min(9999, val) - 1);
+      this.engine.startLevel(targetMode, targetIdx);
     };
     this.dom.btnJumpLevel.addEventListener('click', handleJump);
     this.dom.jumpLevelInput.addEventListener('keydown', (e) => {

@@ -104,7 +104,7 @@
       <view class="level-nav">
         <button class="nav-chip share-btn" open-type="share">分享</button>
         <view wx:if="{{hasCampaign}}" class="nav-chip" bindtap="onPrevLevel">‹</view>
-        <view class="nav-chip primary" bindtap="onNextLevel">{{hasCampaign ? '下一关 ›' : '重来'}}</view>
+        <view class="nav-chip primary {{hasCampaign && !hud.canGoNext ? 'locked' : ''}}" bindtap="onNextLevel">{{hasCampaign ? (hud.canGoNext ? '下一关 ›' : '🔒 下一关') : '重来'}}</view>
       </view>
     </view>
   </view>
@@ -200,7 +200,7 @@
       </view>
       <scroll-view scroll-y class="modal-scroll">
         <view class="levels-grid">
-          <view wx:for="{{levelCards}}" wx:key="num" class="level-card {{item.current ? 'current' : ''}}" data-idx="{{item.idx}}" bindtap="onPickLevel">
+          <view wx:for="{{levelCards}}" wx:key="num" class="level-card {{item.current ? 'current' : ''}} {{item.locked ? 'locked' : ''}}" data-idx="{{item.idx}}" bindtap="onPickLevel">
             <text class="lc-ico">{{item.icon}}</text>
             <text class="lc-name">第{{item.num}}关 · {{item.name}}</text>
             <text class="lc-diff {{item.diffCls}}">难度 {{item.diffText}}</text>
