@@ -1,4 +1,4 @@
-name: Build & Release ArrowChime (Android APK + iOS IPA + MiniProgram + PWA)
+name: Build & Release ArrowChime (Android APK + iOS IPA + MiniProgram)
 
 on:
   push:
@@ -13,8 +13,6 @@ on:
 
 permissions:
   contents: write
-  pages: write
-  id-token: write
 
 jobs:
   verify:
@@ -57,14 +55,18 @@ jobs:
       - name: Apply custom launcher icons & portrait lock
         run: |
           for dir in apps/mobile-app/android/app/src/main/res/mipmap-*; do
-            if [ -d "$dir" ]; then
-              cp apps/mobile-web/icons/icon-192.png "$dir/ic_launcher.png" || true
-              cp apps/mobile-web/icons/icon-192.png "$dir/ic_launcher_round.png" || true
-              cp apps/mobile-web/icons/icon-512.png "$dir/ic_launcher_foreground.png" || true
+            if [ -d "$dir" ] && [[ "$dir" != *"anydpi"* ]]; then
+              cp apps/mobile-web/icons/icon-192.png "$dir/ic_launcher.png"
+              cp apps/mobile-web/icons/icon-192.png "$dir/ic_launcher_round.png"
+              cp apps/mobile-web/icons/icon-512.png "$dir/ic_launcher_foreground.png"
             fi
           done
           node -e '
             const fs = require("fs");
+            const bgPath = "apps/mobile-app/android/app/src/main/res/values/ic_launcher_background.xml";
+            if (fs.existsSync(bgPath)) {
+              fs.writeFileSync(bgPath, "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n  <color name=\"ic_launcher_background\">#619AF4</color>\n</resources>\n");
+            }
             const p = "apps/mobile-app/android/app/src/main/AndroidManifest.xml";
             let xml = fs.readFileSync(p, "utf8");
             if (!xml.includes("screenOrientation")) {
@@ -102,6 +104,7 @@ jobs:
             "release-artifacts/aligned.apk"
           "$BUILD_TOOLS/apksigner" verify --verbose "release-artifacts/ArrowChime-Android-${TAG}.apk"
           rm -f release-artifacts/aligned.apk
+          ls -lh "release-artifacts/ArrowChime-Android-${TAG}.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
@@ -127,7 +130,7 @@ jobs:
           npm install --no-audit --no-fund
           npx cap add ios
           npx cap sync ios
-      - name: Apply AppIcon 1024x1024 & iOS portrait Info.plist
+      - name: Apply AppIcon 1024x1024 & iOS Info.plist
         run: |
           ICON_DIR="apps/mobile-app/ios/App/App/Assets.xcassets/AppIcon.appiconset"
           cp apps/mobile-web/icons/icon-1024.png "$ICON_DIR/AppIcon-512@2x.png"
@@ -195,30 +198,6 @@ jobs:
           name: miniprogram-zip
           path: release-artifacts/*.zip
 
-  deploy-pages:
-    name: Deploy Mobile PWA to GitHub Pages
-    needs: verify
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-      - name: Build static PWA bundle
-        run: |
-          node scripts/sync-core.mjs
-          node scripts/generate-icons.mjs
-          node scripts/prepare-mobile-www.mjs
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: apps/mobile-app/www
-      - id: deployment
-        uses: actions/deploy-pages@v4
-
   publish-release:
     name: Publish GitHub Release
     needs: [build-android, build-ios, build-miniprogram]
@@ -238,19 +217,19 @@ jobs:
           cat << 'EOF' > release-notes.md
           ## 🎵 箭弦清音 · ArrowChime 正式发布
 
-          指尖箭阵解谜 × 连点成曲音律体验 × 1000 关双规律难度曲线（全员同关 100% 一致）！
+          指尖箭阵解谜 × 疾速连点演奏曲目 × 1000 关双规律难度曲线（全端同关 100% 一致）！
 
-          ### 📲 下载与安装说明
+          ### 📲 手机下载与安装说明
 
-          - **🤖 安卓手机（直接下载安装）**：下载附件中的 **`ArrowChime-Android-*.apk`**，在手机上直接点击安装即可离线畅玩。
-          - **🍎 iPhone / iPad（两种使用方式）**：
-            1. **免签即玩（最推荐）**：用 Safari 打开在线手游版 [https://wmsir.github.io/ArrowChime/](https://wmsir.github.io/ArrowChime/) → 点击底部分享按钮 → **「添加到主屏幕」**，即可获得全屏离线独立 App 体验！
-            2. **原生安装包**：下载附件中的 **`ArrowChime-iOS-*.ipa`**（未签名 arm64 Release 包），使用 AltStore / Sideloadly / 爱思助手 / TrollStore 或个人 Apple ID 签名后安装。
-          - **💬 微信小程序版**：下载 **`ArrowChime-WeChat-MiniProgram-*.zip`** 解压，在微信开发者工具中直接导入即可预览与发布。
+          - **🤖 安卓手机（直接安装）**：下载附件中的 **`ArrowChime-Android-*.apk`**（已签名 Release 包），手机直接安装即可离线畅玩。
+          - **🍎 iPhone / iPad（两种方式）**：
+            1. **免签即玩（推荐）**：用 Safari 打开在线手游版 [https://wmsir.github.io/ArrowChime/](https://wmsir.github.io/ArrowChime/) → 点击底部分享按钮 → **「添加到主屏幕」**，即可获得全屏离线独立 App 体验！
+            2. **原生安装包**：下载附件中的 **`ArrowChime-iOS-*.ipa`**（arm64 Release 包），使用 AltStore / Sideloadly / 爱思助手 / TrollStore 或个人 Apple ID 签名后安装。
+          - **💬 微信小程序版**：下载 **`ArrowChime-WeChat-MiniProgram-*.zip`** 解压，在微信开发者工具中直接导入即可预览与发版。
 
           ### ✨ 本版亮点
-          - **连点成曲**：连续快速点击箭头可顺滑演奏《卡农》《茉莉花》《致爱丽丝》《星空小星星》《欢乐颂》《云端箭弦》，4+ 疾速连击解锁【华彩和声】，8+ 极速连击触发【音律狂想】！
-          - **1000 关 + 无尽神域**：10 大百关境界 × 每 10 关锯齿波浪难度曲线，全端同关编号 100% 一致，支持深链与微信同题分享。
+          - **连点成曲**：连续快速点击箭头顺滑演奏《卡农 · D大调清泉》《茉莉花 · 江南古筝》《致爱丽丝 · 灵动钢琴》《星空小星星 · 梦幻八音盒》《欢乐颂 · 璀璨钟琴》《云端箭弦 · 算法即兴曲》，4+ 连击触发【华彩和声】，8+ 连击触发【音律狂想】！
+          - **1000 关 + 无尽神域**：10 大百关境界 × 每 10 关锯齿波浪难度曲线，全端同关 6 位编号 100% 一致。
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then
