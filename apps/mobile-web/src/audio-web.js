@@ -12,6 +12,21 @@ export class WebAudioMusicEngine {
     this.masterGain = null;
     this.reverbInput = null;
     this.muted = false;
+    this._iosUnlocked = false;
+  }
+
+  /** iOS Safari / WKWebView 需在首次 touchstart 内同步播放静音 1-sample 缓冲解锁音频 */
+  unlockIOS() {
+    const ctx = this.ensureContext();
+    if (!ctx || this._iosUnlocked) return;
+    try {
+      const buf = ctx.createBuffer(1, 1, 22050);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.start(0);
+      this._iosUnlocked = true;
+    } catch {}
   }
 
   setMuted(muted) {

@@ -10,7 +10,7 @@
   <title>箭弦清音 · 指尖箭阵音律解谜手游</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
-  <link rel="apple-touch-icon" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" sizes="192x192" href="./icons/icon-192.png" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body data-theme="classic">
@@ -35,7 +35,7 @@
         </button>
       </div>
       <div class="top-icon-actions">
-        <button class="icon-btn" id="btnMusic" title="箭弦乐坊 · 切换零版权演奏曲目">
+        <button class="icon-btn" id="btnMusic" title="箭弦乐坊 · 切换演奏曲目">
           <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
         </button>
         <button class="icon-btn" id="btnLevels" title="选择关卡（1000关+无尽）">
@@ -85,9 +85,9 @@
           <div class="combo-pill hidden" id="comboPill">连击 ×3</div>
         </div>
 
-        <!-- 🎵 连点成曲 · 实时音律律动条（点击可切换 6 首零版权名曲） -->
+        <!-- 🎵 连点成曲 · 实时音律律动条（点击可切换曲目） -->
         <div class="music-row">
-          <button class="music-chip" id="musicChip" title="点击切换演奏曲目（快速连点可解锁华彩和声与音律狂想！）">
+          <button class="music-chip" id="musicChip" title="点击切换曲目（快速连点解锁华彩和声与音律狂想！）">
             <span class="eq-bars" id="eqBars" aria-hidden="true">
               <i></i><i></i><i></i><i></i><i></i>
             </span>
@@ -143,14 +143,14 @@
     </main>
   </div>
 
-  <!-- 🎵 箭弦乐坊 · 零版权曲目选择弹窗 -->
+  <!-- 🎵 箭弦乐坊 · 曲目选择弹窗 -->
   <div class="modal-backdrop hidden" id="musicModal" role="dialog" aria-modal="true">
     <div class="modal-box music-box">
       <div class="modal-head">
-        <h2 class="modal-title">🎵 箭弦乐坊 · 零版权曲库</h2>
+        <h2 class="modal-title">🎵 箭弦乐坊</h2>
         <button class="close-btn" data-close="musicModal" aria-label="关闭">✕</button>
       </div>
-      <p class="music-desc">快速连续点击箭头飞出，即可顺畅奏响下方曲目；达到 <strong>4+ 疾速连击</strong>自动解锁【华彩和声】，<strong>8+ 极速连击</strong>触发【音律狂想】！全部由本地物理合成引擎演奏，<strong>100% 零版权</strong>。</p>
+      <p class="music-desc">快速连续点击箭头飞出，即可顺畅奏响所选曲目；<strong>4+ 疾速连击</strong>解锁【华彩和声】，<strong>8+ 极速连击</strong>触发【音律狂想】！</p>
       <div class="song-list" id="songList"></div>
     </div>
   </div>

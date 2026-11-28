@@ -1,8 +1,14 @@
 node_modules/
+apps/mobile-app/node_modules/
+apps/mobile-app/www/
+apps/mobile-app/android/
+apps/mobile-app/ios/
+release-artifacts/
+*.keystore
+*.apk
+*.ipa
 .DS_Store
 Thumbs.db
 *.log
 dist/
-android/
-ios/
 .vscode/

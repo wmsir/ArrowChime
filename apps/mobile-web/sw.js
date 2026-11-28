@@ -1,10 +1,12 @@
-const CACHE_NAME = 'arrowchime-v1.0.0';
+const CACHE_NAME = 'arrowchime-v1.0.1';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './manifest.webmanifest',
   './icons/icon.svg',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
   './src/main.js',
   './src/audio-web.js',
   './core/shapes.js',

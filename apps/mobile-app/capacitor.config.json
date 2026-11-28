@@ -1,14 +1,15 @@
 {
   "appId": "com.arrowchime.game",
   "appName": "箭弦清音",
-  "webDir": ".",
+  "webDir": "www",
   "bundledWebRuntime": false,
   "server": {
     "androidScheme": "https"
   },
   "ios": {
-    "contentInset": "always",
-    "backgroundColor": "#619AF4"
+    "contentInset": "automatic",
+    "backgroundColor": "#619AF4",
+    "allowsLinkPreview": false
   },
   "android": {
     "backgroundColor": "#619AF4",

@@ -139,25 +139,23 @@
     </view>
   </view>
 
-  <!-- 🎵 箭弦乐坊选曲弹窗 -->
+  <!-- 🎵 箭弦乐坊选曲弹窗（仅展示曲名） -->
   <view wx:if="{{showMusicModal}}" class="modal-backdrop" bindtap="onCloseModals">
     <view class="modal-box sheet-box" catchtap="noop">
       <view class="modal-head">
-        <text class="modal-title">🎵 箭弦乐坊 · 零版权曲库</text>
+        <text class="modal-title">🎵 箭弦乐坊</text>
         <view class="close-btn" bindtap="onCloseModals">✕</view>
       </view>
       <scroll-view scroll-y class="modal-scroll">
         <view class="song-item {{hud.songMode === 'auto' ? 'active' : ''}}" data-song="auto" bindtap="onSelectSong">
           <view class="song-meta">
             <text class="song-name">✨ 自动随关换曲（推荐）</text>
-            <text class="song-origin">6 首零版权名曲与即兴乐章随关卡轮换</text>
           </view>
           <text class="song-btn">{{hud.songMode === 'auto' ? '当前' : '选用'}}</text>
         </view>
         <view wx:for="{{songs}}" wx:key="id" class="song-item {{hud.songMode === item.id ? 'active' : ''}}" data-song="{{item.id}}" bindtap="onSelectSong">
           <view class="song-meta">
             <text class="song-name">🎵 {{item.name}}</text>
-            <text class="song-origin">{{item.origin}}</text>
           </view>
           <text class="song-btn" data-preview="{{item.id}}" catchtap="onPreviewSong">试听</text>
         </view>

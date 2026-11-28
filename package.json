@@ -1,16 +1,20 @@
 {
   "name": "arrowchime",
   "version": "1.0.0",
-  "description": "箭弦清音 (ArrowChime) — 指尖箭阵解谜 × 连点成曲零版权音律 × 1000关固定种子（手游 PWA/Capacitor 版 + 微信小程序原生版）",
+  "description": "箭弦清音 (ArrowChime) — 指尖箭阵解谜 × 连点成曲 × 1000关跨端同题（Android APK / iOS IPA / PWA 手游 + 微信小程序原生版）",
   "type": "module",
   "scripts": {
+    "icons": "node scripts/generate-icons.mjs",
     "sync": "node scripts/sync-core.mjs",
+    "prepare:mobile": "node scripts/sync-core.mjs && node scripts/generate-icons.mjs && node scripts/prepare-mobile-www.mjs",
     "dev": "node scripts/dev-server.mjs",
-    "verify": "node scripts/sync-core.mjs && node scripts/verify-all.mjs"
+    "verify": "node scripts/sync-core.mjs && node scripts/generate-icons.mjs && node scripts/verify-all.mjs"
   },
   "keywords": [
     "arrow-puzzle",
     "arrowchime",
+    "android-apk",
+    "ios-ipa",
     "miniprogram",
     "wechat-miniprogram",
     "pwa",

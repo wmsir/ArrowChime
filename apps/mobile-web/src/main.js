@@ -337,13 +337,12 @@ class MobileApp {
     const curMode = this.engine.melody.mode;
     this.dom.songList.innerHTML = '';
 
-    // 自动随关轮换选项
+    // 自动随关轮换选项（只显示简洁名称）
     const autoRow = document.createElement('div');
     autoRow.className = 'song-item' + (curMode === 'auto' ? ' active' : '');
     autoRow.innerHTML = `
       <div class="song-meta">
         <span class="song-name">✨ 自动随关换曲（推荐）</span>
-        <span class="song-origin">每换一关自动轮换 6 首零版权名曲与即兴乐章</span>
       </div>
       <span class="song-preview-btn">${curMode === 'auto' ? '当前' : '选用'}</span>
     `;
@@ -359,7 +358,6 @@ class MobileApp {
       item.innerHTML = `
         <div class="song-meta">
           <span class="song-name">🎵 ${song.name}</span>
-          <span class="song-origin">${song.origin}</span>
         </div>
         <button class="song-preview-btn" type="button">试听</button>
       `;
@@ -492,6 +490,7 @@ class MobileApp {
 
   bindEvents() {
     window.addEventListener('resize', () => this.attachAndResizeCanvas());
+    window.addEventListener('touchstart', () => this.audio.unlockIOS(), { once: true, passive: true });
 
     this.dom.modePills.addEventListener('click', (e) => {
       const btn = e.target.closest('.mode-pill');

@@ -118,7 +118,8 @@ for (const id of domIds) {
 }
 for (const jsonRel of [
   'apps/mobile-web/manifest.webmanifest',
-  'apps/mobile-web/capacitor.config.json',
+  'apps/mobile-app/package.json',
+  'apps/mobile-app/capacitor.config.json',
   'apps/miniprogram/app.json',
   'apps/miniprogram/project.config.json',
   'apps/miniprogram/sitemap.json',
