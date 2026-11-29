@@ -1991,7 +1991,9 @@ export class ArrowChimeEngine {
       this.save = mergeSave(parsed);
       this.themeIdx = Math.max(0, THEME_ORDER.indexOf(this.save.theme || 'classic'));
       this.renderer.setTheme(THEME_ORDER[this.themeIdx]);
+      this.renderer.setColorblindMode?.(Boolean(this.save.settings.colorblindMode));
       this.melody.setSongMode(this.save.songMode || 'auto');
+      this.melody.setTimbreOverride(this.save.settings.timbreOverride || 'auto');
       this.audio.setVolume?.(this.save.settings.volume);
       this.audio.setMuted?.(Boolean(this.save.muted));
       this.persistSave();
@@ -2006,7 +2008,9 @@ export class ArrowChimeEngine {
     this.save = mergeSave({});
     this.themeIdx = 0;
     this.renderer.setTheme('classic');
+    this.renderer.setColorblindMode?.(false);
     this.melody.setSongMode('auto');
+    this.melody.setTimbreOverride('auto');
     this.audio.setVolume?.(this.save.settings.volume);
     this.audio.setMuted?.(false);
     this.persistSave();
@@ -2014,14 +2018,17 @@ export class ArrowChimeEngine {
   }
 
   cycleTheme() {
-    this.themeIdx = (this.themeIdx + 1) % THEME_ORDER.length;
-    const id = THEME_ORDER[this.themeIdx];
-    this.renderer.setTheme(id);
-    this.save.theme = id;
+    const unlocked = THEME_ORDER.filter((t) => this.isThemeUnlocked(t));
+    const pool = unlocked.length > 0 ? unlocked : ['classic'];
+    const curId = THEME_ORDER[this.themeIdx] || 'classic';
+    const nextId = pool[(pool.indexOf(curId) + 1) % pool.length];
+    this.themeIdx = Math.max(0, THEME_ORDER.indexOf(nextId));
+    this.renderer.setTheme(nextId);
+    this.save.theme = nextId;
     this.persistSave();
     this.emitHud();
-    this.ui.onToast?.(`🎨 画纸主题：${THEMES[id].name}`);
-    return id;
+    this.ui.onToast?.(`🎨 画纸主题：${THEMES[nextId].name}`);
+    return nextId;
   }
 
   setTheme(id) {

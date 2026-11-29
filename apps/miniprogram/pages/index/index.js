@@ -275,18 +275,20 @@ Page({
 
     const rushTxt = `${Math.max(0, snap.rushTimeLeft).toFixed(1)}秒`;
     this._lastRushText = rushTxt;
-    const hasCampaign = getCampaignLength(snap.mode) > 0;
-    const nextBtnText = hasCampaign
-      ? snap.canGoNext
-        ? snap.mode === 'concert'
-          ? '下乐章 ›'
-          : '下一关 ›'
-        : snap.mode === 'concert'
-          ? '🔒 下乐章'
-          : '🔒 下一关'
-      : snap.mode === 'rush'
-        ? '重冲'
-        : '重置今日';
+    const hasCampaign = getCampaignLength(snap.mode) > 0 && !snap.isShareChallenge;
+    const nextBtnText = snap.isShareChallenge
+      ? '回主线 ›'
+      : hasCampaign
+        ? snap.canGoNext
+          ? snap.mode === 'concert'
+            ? '下乐章 ›'
+            : '下一关 ›'
+          : snap.mode === 'concert'
+            ? '🔒 下乐章'
+            : '🔒 下一关'
+        : snap.mode === 'rush'
+          ? '重冲'
+          : '重置今日';
 
     this.setData({
       hud: snap,
@@ -441,13 +443,18 @@ Page({
   onZoom() { this.engine.cycleZoom(); },
   onRestart() {
     this.onCloseModals();
-    this.engine.startLevel(this.engine.mode, this.engine.mode === 'rush' ? 0 : this.engine.levelIdx);
+    this.engine.startLevel(this.engine.mode, this.engine.mode === 'rush' ? 0 : this.engine.levelIdx, {
+      isShareChallenge: Boolean(this.engine.state.isShareChallenge),
+      challengeMeta: this.engine.state.challengeMeta,
+    });
   },
   onPrevLevel() {
     if (this.engine.levelIdx > 0) this.engine.startLevel(this.engine.mode, this.engine.levelIdx - 1);
   },
   onNextLevel() {
-    if (getCampaignLength(this.engine.mode) > 0) {
+    if (this.engine.state.isShareChallenge) {
+      this.engine.startLevel('classic', this.engine.getMaxUnlockedIdx('classic'));
+    } else if (getCampaignLength(this.engine.mode) > 0) {
       this.engine.startLevel(this.engine.mode, this.engine.levelIdx + 1);
     } else {
       this.engine.startLevel(this.engine.mode, 0);
@@ -477,7 +484,10 @@ Page({
   onVictoryReplay() {
     this.audio.stopRecital();
     this.setData({ victoryData: null });
-    this.engine.startLevel(this.engine.mode, this.engine.levelIdx);
+    this.engine.startLevel(this.engine.mode, this.engine.levelIdx, {
+      isShareChallenge: Boolean(this.engine.state.isShareChallenge),
+      challengeMeta: this.engine.state.challengeMeta,
+    });
   },
   onDoubleCoins() {
     if (this.adManager?.hasRewardedAd()) {

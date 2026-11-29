@@ -317,12 +317,21 @@ console.log('[4/6] All 12 royalty-free songs, Tier 3 escalation, cadence & recit
   assert(engNoDup.save.stats.perfectThreeStars === starsAfterBlue, 'P0-7: Bonus clearing must NOT double-count perfectThreeStars');
   engNoDup._clearTimers();
 
-  // Weekly challenge + Daily Check-in + Colorblind setting
+  // Weekly challenge + Daily Check-in + Colorblind + Theme lock + Reset sync
   const wk = buildLevel('weekly', 0);
   assert(verifyPuzzle(wk.arrows, wk.width, wk.height).allClearable, 'Weekly challenge must be solvable');
   eng.setColorblindMode(true);
   assert(eng.save.settings.colorblindMode === true && eng.renderer.colorblindMode === true, 'Colorblind mode must sync to renderer');
   assert(eng.claimDailyCheckin().ok === true && eng.claimDailyCheckin().ok === false, 'Daily check-in must grant once per day');
+  const freshThemeEng = new ArrowChimeEngine({ storage: { load: () => null, save: () => {} } });
+  const cycled1 = freshThemeEng.cycleTheme();
+  const cycled2 = freshThemeEng.cycleTheme();
+  assert(cycled1 === 'paper' && cycled2 === 'classic', `cycleTheme must stay within unlocked themes (got ${cycled1}, ${cycled2})`);
+  freshThemeEng._clearTimers();
+
+  // Ensure CanvasRenderer never calls native ctx.roundRect (throws sequence TypeError on WeChat DevTools Electron!)
+  const rendererSrc = fs.readFileSync(path.join(root, 'packages/core/canvas-renderer.js'), 'utf8');
+  assert(!rendererSrc.includes('ctx.roundRect'), 'canvas-renderer.js must not call ctx.roundRect (breaks WeChat MiniGame)');
 
   // Test settings persistence & save export/import round-trip
   eng.setVolume(0.55);

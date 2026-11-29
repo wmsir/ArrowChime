@@ -1128,10 +1128,14 @@ class MobileApp {
       const blob = await new Promise((res) => cardCanvas.toBlob(res, 'image/png'));
       if (blob) {
         shareFile = new File([blob], `ArrowChime-${snap.fingerprint}.png`, { type: 'image/png' });
-        // 若支持 Web Share Files 则直接弹出系统图文分享；否则胜利分享时同时提供下载战绩图 + 复制链接
+        // 若支持 Web Share Files 则直接弹出系统图文分享；用户取消分享时安静退出不重复弹窗
         if (navigator.canShare && shareFile && navigator.canShare({ files: [shareFile] })) {
-          await navigator.share({ title: '箭弦清音 · 同题PK', text: shareText, files: [shareFile] });
-          return;
+          try {
+            await navigator.share({ title: '箭弦清音 · 同题PK', text: shareText, files: [shareFile] });
+            return;
+          } catch (err) {
+            if (err && err.name === 'AbortError') return;
+          }
         }
         if (victoryData) {
           const dlUrl = URL.createObjectURL(blob);

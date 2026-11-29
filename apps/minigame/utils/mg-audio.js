@@ -291,7 +291,7 @@ export class MiniGameAudioEngine {
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(175, now);
       osc.frequency.exponentialRampToValueAtTime(68, now + 0.11);
-      g.gain.setValueAtTime(0.2, now);
+      g.gain.setValueAtTime(Math.max(0.002, 0.2 * this.volume), now);
       g.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
       osc.connect(g);
       g.connect(ctx.destination);
