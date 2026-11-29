@@ -54,7 +54,7 @@ for (const [srcName, dstName] of imageMap) {
   }
 }
 
-// 3. 同步 5 张真实竖屏游戏实机截图
+// 3. 同步 5 张基础竖屏实机截图 + 微信提审表单分类目录（1-场景截图 / 2-玩法截图 / 3-系统功能截图）
 const shotSrcDir = path.join(assetsSrc, 'screenshots');
 let copiedShots = 0;
 if (fs.existsSync(shotSrcDir)) {
@@ -62,6 +62,21 @@ if (fs.existsSync(shotSrcDir)) {
     if (!/\.(png|jpe?g)$/i.test(file)) continue;
     fs.copyFileSync(path.join(shotSrcDir, file), path.join(shotOut, file));
     copiedShots++;
+  }
+}
+const submitSetsSrc = path.join(assetsSrc, 'submit-sets');
+if (fs.existsSync(submitSetsSrc)) {
+  for (const sub of fs.readdirSync(submitSetsSrc).sort()) {
+    const fromSub = path.join(submitSetsSrc, sub);
+    if (!fs.statSync(fromSub).isDirectory()) continue;
+    const toSub = path.join(imgOut, sub);
+    fs.rmSync(toSub, { recursive: true, force: true });
+    fs.mkdirSync(toSub, { recursive: true });
+    for (const file of fs.readdirSync(fromSub).sort()) {
+      if (!/\.(png|jpe?g)$/i.test(file)) continue;
+      fs.copyFileSync(path.join(fromSub, file), path.join(toSub, file));
+      copiedShots++;
+    }
   }
 }
 

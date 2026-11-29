@@ -1,6 +1,6 @@
 # 《箭弦清音 · ArrowChime》微信小游戏工程（`compileType: "game"`）
 
-本目录是专为 **微信小游戏账号（AppID：`wx8ba158a547bca23e`）** 打造的原生 Canvas 小游戏工程，包含标准 `game.json`、`game.js`、CADPA `8+` 适龄提示与健康游戏忠告、内置分享兜底封面 `assets/share-cover.jpg`、好友排行榜 `openDataContext/`，以及**完整打包好的上架与提审资料包 `upload-materials/`**。
+本目录是专为 **微信小游戏账号（AppID：`wx8ba158a547bca23e`）** 打造的原生 Canvas 小游戏工程，包含标准 `game.json`、`game.js`、官方标准《健康游戏忠告》（CADPA `8+` 适龄提示图标由微信小游戏平台启动页统一自动展示）、内置分享兜底封面 `assets/share-cover.jpg`、好友排行榜 `openDataContext/`，以及**完整打包好的上架与提审资料包 `upload-materials/`**。
 
 ## 📦 内置上架与提审资料包（`upload-materials/`）
 - **`upload-materials/01-微信小游戏后台逐项填写清单.md`**：对照微信公众平台「基本设置 / 游戏设置 / 版本提交审核基础信息 / 隐私指引 / 适龄提示 / 流量主」逐项填写说明；

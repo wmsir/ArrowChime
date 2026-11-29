@@ -408,8 +408,11 @@ assert(
 );
 const mgGameSrc = fs.readFileSync(path.join(root, 'apps/minigame/game.js'), 'utf8');
 assert(
-  mgGameSrc.includes('age_rating') && mgGameSrc.includes('适龄提示') && mgGameSrc.includes('抵制不良游戏'),
-  'apps/minigame/game.js must display CADPA 8+ age rating badge & health notice on Home screen'
+  mgGameSrc.includes('抵制不良游戏，拒绝盗版游戏。注意自我保护，谨防受骗上当。') &&
+    mgGameSrc.includes('适度游戏益脑，沉迷游戏伤身。合理安排时间，享受健康生活。') &&
+    !mgGameSrc.includes('age_rating') &&
+    !mgGameSrc.includes('适龄提示'),
+  'apps/minigame/game.js must display exact official health notice and MUST NOT hand-draw custom CADPA 8+ badge (WeChat renders official CADPA badge on launch)'
 );
 assert(
   mgGameSrc.includes('drawVectorHeart') && !/[\uFE0E\uFE0F\u200D]/.test(mgGameSrc),

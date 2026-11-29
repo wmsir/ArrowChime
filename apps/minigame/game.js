@@ -626,37 +626,15 @@ class ArrowChimeMiniGame {
       });
     });
 
-    // 微信小游戏合规底栏：CADPA 8+ 适龄提示徽标（可点开详情） + 健康游戏忠告
-    const footY = Math.max(playY + 340, H - this.safeBottom - 58);
-    if (footY + 46 <= H) {
-      const bx = 24;
-      const bw = 40;
-      const bh = 44;
-      ctx.fillStyle = '#FFFFFF';
-      rrect(ctx, bx, footY, bw, bh, 8);
-      ctx.fill();
-      ctx.fillStyle = '#16A34A';
-      rrect(ctx, bx + 2, footY + 2, bw - 4, 27, 6);
-      ctx.fill();
-      ctx.fillStyle = '#FFFFFF';
-      ctx.font = 'bold 15px sans-serif';
+    // 微信小游戏合规底栏：居中展示完整标准《健康游戏忠告》（官方 CADPA 8+ 适龄图标由微信小游戏平台启动页统一自动渲染，严禁自行手绘！）
+    const footY = Math.max(playY + 344, H - this.safeBottom - 46);
+    if (footY + 34 <= H) {
+      ctx.fillStyle = 'rgba(255,255,255,0.78)';
+      ctx.font = '10px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('8+', bx + bw * 0.5, footY + 16);
-      ctx.fillStyle = '#15803D';
-      ctx.font = 'bold 8px sans-serif';
-      ctx.fillText('适龄提示', bx + bw * 0.5, footY + 36);
-      this._addBtn(bx - 4, footY - 4, bw + 8, bh + 8, () => {
-        this.modal = { type: 'age_rating', data: {} };
-      });
-
-      ctx.fillStyle = 'rgba(255,255,255,0.72)';
-      ctx.font = '10px sans-serif';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      const maxNoticeW = W - (bx + bw + 10) - 20;
-      ctx.fillText('抵制不良游戏，拒绝盗版游戏。注意自我保护，谨防受骗上当。', bx + bw + 10, footY + 14, maxNoticeW);
-      ctx.fillText('适度游戏益脑，沉迷游戏伤身。合理安排时间，享受健康生活。', bx + bw + 10, footY + 30, maxNoticeW);
+      ctx.fillText('抵制不良游戏，拒绝盗版游戏。注意自我保护，谨防受骗上当。', W * 0.5, footY + 10, W - 32);
+      ctx.fillText('适度游戏益脑，沉迷游戏伤身。合理安排时间，享受健康生活。', W * 0.5, footY + 26, W - 32);
     }
   }
 
@@ -926,12 +904,7 @@ class ArrowChimeMiniGame {
     ctx.fillRect(0, 0, W, H);
 
     const mw = Math.min(336, W - 32);
-    const mh =
-      this.modal.type === 'rank' || this.modal.type === 'album'
-        ? 430
-        : this.modal.type === 'age_rating'
-          ? 396
-          : 326;
+    const mh = this.modal.type === 'rank' || this.modal.type === 'album' ? 430 : 326;
     const mx = (W - mw) * 0.5;
     const my = (H - mh) * 0.5;
 
@@ -955,56 +928,6 @@ class ArrowChimeMiniGame {
       ctx.textBaseline = 'middle';
       ctx.fillText('关闭榜单', W * 0.5, my + mh - 32);
       this._addBtn(mx + 24, my + mh - 52, mw - 48, 40, () => {
-        this.modal = null;
-      });
-      return;
-    }
-
-    if (this.modal.type === 'age_rating') {
-      ctx.fillStyle = '#15803D';
-      ctx.font = 'bold 18px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('适龄提示说明（CADPA 8+）', W * 0.5, my + 32);
-
-      const lines = [
-        '1. 本游戏是一款休闲益智类箭头解谜与古典音律演奏小游戏，适用于年满 8 周岁及以上的用户，建议未成年人在家长监护下使用游戏产品。',
-        '2. 本游戏采用清新护眼手绘几何风格，以逻辑解谜与公版古典音乐欣赏为核心，不含暴力、恐怖、低俗等不良内容。',
-        '3. 本游戏为纯单机休闲玩法，无陌生人文字/语音聊天室等社交系统，无游戏内付费充值及抽卡消费。',
-        '4. 游戏进度仅保存在本机本地存储，不收集用户个人隐私敏感信息，请注意合理安排时间，健康游戏。',
-      ];
-      ctx.fillStyle = '#334155';
-      ctx.font = '12px sans-serif';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      let ly = my + 62;
-      const lineW = mw - 40;
-      for (const para of lines) {
-        let cur = '';
-        for (const ch of para) {
-          if (ctx.measureText(cur + ch).width > lineW) {
-            ctx.fillText(cur, mx + 20, ly);
-            ly += 19;
-            cur = ch;
-          } else {
-            cur += ch;
-          }
-        }
-        if (cur) {
-          ctx.fillText(cur, mx + 20, ly);
-          ly += 24;
-        }
-      }
-
-      ctx.fillStyle = '#16A34A';
-      rrect(ctx, mx + 24, my + mh - 56, mw - 48, 42, 14);
-      ctx.fill();
-      ctx.fillStyle = '#FFFFFF';
-      ctx.font = 'bold 15px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('我知道了', W * 0.5, my + mh - 35);
-      this._addBtn(mx + 24, my + mh - 56, mw - 48, 42, () => {
         this.modal = null;
       });
       return;
