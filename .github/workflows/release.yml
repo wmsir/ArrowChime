@@ -227,14 +227,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - name: Sync core & package WeChat Mini Program + Mini Game
+      - name: Sync core, WeChat listing materials & package Mini Program + Mini Game
         env:
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.0.0' }}
         run: |
           node scripts/sync-core.mjs
+          node scripts/sync-wechat-materials.mjs
           mkdir -p release-artifacts
           (cd apps/miniprogram && zip -qry "../../release-artifacts/ArrowChime-WeChat-MiniProgram-${TAG}.zip" .)
           (cd apps/minigame && zip -qry "../../release-artifacts/ArrowChime-WeChat-MiniGame-${TAG}.zip" .)
+          (cd apps/minigame/upload-materials && zip -qry "../../../release-artifacts/ArrowChime-WeChat-Upload-Materials-${TAG}.zip" .)
       - uses: actions/upload-artifact@v4
         with:
           name: miniprogram-zip
@@ -267,13 +269,14 @@ jobs:
           - **🍎 iPhone / iPad（两种方式）**：
             1. **免签即玩（推荐）**：用 Safari 打开在线手游版 [https://wmsir.github.io/ArrowChime/](https://wmsir.github.io/ArrowChime/) → 点击底部分享按钮 → **「添加到主屏幕」**，即可获得全屏离线独立 App 体验！
             2. **原生安装包**：下载附件中的 **`ArrowChime-iOS-*.ipa`**（arm64 Release 包），使用 AltStore / Sideloadly / 爱思助手 / TrollStore 或个人 Apple ID 签名后安装。
-          - **🎮 微信小游戏版（推荐 · 无需版号即可接流量主）**：下载 **`ArrowChime-WeChat-MiniGame-*.zip`** 解压，在微信开发者工具中直接导入（`compileType: game`）即可对接小游戏账号、好友排行与流量主！
+          - **🎮 微信小游戏版（推荐 · 无需版号即可接流量主）**：下载 **`ArrowChime-WeChat-MiniGame-*.zip`** 解压，在微信开发者工具中直接导入（`compileType: game`，AppID `wx8ba158a547bca23e`）即可对接小游戏账号、好友排行与流量主！包内 **`upload-materials/`** 已一并附带全规格上传图标、宣传封面、5 张真实竖屏截图、后台逐项填报指南与纯文本快捷复制卡片（已配置 `packOptions.ignore`，不占 4MB 代码包体积）。
+          - **📦 微信小游戏提审资料包（单独下载）**：也可直接下载 **`ArrowChime-WeChat-Upload-Materials-*.zip`** 单独获取全套图标、封面、5 张实机截图与提审文案。
           - **💬 微信小程序版**：下载 **`ArrowChime-WeChat-MiniProgram-*.zip`** 解压，在微信开发者工具中导入（`compileType: miniprogram`）即可预览。
 
           ### ✨ 本版亮点（v2.1 全面进化）
-          - **拨弦扫箭 × 10 首名曲**：100% 视角按住滑过无遮挡箭头如拨古筝般连扫成曲；内置 10 首零版权古典与传统名曲（卡农、茉莉花、致爱丽丝、小星星、欢乐颂、算法即兴、春江花月夜、绿袖子、天鹅湖、土耳其进行曲），4+ 连击触发【华彩和声】，8+ 连击触发【音律狂想】，蓄满能量释放 **✨ 共鸣齐飞**，通关可一键 **🎧 回放本局演奏**！
-          - **六大模式 + 自定义工坊 + 五大机关**：新增 **🎼 音律乐章**、**🔔 铃音共鸣箭**（全体冰封 -2、炸弹引信 +2）、**⏪ 战术撤回**、**防死锁安全反转**、**智能分色射线**、**🛠️ 自定义工坊（22 款剪影）**、**5 套画纸主题与偏好设置**、**12 项生涯成就**与**严格顺序闯关解锁**。
-          - **1000 关 + 无尽神域**：10 大百关境界 × 每 10 关锯齿波浪难度曲线，全端同关 6 位编号 100% 一致。
+          - **方向拨弦扫箭 × 12 首名曲 × 6 种乐器音色**：顺箭头方向划屏如拨古筝般连扫成曲；内置 12 首零版权古典与传统名曲（卡农、茉莉花、致爱丽丝、小星星、欢乐颂、算法即兴、春江花月夜、绿袖子、天鹅湖、土耳其进行曲、月光奏鸣曲、彩云追月）与 6 种合成乐器音色，蓄满能量释放 **✨ 共鸣齐飞**，通关可一键 **🎧 回放本局演奏**！
+          - **合规上架就绪**：小游戏首页内置 CADPA `8+` 适龄提示徽标（可点开完整详情弹窗）与《健康游戏忠告》，并随包附带完整后台提审素材与文案模板。
+          - **1000 关 + 无尽神域 + 七大模式**：覆盖解救蓝箭、全图清空、机关奇遇（五大机关）、音律乐章（真节拍）、每日同题、每周试炼与 60 秒限时冲刺，全端同关 6 位编号 100% 一致。
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then

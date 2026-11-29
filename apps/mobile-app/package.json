@@ -1,6 +1,6 @@
 {
   "name": "arrowchime-mobile-app",
-  "version": "2.1.7",
+  "version": "2.1.8",
   "private": true,
   "description": "ArrowChime (箭弦清音) Capacitor Android & iOS Native Mobile Wrapper",
   "dependencies": {

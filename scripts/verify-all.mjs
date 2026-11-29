@@ -380,10 +380,45 @@ for (const mpRel of [
   'apps/minigame/utils/mg-audio.js',
   'apps/minigame/utils/mg-ad.js',
   'apps/minigame/openDataContext/index.js',
+  'apps/minigame/assets/share-cover.jpg',
+  'apps/minigame/upload-materials/01-微信小游戏后台逐项填写清单.md',
+  'apps/minigame/upload-materials/02-自审自查报告与软著填报参考.md',
+  'apps/minigame/upload-materials/03-快捷复制卡片.txt',
+  'apps/minigame/upload-materials/listing-info.json',
+  'apps/minigame/upload-materials/images/icon-1024x1024.png',
+  'apps/minigame/upload-materials/images/icon-1024x1024.jpg',
+  'apps/minigame/upload-materials/images/icon-512x512.png',
+  'apps/minigame/upload-materials/images/icon-144x144.png',
+  'apps/minigame/upload-materials/images/share-cover-5x4-1000x800.png',
+  'apps/minigame/upload-materials/images/promo-banner-16x9-1280x720.jpg',
+  'apps/minigame/upload-materials/images/cover-9x16-750x1334.jpg',
+  'apps/minigame/upload-materials/images/screenshots/screenshot-01-home.jpg',
+  'apps/minigame/upload-materials/images/screenshots/screenshot-02-classic-play.jpg',
+  'apps/minigame/upload-materials/images/screenshots/screenshot-03-twist-mechanics.jpg',
+  'apps/minigame/upload-materials/images/screenshots/screenshot-04-music-album.jpg',
+  'apps/minigame/upload-materials/images/screenshots/screenshot-05-victory-recital.jpg',
 ]) {
   assert(fs.existsSync(path.join(root, mpRel)), `Missing WeChat file ${mpRel}`);
 }
-console.log(`[6/6] Mobile Web (${domIds.length} DOM hooks), Mini Program & WeChat Mini Game structure verified`);
+const mgProjCfg = JSON.parse(fs.readFileSync(path.join(root, 'apps/minigame/project.config.json'), 'utf8'));
+assert(
+  Array.isArray(mgProjCfg.packOptions?.ignore) &&
+    mgProjCfg.packOptions.ignore.some((e) => e.type === 'folder' && e.value === 'upload-materials'),
+  'apps/minigame/project.config.json must ignore upload-materials so WeChat 4MB code bundle stays small'
+);
+const mgGameSrc = fs.readFileSync(path.join(root, 'apps/minigame/game.js'), 'utf8');
+assert(
+  mgGameSrc.includes('age_rating') && mgGameSrc.includes('适龄提示') && mgGameSrc.includes('抵制不良游戏'),
+  'apps/minigame/game.js must display CADPA 8+ age rating badge & health notice on Home screen'
+);
+const listingJson = JSON.parse(
+  fs.readFileSync(path.join(root, 'apps/minigame/upload-materials/listing-info.json'), 'utf8')
+);
+assert(
+  listingJson.versionUpdateNote.length <= 300 && listingJson.descriptions.standard.length <= 120,
+  `WeChat listing text length exceeded (updateNote=${listingJson.versionUpdateNote.length}, desc=${listingJson.descriptions.standard.length})`
+);
+console.log(`[6/6] Mobile Web (${domIds.length} DOM hooks), Mini Program, Mini Game & WeChat upload materials verified`);
 
 if (failures > 0) {
   console.error(`\nVERIFICATION FAILED with ${failures} error(s).`);

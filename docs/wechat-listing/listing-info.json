@@ -1,0 +1,57 @@
+{
+  "appId": "wx8ba158a547bca23e",
+  "compileType": "game",
+  "version": "2.1.8",
+  "name": "箭弦清音",
+  "nameAlternatives": ["箭弦清音解谜", "指尖箭弦清音", "箭弦清音益智", "清音箭阵"],
+  "shortName": "箭弦清音",
+  "category": "游戏 > 休闲游戏",
+  "removeOldCategory": "游戏 > 棋牌游戏",
+  "gameEngine": "自研引擎（原生 Canvas 2D）",
+  "networkType": "单机",
+  "orientation": "portrait",
+  "ageRating": "CADPA 8+",
+  "privacyMode": "不收集任何用户隐私信息（纯本地 wx.setStorageSync 存储进度）",
+  "privacySummary": "本游戏为休闲益智类纯单机解谜小游戏，仅在您的设备本地存储关卡进度、成就记录、唱片收藏及音效/画纸偏好设置，不会收集、上传或向第三方共享您的个人身份信息、手机号、地理位置、通讯录、相册或麦克风内容。如您在游戏内自愿触发广告组件（激励视频/Banner/插屏），相关广告展示由微信官方广告平台依其隐私政策独立提供服务。",
+  "descriptions": {
+    "standard": "指尖箭阵音律解谜小游戏！观察无遮挡箭头点击或顺向拨弦放飞，助中央蓝箭脱困，连点奏响卡农、茉莉花等十二首经典名曲。内置解救蓝箭、全图清空、机关奇遇、音律乐章、每日同题、每周试炼与限时冲刺多元玩法。",
+    "poetic": "箭阵成画，指尖奏乐。点击或顺向拨弦放飞无遮挡箭头解救蓝箭，每次清障皆化作清脆乐音，伴你连奏十二首古典与传统名曲，在解压益智中尽享音律之美。",
+    "concise": "融合箭头解谜与音乐演奏的休闲益智游戏：点击或顺向拨弦放飞无遮挡箭头助蓝箭脱困，连击奏响十二首经典名曲。"
+  },
+  "versionUpdateNote": "《箭弦清音》正式版上线：1、核心玩法：点击或顺向拨弦放飞前方无遮挡的箭头，清空通道解救中央蓝色箭头，连点可自动奏响卡农、茉莉花、致爱丽丝等12首公版古典与传统名曲，支持6种乐器音色切换与通关演奏回放。2、多元模式：包含解救蓝箭、全图清空、机关奇遇（钥匙锁门、冰封、引信、双子与铃音机关）、音律乐章、每日同题、每周试炼及60秒限时冲刺，共1000关循序渐进。3、贴心体验：内置智能提示、分色方向射线、安全反转、撤回、双指缩放与色弱辅助模式，并含七日签到与好友同题分享。4、测试说明：纯单机免登录，进入首页点击开始即可完整体验全部玩法。",
+  "keywords": [
+    "箭弦清音",
+    "箭头解谜",
+    "移箭头",
+    "益智解谜",
+    "解压小游戏",
+    "音乐解谜",
+    "单机休闲",
+    "脑力挑战",
+    "动脑小游戏",
+    "每日挑战"
+  ],
+  "shareTitles": [
+    "指尖拨弦解救蓝箭，来《箭弦清音》连点奏响十二首经典名曲！",
+    "我在《箭弦清音》挑战这局箭阵，点开直达同题看看你能几步通关！",
+    "今日全球同题已就绪，来《箭弦清音》刷新你的最优步数！"
+  ],
+  "assets": {
+    "icon1024Png": "images/icon-1024x1024.png",
+    "icon1024Jpg": "images/icon-1024x1024.jpg",
+    "icon512Png": "images/icon-512x512.png",
+    "icon144Png": "images/icon-144x144.png",
+    "iconCirclePreview": "images/icon-circle-preview.png",
+    "shareCover5x4Png": "images/share-cover-5x4-1000x800.png",
+    "shareCover5x4Jpg": "images/share-cover-5x4-500x400.jpg",
+    "promoBanner16x9": "images/promo-banner-16x9-1280x720.jpg",
+    "verticalCover9x16": "images/cover-9x16-750x1334.jpg",
+    "screenshots": [
+      "images/screenshots/screenshot-01-home.jpg",
+      "images/screenshots/screenshot-02-classic-play.jpg",
+      "images/screenshots/screenshot-03-twist-mechanics.jpg",
+      "images/screenshots/screenshot-04-music-album.jpg",
+      "images/screenshots/screenshot-05-victory-recital.jpg"
+    ]
+  }
+}
