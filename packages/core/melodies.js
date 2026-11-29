@@ -321,6 +321,86 @@ export const SONGS = [
       [45, 52, 57], // Am
     ],
   },
+  {
+    id: 'golden_snake',
+    name: '金蛇狂舞 · 佳节欢歌',
+    shortName: '金蛇狂舞',
+    origin: '中国传统民乐（公版五声调式）',
+    festival: '春节限定',
+    timbre: 'pipa',
+    bpm: 118,
+    accentColor: '#EF4444',
+    chordSpan: 4,
+    melody: [
+      74, 76, 79, 81, 79, 76, 74, 72,
+      74, 76, 79, 76, 74, 72, 69, 67,
+      74, 79, 76, 74, 79, 81, 84, 81,
+      79, 76, 74, 76, 79, 74, 72, 74,
+    ],
+    chords: [
+      [50, 57, 62], // D5
+      [48, 55, 60], // C5
+      [45, 52, 57], // A5
+      [50, 57, 62], // D5
+      [43, 50, 55], // G5
+      [48, 55, 60], // C5
+      [45, 52, 57], // A5
+      [50, 57, 62], // D5
+    ],
+  },
+  {
+    id: 'autumn_moon',
+    name: '彩云追月 · 雅韵中秋',
+    shortName: '彩云追月',
+    origin: '广东传统名曲（公版五声调式）',
+    festival: '中秋限定',
+    timbre: 'guzheng',
+    bpm: 88,
+    accentColor: '#F59E0B',
+    chordSpan: 4,
+    melody: [
+      67, 72, 74, 76, 79, 76, 74, 72,
+      74, 76, 79, 81, 79, 76, 74, 72,
+      76, 79, 81, 84, 81, 79, 76, 74,
+      72, 74, 76, 74, 72, 69, 67, 72,
+    ],
+    chords: [
+      [48, 55, 60], // C
+      [45, 52, 57], // Am
+      [53, 57, 60], // F
+      [55, 60, 62], // Gsus
+      [48, 55, 64], // C
+      [50, 57, 62], // Dm
+      [55, 59, 62], // G
+      [48, 55, 60], // C
+    ],
+  },
+];
+
+/** 唱片册曲目解锁配置（前 4 首免费开放，其余可通过攒星自动解锁或用音符币提前珍藏） */
+export const SONG_UNLOCK_RULES = {
+  canon: { stars: 0, coins: 0 },
+  jasmine: { stars: 0, coins: 0 },
+  twinkle: { stars: 0, coins: 0 },
+  ode: { stars: 0, coins: 0 },
+  elise: { stars: 6, coins: 35 },
+  improv: { stars: 9, coins: 40 },
+  greensleeves: { stars: 12, coins: 45 },
+  moonriver: { stars: 15, coins: 50 },
+  autumn_moon: { stars: 15, coins: 55 },
+  golden_snake: { stars: 18, coins: 60 },
+  swanlake: { stars: 24, coins: 70 },
+  turkish: { stars: 30, coins: 85 },
+};
+
+/** 可收集切换的乐器音色库 */
+export const TIMBRE_CATALOG = [
+  { id: 'auto', name: '原曲配器', icon: '🎼', desc: '自动使用每首曲目的经典原配乐器', coins: 0 },
+  { id: 'harp', name: '水晶竖琴', icon: '🎻', desc: '清澈灵动，悠扬泛音', coins: 0 },
+  { id: 'guzheng', name: '江南古筝', icon: '🎋', desc: '温润弹拨，国风韵味', coins: 35 },
+  { id: 'piano', name: '厅堂钢琴', icon: '🎹', desc: '饱满颗粒感，经典独奏', coins: 35 },
+  { id: 'celesta', name: '星夜钢片琴', icon: '✨', desc: '梦幻晶莹，音乐盒光泽', coins: 50 },
+  { id: 'pipa', name: '烟波琵琶', icon: '🏮', desc: '清脆清越，急促拨弦极具节奏感', coins: 55 },
 ];
 
 const NOTE_GLYPHS = ['♪', '♫', '♩', '♬'];
@@ -354,6 +434,67 @@ export class MelodyDirector {
     this.tapsPerSec = 0;
     this.recordedNotes = []; // 本局已演奏事件（供通关音乐盒回放）
     this.beatPhase = 0;
+    this.timbreOverride = 'auto';
+  }
+
+  setTimbreOverride(timbreId) {
+    this.timbreOverride = timbreId || 'auto';
+  }
+
+  getActiveTimbre(song = this.getCurrentSong()) {
+    if (this.timbreOverride && this.timbreOverride !== 'auto') return this.timbreOverride;
+    return song.timbre || 'harp';
+  }
+
+  /** 当前乐句演奏进度（用于顶部乐谱进度条与通关补完乐句） */
+  getPhraseProgress() {
+    const song = this.getCurrentSong();
+    const phraseLength = Math.max(4, (song.chordSpan || 4) * 2);
+    const stepInPhrase = this.noteCursor === 0 ? 0 : ((this.noteCursor - 1) % phraseLength) + 1;
+    return {
+      stepInPhrase,
+      phraseLength,
+      ratio: Math.min(1, stepInPhrase / phraseLength),
+    };
+  }
+
+  /** 通关时生成 2–4 个收束尾音，将未完的乐句自然落回主和弦，赋予每关完整乐曲结束感！ */
+  getPhraseCompletionNotes() {
+    const song = this.getCurrentSong();
+    const timbre = this.getActiveTimbre(song);
+    const tonicChord = song.chords[song.chords.length - 1] || [48, 55, 60];
+    const phraseLength = Math.max(4, (song.chordSpan || 4) * 2);
+    const rem = phraseLength - (this.noteCursor % phraseLength);
+    const tailCount = Math.max(2, Math.min(4, rem));
+    const notes = [];
+
+    if (song.algorithmic) {
+      const pool = song.scalePools[song.scalePools.length - 1] || [72, 74, 76, 79];
+      for (let i = 0; i < tailCount - 1; i++) {
+        const midi = pool[Math.min(pool.length - 1, i + 1)];
+        notes.push({ hz: midiToHz(midi), timbre, chordHz: [] });
+      }
+      notes.push({
+        hz: midiToHz(pool[0] + 12),
+        timbre,
+        chordHz: tonicChord.map((m) => midiToHz(m)),
+        isFinal: true,
+      });
+      return notes;
+    }
+
+    const mel = song.melody;
+    for (let i = 0; i < tailCount; i++) {
+      const midi = mel[(this.noteCursor + i) % mel.length];
+      const isFinal = i === tailCount - 1;
+      notes.push({
+        hz: midiToHz(midi),
+        timbre,
+        chordHz: isFinal ? tonicChord.map((m) => midiToHz(m)) : [],
+        isFinal,
+      });
+    }
+    return notes;
   }
 
   getSongList() {
@@ -417,15 +558,27 @@ export class MelodyDirector {
     this.tapsPerSec = 0;
   }
 
-  /** 计算当前节拍相位 [0, 1) 与距最近节拍点的偏差 [0, 0.5] */
+  /** 计算当前节拍相位 [0, 1) 与精准踩拍分级（PERFECT ≤ 0.11 / GOOD ≤ 0.21 / MISS > 0.21） */
   getBeatInfo(nowSec) {
     const song = this.getCurrentSong();
     const bpm = song.bpm || 100;
     const beatDur = 60 / bpm;
-    const phase = ((nowSec % beatDur) + beatDur) % beatDur / beatDur;
+    const phase = (((nowSec % beatDur) + beatDur) % beatDur) / beatDur;
     const dist = Math.min(phase, 1 - phase); // 0 = 精准踩拍, 0.5 = 拍间正中
+    const beatIndex = Math.floor(nowSec / beatDur);
     this.beatPhase = phase;
-    return { bpm, beatDur, phase, dist, onBeat: dist <= 0.24 };
+    let grade = 'miss';
+    if (dist <= 0.11) grade = 'perfect';
+    else if (dist <= 0.21) grade = 'good';
+    return {
+      bpm,
+      beatDur,
+      beatIndex,
+      phase,
+      dist,
+      grade,
+      onBeat: grade !== 'miss',
+    };
   }
 
   getRecitalData() {
@@ -434,7 +587,7 @@ export class MelodyDirector {
       songId: song.id,
       songName: song.name,
       shortName: song.shortName,
-      timbre: song.timbre,
+      timbre: this.getActiveTimbre(song),
       bpm: song.bpm || 100,
       notes: this.recordedNotes.slice(-48),
     };
@@ -523,16 +676,18 @@ export class MelodyDirector {
     const pulsePerc = tier >= 3 || (tier === 2 && beatInBar === 0);
     const pan = typeof options.pan === 'number' ? Math.max(-0.7, Math.min(0.7, options.pan)) : 0;
 
+    const activeTimbre = this.getActiveTimbre(song);
     const evt = {
       songId: song.id,
       songName: song.name,
       shortName: song.shortName,
-      timbre: song.timbre,
+      timbre: activeTimbre,
       accentColor: song.accentColor,
       step,
       beatInBar,
       isPhrasePeak,
       onBeat: beatInfo.onBeat,
+      beatGrade: beatInfo.grade,
       tier,
       tierLabel: ENSEMBLE_LABELS[tier],
       tapsPerSec: this.tapsPerSec,

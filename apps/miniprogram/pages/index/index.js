@@ -93,10 +93,13 @@ Page({
     const sys = wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync();
     this.setData({ statusBarHeight: sys.statusBarHeight || 24 });
 
-    const validModes = ['classic', 'clear_all', 'twist', 'concert', 'daily', 'rush'];
+    const validModes = ['classic', 'clear_all', 'twist', 'concert', 'daily', 'weekly', 'rush'];
     this._initMode = validModes.includes(query.mode) ? query.mode : 'classic';
     this._hasExplicitLevel = Boolean(query.level);
     this._initLevelIdx = Math.max(0, (parseInt(query.level || '1', 10) || 1) - 1);
+    this._challengeMeta = query.fm
+      ? { friendMoves: parseInt(query.fm, 10) || null, friendStars: parseInt(query.fs || '3', 10) || 3 }
+      : null;
 
     this.audio = new MiniProgramAudioEngine();
     this.adManager = new MiniProgramAdManager();
@@ -156,7 +159,7 @@ Page({
             victoryData: data,
             victoryTimeText: `${data.elapsedSec.toFixed(1)}秒`,
           });
-          this.adManager?.maybeShowInterstitial(data.mode);
+          // 插屏广告已移至 onVictoryNext，绝不遮挡通关结算与音乐盒回放！
         },
         onGameOver: (data) => this.setData({ gameOverData: data }),
       },
@@ -203,7 +206,12 @@ Page({
         const startIdx = this._hasExplicitLevel
           ? this._initLevelIdx
           : this.engine.getSavedLevelIdx(this._initMode);
-        this.engine.startLevel(this._initMode, startIdx, { clampToUnlocked: true });
+        const beyondUnlocked = this._hasExplicitLevel && !this.engine.isLevelUnlocked(this._initMode, startIdx);
+        this.engine.startLevel(this._initMode, startIdx, {
+          clampToUnlocked: !this._hasExplicitLevel,
+          isShareChallenge: beyondUnlocked || Boolean(this._challengeMeta),
+          challengeMeta: this._challengeMeta,
+        });
 
         this._running = true;
         this._lastTs = Date.now();
@@ -365,7 +373,26 @@ Page({
     const resumeIdx = mode === 'daily' || mode === 'rush' ? 0 : this.engine.getSavedLevelIdx(mode);
     this.engine.startLevel(mode, resumeIdx);
   },
-  onHint() { this.engine.triggerHint(); },
+  onHint() {
+    const res = this.engine.triggerHint();
+    if (res && res.needRefill) {
+      if (this.adManager?.hasRewardedAd()) {
+        this._openAdPrompt({
+          scene: 'refill_hints',
+          icon: '💡',
+          title: '清音礼遇 · 补充智能提示',
+          desc: '今日免费提示已用完，观看一段简短赞助视频即可获赠 +3 次智能提示！',
+          rewardTag: '赠 +3 次 💡 智能提示',
+        });
+        return;
+      }
+      if (!this.engine.buyHintsWithCoins(3)) {
+        this._showToast('今日免费提示已用完，闯关攒 15 音符币即可兑换！');
+      } else {
+        this.engine.triggerHint();
+      }
+    }
+  },
   onSightlines() { this.engine.toggleSightlines(); },
   onReverse() {
     if (this.engine.state.reverseCharges <= 0 && this.engine.state.toolMode !== 'reverse') {
@@ -420,9 +447,13 @@ Page({
   onToggleMute() { this.engine.toggleMute(); },
   onVictoryNext() {
     this.audio.stopRecital();
+    const curMode = this.engine.mode;
+    const isChallenge = Boolean(this.engine.state.isShareChallenge);
     this.setData({ victoryData: null });
-    if (this.engine.mode === 'daily') this.engine.startLevel('twist', this.engine.getSavedLevelIdx('twist'));
-    else this.engine.startLevel(this.engine.mode, this.engine.levelIdx + 1);
+    this.adManager?.maybeShowInterstitial(curMode, this.engine.save.stats?.totalLevelsCleared || 0);
+    if (isChallenge) this.engine.startLevel('classic', this.engine.getMaxUnlockedIdx('classic'));
+    else if (curMode === 'daily' || curMode === 'weekly') this.engine.startLevel('classic', this.engine.getSavedLevelIdx('classic'));
+    else this.engine.startLevel(curMode, this.engine.levelIdx + 1);
   },
   onPlayRecital() {
     const rec = this.data.victoryData && this.data.victoryData.recital;
@@ -479,6 +510,10 @@ Page({
         this.engine.grantExtraReverse(1);
       } else if (scene === 'refill_undo') {
         this.engine.grantExtraUndo(1);
+      } else if (scene === 'refill_hints') {
+        this.engine.grantExtraHints(3);
+      } else if (scene === 'double_coins') {
+        this.engine.claimDoubleVictoryCoins();
       }
     });
   },
@@ -623,9 +658,10 @@ Page({
 
   onShareAppMessage() {
     const snap = this.engine.getHudSnapshot();
+    const fm = this.data.victoryData ? `&fm=${this.data.victoryData.moves}&fs=${this.data.victoryData.stars}` : '';
     return {
-      title: `我在《箭弦清音》挑战第${snap.spec.num}关（难度${snap.spec.difficulty.toFixed(1)}·编号${snap.fingerprint}），拨弦连点来PK！`,
-      path: `/pages/index/index?mode=${snap.mode}&level=${snap.spec.num}`,
+      title: `我在《箭弦清音》挑战第${snap.spec.num}关（编号${snap.fingerprint}），点开直接同题 PK！`,
+      path: `/pages/index/index?mode=${snap.mode}&level=${snap.spec.num}${fm}`,
       imageUrl: '/assets/share-cover.jpg',
     };
   },

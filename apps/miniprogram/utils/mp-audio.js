@@ -165,6 +165,37 @@ export class MiniProgramAudioEngine {
     }
   }
 
+  playVictoryCadence(cadenceNotes = []) {
+    if (this.muted) return;
+    const ctx = this._ensureCtx();
+    if (!ctx || !Array.isArray(cadenceNotes) || cadenceNotes.length === 0) {
+      this.playVictory?.();
+      return;
+    }
+    const now = ctx.currentTime;
+    cadenceNotes.forEach((n, idx) => {
+      const t = now + idx * 0.135;
+      const isLast = Boolean(n.isFinal);
+      this._playOsc(ctx, n.hz, t, n.timbre || 'harp', isLast ? 0.2 : 0.14, isLast ? 0.95 : 0.45);
+      if (n.chordHz && n.chordHz.length > 0) {
+        n.chordHz.forEach((chz, ci) => this._playOsc(ctx, chz, t + ci * 0.018, 'harp', 0.075, 0.95));
+      }
+    });
+  }
+
+  playConcertBeat(beatInBar = 0, chordMidi = [48, 55, 60], timbre = 'harp') {
+    if (this.muted) return;
+    const ctx = this._ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    if (beatInBar === 0 && Array.isArray(chordMidi) && chordMidi.length > 0) {
+      const bassHz = 440 * Math.pow(2, (chordMidi[0] - 69) / 12);
+      this._playOsc(ctx, bassHz, now, timbre === 'pipa' ? 'guzheng' : 'harp', 0.055, 0.58);
+    } else {
+      this._playOsc(ctx, 220, now, 'harp', 0.022, 0.08);
+    }
+  }
+
   playSongPreview(song) {
     if (this.muted || !song) return;
     const ctx = this._ensureCtx();

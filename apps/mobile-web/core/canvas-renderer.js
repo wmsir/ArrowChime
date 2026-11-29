@@ -300,6 +300,11 @@ export class BoardRenderer {
 
     this.shakeTime = 0;
     this.shakeAmp = 0;
+    this.colorblindMode = false;
+  }
+
+  setColorblindMode(enabled) {
+    this.colorblindMode = Boolean(enabled);
   }
 
   animateCameraTo(zoom, panX, panY) {
@@ -361,6 +366,11 @@ export class BoardRenderer {
     this.panX = 0;
     this.panY = 0;
     this.computeLayout(boardW, boardH);
+    // P0-4 大棋盘自动舒适缩放：当默认单格小于 15.5px（如 300 关+密阵）时，自动放大至 ≥16.5px 防止误触！
+    if (this.baseCell > 0 && this.baseCell < 15.5) {
+      this.zoom = Math.min(1.55, Math.round((16.8 / this.baseCell) * 100) / 100);
+      this.computeLayout(boardW, boardH);
+    }
   }
 
   gridToScreen(gx, gy) {
@@ -378,9 +388,10 @@ export class BoardRenderer {
   }
 
   hitTestLocal(localX, localY, arrows, tolerance = 0.5) {
+    const effTol = this.cellSize < 17 ? Math.max(tolerance, 0.55) : tolerance;
     const [gx, gy] = this.screenToGrid(localX, localY);
     let bestArrow = null;
-    let bestDist = tolerance;
+    let bestDist = effTol;
 
     for (const a of arrows) {
       if (a.state === 'exiting' || a.state === 'gone') continue;
@@ -461,6 +472,37 @@ export class BoardRenderer {
       grad.addColorStop(1, 'rgba(59, 130, 246, 0)');
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, this.cssWidth, this.cssHeight);
+    }
+
+    // 音律乐章真节奏落点环（视觉化显示 PERFECT / GOOD 踩拍时机！）
+    if (state.isConcert && state.status === 'playing') {
+      const cx = this.cssWidth - 26;
+      const cy = 22;
+      const targetR = 10;
+      const phase = state.beatPhase || 0;
+      const shrinkR = targetR + (1 - phase) * 18;
+      const nearBeat = Math.min(phase, 1 - phase) <= 0.14;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, targetR, 0, Math.PI * 2);
+      ctx.fillStyle = nearBeat ? 'rgba(236, 72, 153, 0.22)' : 'rgba(148, 163, 184, 0.12)';
+      ctx.fill();
+      ctx.lineWidth = nearBeat ? 2.4 : 1.6;
+      ctx.strokeStyle = nearBeat ? '#EC4899' : '#94A3B8';
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(cx, cy, shrinkR, 0, Math.PI * 2);
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = `rgba(236, 72, 153, ${(0.25 + phase * 0.7).toFixed(2)})`;
+      ctx.stroke();
+
+      ctx.fillStyle = nearBeat ? '#EC4899' : '#64748B';
+      ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('♪', cx, cy + 0.5);
+      ctx.restore();
     }
 
     // 微震动
@@ -730,6 +772,11 @@ export class BoardRenderer {
       glowColor = theme.chimeGlow;
       glowBlur = 8 + Math.sin(nowSec * 5) * 2.5;
       widthMul = 1.16;
+    } else if (arrow.kind === 'pitch') {
+      color = theme.isDark ? '#22D3EE' : '#0891B2';
+      glowColor = 'rgba(6, 182, 212, 0.34)';
+      glowBlur = 7 + Math.sin(nowSec * 5.5) * 2;
+      widthMul = 1.14;
     }
 
     if (arrow.flashTimer > 0) {
@@ -831,6 +878,10 @@ export class BoardRenderer {
     ctx.lineWidth = strokeW;
     if (arrow.kind === 'lock' && !arrow.keyUnlocked) {
       ctx.setLineDash([this.cellSize * 0.26, this.cellSize * 0.15]);
+    } else if (this.colorblindMode && arrow.kind === 'bomb') {
+      ctx.setLineDash([this.cellSize * 0.34, this.cellSize * 0.14, this.cellSize * 0.1, this.cellSize * 0.14]);
+    } else if (this.colorblindMode && arrow.kind === 'twin') {
+      ctx.setLineDash([this.cellSize * 0.14, this.cellSize * 0.12]);
     }
     this._traceRoundedScreenPath(ctx, pts);
     ctx.stroke();
@@ -938,7 +989,8 @@ export class BoardRenderer {
     const isBomb = arrow.kind === 'bomb';
     const isTwin = arrow.kind === 'twin';
     const isChime = arrow.kind === 'chime';
-    if (!isIce && !isLock && !isKey && !isBomb && !isTwin && !isChime) return;
+    const isPitch = arrow.kind === 'pitch';
+    if (!isIce && !isLock && !isKey && !isBomb && !isTwin && !isChime && !isPitch) return;
 
     // 缓存最长直段锚点，确保机关徽章端正镶嵌于直段中心，绝不压在丑陋的拐角上！
     if (arrow._badgeAnchor == null || arrow._badgeAnchorLen !== arrow.cells.length) {
@@ -978,13 +1030,41 @@ export class BoardRenderer {
         ? '#0284C7'
         : isChime
           ? '#EAB308'
-          : isKey
-            ? '#F59E0B'
-            : '#92400E';
+          : isPitch
+            ? '#0891B2'
+            : isKey
+              ? '#F59E0B'
+              : '#92400E';
     ctx.strokeStyle = theme.badgeBg;
     ctx.lineWidth = 2;
+
+    // 色弱友好模式：为不同机关绘制独特几何底框（炸弹=三角、冰封=菱形、锁门=方形、钥匙=六边形）
     ctx.beginPath();
-    ctx.arc(bx, by, r, 0, Math.PI * 2);
+    if (this.colorblindMode && isBomb) {
+      ctx.moveTo(bx, by - r * 1.15);
+      ctx.lineTo(bx + r * 1.08, by + r * 0.88);
+      ctx.lineTo(bx - r * 1.08, by + r * 0.88);
+      ctx.closePath();
+    } else if (this.colorblindMode && isLock) {
+      ctx.rect(bx - r * 0.92, by - r * 0.92, r * 1.84, r * 1.84);
+    } else if (this.colorblindMode && isKey) {
+      for (let i = 0; i < 6; i++) {
+        const a = (Math.PI / 3) * i - Math.PI / 6;
+        const px = bx + Math.cos(a) * r * 1.05;
+        const py = by + Math.sin(a) * r * 1.05;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+    } else if (this.colorblindMode && isIce) {
+      ctx.moveTo(bx, by - r * 1.08);
+      ctx.lineTo(bx + r * 1.08, by);
+      ctx.lineTo(bx, by + r * 1.08);
+      ctx.lineTo(bx - r * 1.08, by);
+      ctx.closePath();
+    } else {
+      ctx.arc(bx, by, r, 0, Math.PI * 2);
+    }
     ctx.fill();
     ctx.stroke();
 
@@ -994,8 +1074,11 @@ export class BoardRenderer {
 
     if (isIce || isBomb) {
       const label = isIce ? String(arrow.iceCount) : String(arrow.bombFuse);
-      ctx.font = `bold ${Math.round(r * 1.25)}px sans-serif`;
-      ctx.fillText(label, bx, by + 0.5);
+      ctx.font = `bold ${Math.round(r * 1.22)}px sans-serif`;
+      ctx.fillText(label, bx, by + (this.colorblindMode && isBomb ? 2 : 0.5));
+    } else if (isPitch) {
+      ctx.font = `bold ${Math.round(r * 1.22)}px sans-serif`;
+      ctx.fillText(String(arrow.pitchOrder || 1), bx, by + 0.5);
     } else if (isChime) {
       ctx.font = `bold ${Math.round(r * 1.32)}px sans-serif`;
       ctx.fillText('♪', bx, by + 0.5);

@@ -1,0 +1,23 @@
+{
+  "description": "《箭弦清音 · ArrowChime》微信小游戏官方工程（compileType: game · 100% 共享 core/ 核心引擎，可直接用于小游戏账号审核与流量主变现，亦可快速适配抖音小游戏）",
+  "packOptions": {
+    "ignore": []
+  },
+  "setting": {
+    "urlCheck": false,
+    "es6": true,
+    "enhance": true,
+    "postcss": false,
+    "minified": true,
+    "babelSetting": {
+      "ignore": [],
+      "disablePlugins": [],
+      "outputPath": ""
+    }
+  },
+  "compileType": "game",
+  "libVersion": "3.5.0",
+  "appid": "touristappid",
+  "projectname": "ArrowChimeMiniGame",
+  "condition": {}
+}

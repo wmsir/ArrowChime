@@ -41,7 +41,7 @@ assert(Number.isInteger(APP_VERSION_CODE) && APP_VERSION_CODE >= 10000, `Invalid
 
 const coreDir = path.join(root, 'packages', 'core');
 const coreFiles = fs.readdirSync(coreDir).filter((f) => f.endsWith('.js'));
-for (const target of ['apps/mobile-web/core', 'apps/miniprogram/core']) {
+for (const target of ['apps/mobile-web/core', 'apps/miniprogram/core', 'apps/minigame/core']) {
   for (const f of coreFiles) {
     const a = fs.readFileSync(path.join(coreDir, f), 'utf8');
     const bPath = path.join(root, target, f);
@@ -52,7 +52,7 @@ for (const target of ['apps/mobile-web/core', 'apps/miniprogram/core']) {
     }
   }
 }
-console.log(`[1/6] Core sync integrity checked (${coreFiles.length} modules x 2 targets)`);
+console.log(`[1/6] Core sync integrity checked (${coreFiles.length} modules x 3 targets)`);
 
 // 2. Determinism, sawtooth curve, Endless 1001+ curve & clear_all L1 fix
 const milestones = [1, 10, 21, 50, 100, 328, 500, 995, 996, 1000, 1001, 1088];
@@ -67,13 +67,14 @@ for (const n of milestones) {
       seed: sp.seed,
       hasBlue: true,
       minBlueMoves: sp.minBlueMoves,
+      maxBlueMoves: sp.maxBlueMoves ?? null,
       targetMaxLen: sp.targetMaxLen,
       spiralRate: sp.spiralRate,
       trapLayers: sp.trapLayers,
       bombSlack: sp.bombSlack,
       twistConfig: sp.twistConfig,
       variant: sp.variant,
-      attempts: 8,
+      attempts: sp.maxBlueMoves != null && sp.maxBlueMoves <= 13 ? 12 : 8,
     });
     assert(raw2.fingerprint === lvl.fingerprint, `Non-deterministic fingerprint on L${n}`);
     assert(
@@ -121,9 +122,9 @@ const twistL5 = buildLevel('twist', 4);
 assert(twistL5.arrows.some((a) => a.kind === 'chime'), 'Twist L5 should introduce chime arrow');
 console.log('[3/6] 22 shapes, 6 modes (incl. Concert & Custom) + Chime mechanic verified 100% solvable');
 
-// 4. Royalty-Free MelodyDirector test (all 10 songs + rapid-tap tier escalation + recital capture)
+// 4. Royalty-Free MelodyDirector test (all 12 songs + rapid-tap tier escalation + cadence + recital capture)
 const director = new MelodyDirector();
-assert(SONGS.length === 10, `Expected 10 zero-copyright songs, got ${SONGS.length}`);
+assert(SONGS.length === 12, `Expected 12 zero-copyright songs, got ${SONGS.length}`);
 for (const song of SONGS) {
   director.onLevelStart(1, song.id);
   director.setSongMode(song.id);
@@ -142,10 +143,12 @@ for (const song of SONGS) {
   assert(maxTierSeen === 3, `Song ${song.id} failed to reach Tier 3 (got ${maxTierSeen})`);
   assert(harmonyCount >= 3, `Song ${song.id} missing rapid-tap harmony chords`);
   assert(sparkleCount >= 3, `Song ${song.id} missing Tier 3 sparkle overtones`);
+  const cadence = director.getPhraseCompletionNotes();
+  assert(cadence.length >= 2 && cadence[cadence.length - 1].isFinal, `Cadence missing final tonic note in ${song.id}`);
   const rec = director.getRecitalData();
   assert(rec.notes.length === 12, `Recital recording count mismatch in ${song.id}`);
 }
-console.log('[4/6] All 10 royalty-free songs, Tier 3 escalation & recital recording verified');
+console.log('[4/6] All 12 royalty-free songs, Tier 3 escalation, cadence & recital recording verified');
 
 // 5. Headless ArrowChimeEngine gameplay unit tests
 {
@@ -259,6 +262,68 @@ console.log('[4/6] All 10 royalty-free songs, Tier 3 escalation & recital record
   assert(computeConsecutiveStreak(['2026-11-28'], '2026-11-29') === 1, 'Yesterday streak should persist until today ends');
   assert(computeConsecutiveStreak(['2026-11-26'], '2026-11-29') === 0, 'Stale dates should yield streak 0');
 
+  // P0-1: Directional Strum rejects opposite-direction blind sweep!
+  const engStrum = new ArrowChimeEngine({ storage: { load: () => null, save: () => {} } });
+  engStrum.renderer.setViewport(360, 420, 1, 19, 17);
+  engStrum.startLevel('classic', 0);
+  const freeArrow = getFreeArrows(engStrum.getActiveArrows(), engStrum.state.width, engStrum.state.height)[0];
+  const [fGx, fGy] = freeArrow.cells[Math.floor(freeArrow.cells.length / 2)];
+  const [fx, fy] = engStrum.renderer.gridToScreen(fGx, fGy);
+  const fdx = Math.sign(freeArrow.cells[freeArrow.cells.length - 1][0] - freeArrow.cells[freeArrow.cells.length - 2][0]);
+  const fdy = Math.sign(freeArrow.cells[freeArrow.cells.length - 1][1] - freeArrow.cells[freeArrow.cells.length - 2][1]);
+  engStrum.beginStrum(fx + fdx * 14, fy + fdy * 14);
+  const wrongDirHit = engStrum.sweepAtLocal(fx - fdx * 14, fy - fdy * 14);
+  assert(wrongDirHit === false, 'P0-1: Opposite-direction swipe must NOT launch arrow');
+  engStrum.beginStrum(fx - fdx * 14, fy - fdy * 14);
+  const rightDirHit = engStrum.sweepAtLocal(fx + fdx * 14, fy + fdy * 14);
+  assert(rightDirHit === true, 'P0-1: Aligned directional swipe MUST launch free arrow');
+  engStrum._clearTimers();
+
+  // P0-2: Share Challenge bypasses unlock without mutating main campaign progress!
+  const engShare = new ArrowChimeEngine({ storage: { load: () => null, save: () => {} } });
+  assert(engShare.getMaxUnlockedIdx('classic') === 0, 'Fresh save starts unlocked at L1');
+  const sharedOk = engShare.startLevel('classic', 49, { isShareChallenge: true, challengeMeta: { friendMoves: 12 } });
+  assert(sharedOk === true && engShare.levelIdx === 49 && engShare.state.isShareChallenge === true, 'P0-2: Share link must enter L50 directly');
+  engShare.handleVictory('blue_freed');
+  assert(engShare.getMaxUnlockedIdx('classic') === 0, 'P0-2: Winning a Share Challenge must NOT alter main progression unlock');
+  engShare._clearTimers();
+
+  // P0-3: Beginner curve L1-L10 has no 21-move cliff!
+  for (let lv = 1; lv <= 10; lv++) {
+    const b = buildLevel('classic', lv - 1);
+    assert(b.parMoves <= 14, `P0-3: Beginner L${lv} parMoves too high (${b.parMoves} > 14)`);
+  }
+
+  // P0-4: Small cell (<16px) first misclick grace does NOT deduct heart!
+  const engGrace = new ArrowChimeEngine({ storage: { load: () => null, save: () => {} } });
+  engGrace.startLevel('classic', 0);
+  engGrace.renderer.cellSize = 13.5;
+  const dummyArrow = engGrace.getActiveArrows()[0];
+  engGrace.onBounceImpact(dummyArrow);
+  assert(engGrace.state.lives === 3 && engGrace.state.smallCellGraceUsed === true, 'P0-4: First tiny-cell misclick must be free grace');
+  engGrace.onBounceImpact(dummyArrow);
+  assert(engGrace.state.lives === 2, 'P0-4: Second tiny-cell misclick must deduct heart normally');
+  engGrace._clearTimers();
+
+  // P0-7: Bonus clearing after victory must NOT double-count totalLevelsCleared or perfectThreeStars!
+  const engNoDup = new ArrowChimeEngine({ storage: { load: () => null, save: () => {} } });
+  engNoDup.startLevel('classic', 0);
+  engNoDup.handleVictory('blue_freed');
+  const clearsAfterBlue = engNoDup.save.stats.totalLevelsCleared;
+  const starsAfterBlue = engNoDup.save.stats.perfectThreeStars;
+  engNoDup.continueBonusClearing();
+  engNoDup.handleVictory('all_cleared');
+  assert(engNoDup.save.stats.totalLevelsCleared === clearsAfterBlue, 'P0-7: Bonus clearing must NOT double-count totalLevelsCleared');
+  assert(engNoDup.save.stats.perfectThreeStars === starsAfterBlue, 'P0-7: Bonus clearing must NOT double-count perfectThreeStars');
+  engNoDup._clearTimers();
+
+  // Weekly challenge + Daily Check-in + Colorblind setting
+  const wk = buildLevel('weekly', 0);
+  assert(verifyPuzzle(wk.arrows, wk.width, wk.height).allClearable, 'Weekly challenge must be solvable');
+  eng.setColorblindMode(true);
+  assert(eng.save.settings.colorblindMode === true && eng.renderer.colorblindMode === true, 'Colorblind mode must sync to renderer');
+  assert(eng.claimDailyCheckin().ok === true && eng.claimDailyCheckin().ok === false, 'Daily check-in must grant once per day');
+
   // Test settings persistence & save export/import round-trip
   eng.setVolume(0.55);
   eng.setHapticEnabled(false);
@@ -287,6 +352,8 @@ for (const jsonRel of [
   'apps/miniprogram/project.config.json',
   'apps/miniprogram/sitemap.json',
   'apps/miniprogram/pages/index/index.json',
+  'apps/minigame/project.config.json',
+  'apps/minigame/game.json',
 ]) {
   const full = path.join(root, jsonRel);
   assert(fs.existsSync(full), `Missing config ${jsonRel}`);
@@ -300,10 +367,14 @@ for (const mpRel of [
   'apps/miniprogram/pages/index/index.wxml',
   'apps/miniprogram/pages/index/index.wxss',
   'apps/miniprogram/pages/index/index.js',
+  'apps/minigame/game.js',
+  'apps/minigame/utils/mg-audio.js',
+  'apps/minigame/utils/mg-ad.js',
+  'apps/minigame/openDataContext/index.js',
 ]) {
-  assert(fs.existsSync(path.join(root, mpRel)), `Missing miniprogram file ${mpRel}`);
+  assert(fs.existsSync(path.join(root, mpRel)), `Missing WeChat file ${mpRel}`);
 }
-console.log(`[6/6] Mobile Web (${domIds.length} DOM hooks) & WeChat Mini Program structure verified`);
+console.log(`[6/6] Mobile Web (${domIds.length} DOM hooks), Mini Program & WeChat Mini Game structure verified`);
 
 if (failures > 0) {
   console.error(`\nVERIFICATION FAILED with ${failures} error(s).`);

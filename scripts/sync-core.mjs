@@ -14,6 +14,7 @@ const srcDir = path.join(root, 'packages', 'core');
 const targets = [
   path.join(root, 'apps', 'mobile-web', 'core'),
   path.join(root, 'apps', 'miniprogram', 'core'),
+  path.join(root, 'apps', 'minigame', 'core'),
 ];
 
 const files = fs.readdirSync(srcDir).filter((f) => f.endsWith('.js'));

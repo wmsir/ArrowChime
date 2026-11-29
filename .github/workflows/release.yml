@@ -219,7 +219,7 @@ jobs:
           path: release-artifacts/*.ipa
 
   build-miniprogram:
-    name: Package WeChat Mini Program ZIP
+    name: Package WeChat Mini Program & Mini Game ZIPs
     needs: verify
     runs-on: ubuntu-latest
     steps:
@@ -227,7 +227,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - name: Sync core & package WeChat Mini Program
+      - name: Sync core & package WeChat Mini Program + Mini Game
         env:
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.0.0' }}
         run: |
@@ -235,6 +235,7 @@ jobs:
           mkdir -p release-artifacts
           cd apps
           zip -qry "../release-artifacts/ArrowChime-WeChat-MiniProgram-${TAG}.zip" miniprogram
+          zip -qry "../release-artifacts/ArrowChime-WeChat-MiniGame-${TAG}.zip" minigame
       - uses: actions/upload-artifact@v4
         with:
           name: miniprogram-zip
@@ -267,7 +268,8 @@ jobs:
           - **🍎 iPhone / iPad（两种方式）**：
             1. **免签即玩（推荐）**：用 Safari 打开在线手游版 [https://wmsir.github.io/ArrowChime/](https://wmsir.github.io/ArrowChime/) → 点击底部分享按钮 → **「添加到主屏幕」**，即可获得全屏离线独立 App 体验！
             2. **原生安装包**：下载附件中的 **`ArrowChime-iOS-*.ipa`**（arm64 Release 包），使用 AltStore / Sideloadly / 爱思助手 / TrollStore 或个人 Apple ID 签名后安装。
-          - **💬 微信小程序版**：下载 **`ArrowChime-WeChat-MiniProgram-*.zip`** 解压，在微信开发者工具中直接导入即可预览与发版。
+          - **🎮 微信小游戏版（推荐 · 无需版号即可接流量主）**：下载 **`ArrowChime-WeChat-MiniGame-*.zip`** 解压，在微信开发者工具中直接导入（`compileType: game`）即可对接小游戏账号、好友排行与流量主！
+          - **💬 微信小程序版**：下载 **`ArrowChime-WeChat-MiniProgram-*.zip`** 解压，在微信开发者工具中导入（`compileType: miniprogram`）即可预览。
 
           ### ✨ 本版亮点（v2.1 全面进化）
           - **拨弦扫箭 × 10 首名曲**：100% 视角按住滑过无遮挡箭头如拨古筝般连扫成曲；内置 10 首零版权古典与传统名曲（卡农、茉莉花、致爱丽丝、小星星、欢乐颂、算法即兴、春江花月夜、绿袖子、天鹅湖、土耳其进行曲），4+ 连击触发【华彩和声】，8+ 连击触发【音律狂想】，蓄满能量释放 **✨ 共鸣齐飞**，通关可一键 **🎧 回放本局演奏**！

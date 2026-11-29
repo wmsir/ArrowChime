@@ -62,6 +62,13 @@ export const MODE_INFO = {
     subtitle: '每日全球同题，刷新你的最短步数、用时与连续打卡纪录！',
     objective: 'free_blue',
   },
+  weekly: {
+    id: 'weekly',
+    banner: '每周音律试炼',
+    title: '每周挑战',
+    subtitle: '每周精选音律机关大阵，通关即得丰厚音符币与专属星标！',
+    objective: 'free_blue',
+  },
   rush: {
     id: 'rush',
     banner: '限时极速冲刺',
@@ -78,19 +85,46 @@ export const MODE_INFO = {
   },
 };
 
-/** 10 大百关境界（1–1000 关）+ 1001+ 无尽神域 */
+/** 10 大百关主题章节（每 100 关独立主题剪影池、主打曲目、专属大关主与章节宝箱） */
 export const REALMS = [
-  { id: 0, range: '1-100', name: '青铜启程', short: '青铜', badge: '🥉' },
-  { id: 1, range: '101-200', name: '白银巧思', short: '白银', badge: '🥈' },
-  { id: 2, range: '201-300', name: '黄金迷阵', short: '黄金', badge: '🥇' },
-  { id: 3, range: '301-400', name: '铂金破局', short: '铂金', badge: '💠' },
-  { id: 4, range: '401-500', name: '钻石天机', short: '钻石', badge: '💎' },
-  { id: 5, range: '501-600', name: '星耀大师', short: '星耀', badge: '🌟' },
-  { id: 6, range: '601-700', name: '无双宗师', short: '宗师', badge: '🔥' },
-  { id: 7, range: '701-800', name: '凌云王者', short: '王者', badge: '👑' },
-  { id: 8, range: '801-900', name: '极境传奇', short: '传奇', badge: '⚡' },
-  { id: 9, range: '901-1000', name: '神话殿堂', short: '神话', badge: '🏆' },
+  { id: 0, range: '1-100', name: '初弦启程', short: '初弦', badge: '🌱', songId: 'canon', bossShape: 'master_heart', chestCoins: 50, shapes: ['heart', 'diamond', 'star', 'cat', 'clover', 'note', 'butterfly', 'bear'] },
+  { id: 1, range: '101-200', name: '竹韵清泉', short: '竹韵', badge: '🎋', songId: 'jasmine', bossShape: 'bell', chestCoins: 60, shapes: ['fish', 'moon', 'lantern', 'clover', 'tree', 'butterfly', 'bell', 'note'] },
+  { id: 2, range: '201-300', name: '星夜协奏', short: '星夜', badge: '🌙', songId: 'twinkle', bossShape: 'star', chestCoins: 70, shapes: ['star', 'moon', 'rocket', 'diamond', 'hourglass', 'note', 'crown', 'lightning'] },
+  { id: 3, range: '301-400', name: '莱茵华章', short: '华章', badge: '🎹', songId: 'elise', bossShape: 'crown', chestCoins: 80, shapes: ['crown', 'heart', 'butterfly', 'diamond', 'shield', 'bell', 'infinity', 'cat'] },
+  { id: 4, range: '401-500', name: '碧海帆影', short: '碧海', badge: '⚓', songId: 'greensleeves', bossShape: 'anchor', chestCoins: 90, shapes: ['anchor', 'fish', 'shield', 'hourglass', 'lightning', 'rocket', 'clover', 'tree'] },
+  { id: 5, range: '501-600', name: '月夜花江', short: '花江', badge: '🏮', songId: 'moonriver', bossShape: 'lantern', chestCoins: 100, shapes: ['lantern', 'moon', 'fish', 'bell', 'heart', 'butterfly', 'note', 'tree'] },
+  { id: 6, range: '601-700', name: '欢歌盛典', short: '盛典', badge: '🎉', songId: 'ode', bossShape: 'trophy', chestCoins: 110, shapes: ['trophy', 'crown', 'star', 'lightning', 'rocket', 'diamond', 'shield', 'bear'] },
+  { id: 7, range: '701-800', name: '天鹅湖畔', short: '天鹅', badge: '🦢', songId: 'swanlake', bossShape: 'infinity', chestCoins: 120, shapes: ['infinity', 'butterfly', 'heart', 'moon', 'diamond', 'hourglass', 'bell', 'note'] },
+  { id: 8, range: '801-900', name: '金蛇狂想', short: '狂想', badge: '⚡', songId: 'golden_snake', bossShape: 'shield', chestCoins: 140, shapes: ['lightning', 'lantern', 'shield', 'rocket', 'crown', 'trophy', 'anchor', 'fish'] },
+  { id: 9, range: '901-1000', name: '神话乐殿', short: '神话', badge: '🏆', songId: 'turkish', bossShape: 'master_heart', chestCoins: 200, shapes: ['master_heart', 'crown', 'trophy', 'infinity', 'bell', 'note', 'star', 'diamond'] },
 ];
+
+/** 将内部难度系数映射为直观易懂的星级档位（避免 3000 关出现无意义的“难度 38.2”） */
+export function formatDifficultyTier(difficulty = 1.0) {
+  const d = Number(difficulty) || 1.0;
+  if (d < 2.0) return { tier: 1, name: '入门', stars: '★', label: '入门 ★' };
+  if (d < 3.5) return { tier: 2, name: '轻松', stars: '★★', label: '轻松 ★★' };
+  if (d < 5.5) return { tier: 3, name: '烧脑', stars: '★★★', label: '烧脑 ★★★' };
+  if (d < 8.0) return { tier: 4, name: '大师', stars: '★★★★', label: '大师 ★★★★' };
+  if (d < 10.0) return { tier: 5, name: '宗师', stars: '★★★★★', label: '宗师 ★★★★★' };
+  return { tier: 6, name: '神话', stars: '★★★★★+', label: '神话 ★★★★★+' };
+}
+
+/**
+ * 前 20 关平滑教学梯度（彻底消除第 2 关从 5 步跳到 21 步的新手断崖！）：
+ * 顺序引导：点按飞出 → 方向拨弦 → 避开阻挡 → 开启射线 → 连击和声 → 舒压关 → 撤回与反转 → 共鸣齐飞
+ */
+const CLASSIC_ONBOARDING = {
+  2: { shapeId: 'diamond', scale: 0.78, minBlueMoves: 4, maxBlueMoves: 7, trapLayers: 2, desc: '👆 试着「顺着箭头指向」滑动手指，体验方向拨弦连扫飞出！' },
+  3: { shapeId: 'star', scale: 0.8, minBlueMoves: 5, maxBlueMoves: 8, trapLayers: 2, desc: '⚠️ 观察前方直线：点击被其他箭挡住的箭头会弹回并扣 1 颗红心' },
+  4: { shapeId: 'cat', scale: 0.84, minBlueMoves: 5, maxBlueMoves: 9, trapLayers: 3, desc: '🔦 已解锁「射线」工具：打开可一眼区分绿线(可飞)与灰线(受阻)' },
+  5: { shapeId: 'crown', scale: 0.86, minBlueMoves: 6, maxBlueMoves: 10, trapLayers: 3, desc: '⚔️ 首场小考！连续放飞 4 支以上箭头，触发【华彩和声】伴奏！' },
+  6: { shapeId: 'clover', scale: 0.82, minBlueMoves: 4, maxBlueMoves: 7, trapLayers: 2, desc: '🌿 舒压呼吸关：放松节奏，感受每关通关时的完整乐句收尾' },
+  7: { shapeId: 'butterfly', scale: 0.88, minBlueMoves: 6, maxBlueMoves: 10, trapLayers: 3, desc: '✨ 蓄满音乐条共鸣能量，即可释放「共鸣齐飞」一键扫飞 3 支自由箭！' },
+  8: { shapeId: 'note', scale: 0.88, minBlueMoves: 6, maxBlueMoves: 11, trapLayers: 3, desc: '🔄 走错或被卡住？善用底部「反转」与「撤回」轻松破局' },
+  9: { shapeId: 'hourglass', scale: 0.9, minBlueMoves: 7, maxBlueMoves: 12, trapLayers: 3, desc: '🔥 冲刺热身：沿着外围向内逐层剥离，为中央蓝箭开辟通道' },
+  10: { shapeId: 'crown', scale: 0.94, minBlueMoves: 8, maxBlueMoves: 13, trapLayers: 4, desc: '👑 第一阶关主！清空通道解救蓝箭，解锁更多玩法与乐曲！' },
+};
 
 /** 微观 10 关锯齿呼吸节奏（pos = 0..9 对应每 10 关中的第 1..10 关） */
 export const WAVE_PROFILE = [
@@ -190,9 +224,9 @@ function computeTwistConfig(mode, num, chapter, pos, difficulty, wave) {
   if (mode === 'concert') {
     const cycle = Math.floor((num - 1) / SONGS.length);
     if (cycle === 0) {
-      return pos % 3 === 2 ? { chimes: 2, ice: 1 } : { chimes: 2 };
+      return pos % 3 === 2 ? { chimes: 2, pitches: 3 } : { chimes: 2 };
     }
-    return { chimes: 2, ice: 2 };
+    return { chimes: 2, ice: 1, pitches: 3 };
   }
 
   // 解救蓝箭模式：1–20 关纯净无机关，第 21 关起按明确规律逐步解锁（1–1000 保持 V1 一致！）
@@ -211,10 +245,10 @@ function computeTwistConfig(mode, num, chapter, pos, difficulty, wave) {
       return pool[(chapter + pos) % pool.length];
     }
     if (num <= 100) {
-      if (pos === 9) return { keys: 1, ice: 2, twins: 1 };
+      if (pos === 9) return { keys: 1, ice: 2, twins: 1, pitches: 3 };
       if (pos === 4) return { twins: 1, bombs: 1 };
       const pool = [
-        { keys: 1, ice: 1 },
+        { keys: 1, ice: 1, pitches: 3 },
         { twins: 1, ice: 1 },
         { bombs: 1, ice: 1 },
         { keys: 1, twins: 1 },
@@ -284,9 +318,9 @@ function computeTwistConfig(mode, num, chapter, pos, difficulty, wave) {
     if (pos === 9) return { keys: 1, ice: 2, bombs: 1, twins: 1, chimes: 1 };
     if (wave.isRest) return { keys: 1, ice: 1, chimes: 1 };
     const pool = [
-      { keys: 1, ice: 2, chimes: 1 },
+      { keys: 1, ice: 2, chimes: 1, pitches: 3 },
       { twins: 1, bombs: 1, chimes: 1 },
-      { keys: 1, twins: 1 },
+      { keys: 1, twins: 1, pitches: 3 },
       { ice: 2, bombs: 1, chimes: 1 },
     ];
     return pool[(chapter * 3 + pos) % pool.length];
@@ -323,6 +357,7 @@ function twistTagAndDesc(cfg, mode) {
   if (cfg.bombs) parts.push('💣炸弹');
   if (cfg.twins) parts.push('🔗双子');
   if (cfg.chimes) parts.push('🔔铃音');
+  if (cfg.pitches) parts.push('🎼音高');
   const tag = parts.join('+');
 
   if (mode === 'concert') {
@@ -413,30 +448,52 @@ export function getLevelSpec(mode, levelIndex) {
   }
   const normD = Math.min(1, (difficulty - 1.0) / 9.0);
 
+  const onboarding = mode === 'classic' ? CLASSIC_ONBOARDING[num] || null : null;
+
   let shapeId;
   if (num === 1 && (mode === 'classic' || mode === 'clear_all')) {
     shapeId = 'heart';
+  } else if (onboarding) {
+    shapeId = onboarding.shapeId;
   } else if (pos === 9) {
-    shapeId = num % 50 === 0 ? 'master_heart' : BOSS_SHAPES[chapter % BOSS_SHAPES.length];
+    shapeId = num % 50 === 0 ? realm.bossShape || BOSS_SHAPES[chapter % BOSS_SHAPES.length] : BOSS_SHAPES[chapter % BOSS_SHAPES.length];
   } else if (num > CAMPAIGN_LEVEL_COUNT) {
     // 无尽神域 1001+ 启用全部 22 种剪影！
     const modeOffset = mode === 'clear_all' ? 5 : mode === 'twist' ? 11 : 0;
     shapeId = ALL_SHAPE_IDS[(num * 7 + chapter * 3 + modeOffset) % ALL_SHAPE_IDS.length];
+  } else if (realm.shapes && realm.shapes.length > 0) {
+    // 主题化百关章节剪影池：每 100 关拥有鲜明视觉主题，告别单一池子重复 66 次！
+    const modeOffset = mode === 'clear_all' ? 3 : mode === 'twist' ? 5 : 0;
+    shapeId = realm.shapes[(num * 3 + pos + modeOffset) % realm.shapes.length];
   } else {
     const modeOffset = mode === 'clear_all' ? 4 : mode === 'twist' ? 8 : 0;
     shapeId = SHAPE_ROTATION[(num * 7 + chapter * 3 + modeOffset) % SHAPE_ROTATION.length];
   }
 
-  const baseScale = 1.0 + normD * 0.42;
+  const baseScale = onboarding ? onboarding.scale : num <= 20 && mode === 'classic' ? 0.9 + (num - 10) * 0.01 : 1.0 + normD * 0.42;
   const scale = shapeId === 'master_heart' ? Math.min(1.12, 1.0 + normD * 0.1) : Math.round(baseScale * 100) / 100;
 
   const twistConfig = computeTwistConfig(mode, num, chapter, pos, difficulty, wave);
   const twistInfo = twistTagAndDesc(twistConfig, mode);
 
-  const minBlueMoves = Math.round(6 + normD * 18 + (wave.isBoss ? 2 : 0));
-  const targetMaxLen = Math.min(20, Math.round(11 + normD * 8));
-  const spiralRate = Math.round((0.17 + normD * 0.17) * 100) / 100;
-  const trapLayers = Math.min(9, Math.round(4 + normD * 5));
+  let minBlueMoves;
+  let maxBlueMoves;
+  if (onboarding) {
+    minBlueMoves = onboarding.minBlueMoves;
+    maxBlueMoves = onboarding.maxBlueMoves;
+  } else if (mode === 'classic' && num <= 20) {
+    minBlueMoves = Math.round(7 + (num - 10) * 0.4);
+    maxBlueMoves = Math.round(12 + (num - 10) * 0.6);
+  } else if (mode === 'twist' && num <= 10) {
+    minBlueMoves = Math.round(5 + pos * 0.5);
+    maxBlueMoves = Math.round(9 + pos * 0.7);
+  } else {
+    minBlueMoves = Math.round(6 + normD * 18 + (wave.isBoss ? 2 : 0));
+    maxBlueMoves = Math.round(minBlueMoves + 12 + normD * 10);
+  }
+  const targetMaxLen = onboarding ? 11 : Math.min(20, Math.round(11 + normD * 8));
+  const spiralRate = onboarding ? 0.14 : Math.round((0.17 + normD * 0.17) * 100) / 100;
+  const trapLayers = onboarding ? onboarding.trapLayers : Math.min(9, Math.round(4 + normD * 5));
   const bombSlack = difficulty >= 7.5 ? 3 : difficulty >= 4.0 ? 4 : 5;
   const reverseCharges = difficulty >= 7.5 || (wave.isBoss && difficulty >= 4.5) ? 1 : 2;
 
@@ -444,10 +501,11 @@ export function getLevelSpec(mode, levelIndex) {
 
   const baseName = SHAPES[shapeId].name;
   const roleTag = wave.icon ? `${wave.icon}${wave.role}` : `${realm.short}`;
+  const diffTier = formatDifficultyTier(difficulty);
   const tag =
     num === 1 && (mode === 'classic' || mode === 'clear_all')
       ? mode === 'classic'
-        ? '原版复刻'
+        ? '新手启程'
         : '原版全清'
       : twistInfo.tag
         ? `${wave.icon ? wave.icon + ' ' : ''}${twistInfo.tag}`
@@ -460,17 +518,23 @@ export function getLevelSpec(mode, levelIndex) {
     pos,
     realm,
     tier: chapter + 1,
-    tierName: `${realm.short} · 难度 ${difficulty.toFixed(1)}`,
+    tierName: `${realm.short} · ${diffTier.label}`,
     difficulty,
+    diffTier,
     wave,
     shapeId,
     scale,
     name: wave.isBoss ? `${wave.icon}${baseName}` : mode === 'clear_all' ? `${baseName}全清` : baseName,
     tag,
-    desc: twistInfo.desc || (wave.isRest && num > 10 ? '🌿 本关为每 10 关专属舒压呼吸关，享受丝滑连击吧！' : ''),
+    desc:
+      onboarding?.desc ||
+      twistInfo.desc ||
+      (wave.isRest && num > 10 ? '🌿 本关为每 10 关专属舒压呼吸关，享受丝滑连击吧！' : ''),
+    forcedSongId: pos === 0 && num > 1 && realm.songId ? realm.songId : null,
     handcrafted: num === 1 && (mode === 'classic' || mode === 'clear_all'),
     seed,
     minBlueMoves,
+    maxBlueMoves,
     targetMaxLen,
     spiralRate,
     trapLayers,
@@ -637,6 +701,37 @@ export function buildLevel(mode, levelIndexOrSpec) {
       reverseCharges: 2,
       variant: h % 2,
     };
+  } else if (mode === 'weekly') {
+    const week = typeof levelIndexOrSpec === 'string' ? levelIndexOrSpec : getWeekKey();
+    const h = hashString(`${GENERATOR_VERSION}:weekly:${week}`);
+    const shapeId = ALL_SHAPE_IDS[(h + 7) % ALL_SHAPE_IDS.length];
+    const difficulty = 5.2;
+    spec = {
+      id: `weekly-${week}`,
+      num: 1,
+      chapter: 1,
+      pos: 9,
+      realm: { name: '每周试炼', short: '每周', badge: '📆' },
+      tierName: `每周 · ${formatDifficultyTier(difficulty).label}`,
+      difficulty,
+      diffTier: formatDifficultyTier(difficulty),
+      wave: WAVE_PROFILE[9],
+      shapeId,
+      scale: 1.18,
+      name: `每周挑战 · ${week}`,
+      tag: '🎼 音律大阵',
+      desc: '📆 本周限定音律机关阵（含 🔔铃音 + 🎼音高箭），首通获赠 +45 音符币！',
+      seed: h,
+      minBlueMoves: 10,
+      maxBlueMoves: 20,
+      targetMaxLen: 15,
+      spiralRate: 0.25,
+      trapLayers: 6,
+      bombSlack: 4,
+      twistConfig: { keys: 1, ice: 2, chimes: 1, pitches: 3 },
+      reverseCharges: 2,
+      variant: h % 3,
+    };
   } else if (mode === 'rush') {
     const stage = typeof levelIndexOrSpec === 'number' ? levelIndexOrSpec : 0;
     const shapeId = SHAPE_ROTATION[(stage * 3 + 1) % SHAPE_ROTATION.length];
@@ -702,13 +797,14 @@ export function buildLevel(mode, levelIndexOrSpec) {
         seed: spec.seed,
         hasBlue,
         minBlueMoves: spec.minBlueMoves,
+        maxBlueMoves: spec.maxBlueMoves ?? null,
         targetMaxLen: spec.targetMaxLen,
         spiralRate: spec.spiralRate,
         trapLayers: spec.trapLayers,
         bombSlack: spec.bombSlack,
         twistConfig: spec.twistConfig,
         variant: spec.variant || 0,
-        attempts: 8,
+        attempts: spec.maxBlueMoves != null && spec.maxBlueMoves <= 13 ? 12 : 8,
       });
     }
     if (mode !== 'rush') {
@@ -737,10 +833,28 @@ export function buildLevel(mode, levelIndexOrSpec) {
   };
 }
 
+/** 胜利弹窗期间异步预热下一关缓存，彻底消除大棋盘进关卡顿！ */
+export function prewarmLevel(mode, levelIndex) {
+  try {
+    if (mode === 'classic' || mode === 'clear_all' || mode === 'twist' || mode === 'concert') {
+      buildLevel(mode, Math.max(0, levelIndex | 0));
+    }
+  } catch {}
+}
+
 export function getTodayKey() {
   const now = new Date();
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, '0');
   const d = String(now.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+export function getWeekKey(date = new Date()) {
+  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil(((d - yearStart) / 86400000 + 1) / 7);
+  return `${d.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
 }

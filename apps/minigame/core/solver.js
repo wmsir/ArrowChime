@@ -1,0 +1,494 @@
+/**
+ * Exact geometric ray-casting, blocking-DAG solver, twist-aware solvability verifier,
+ * deadlock-safe reverse validator, and optimal hint selector for ArrowChime.
+ */
+
+export function getHead(arrow) {
+  return arrow.cells[arrow.cells.length - 1];
+}
+
+export function getTail(arrow) {
+  return arrow.cells[0];
+}
+
+export function getDirection(arrow) {
+  const n = arrow.cells.length;
+  const head = arrow.cells[n - 1];
+  const prev = arrow.cells[n - 2];
+  return [Math.sign(head[0] - prev[0]), Math.sign(head[1] - prev[1])];
+}
+
+export function getRayCells(arrow, width, height) {
+  const [hx, hy] = getHead(arrow);
+  const [dx, dy] = getDirection(arrow);
+  const ray = [];
+  let x = hx + dx;
+  let y = hy + dy;
+  while (x >= 0 && x < width && y >= 0 && y < height) {
+    ray.push([x, y]);
+    x += dx;
+    y += dy;
+  }
+  return ray;
+}
+
+export function isSelfBlocking(arrow, width, height) {
+  const occupied = new Set();
+  for (const [x, y] of arrow.cells) {
+    occupied.add(y * width + x);
+  }
+  const ray = getRayCells(arrow, width, height);
+  for (const [x, y] of ray) {
+    if (occupied.has(y * width + x)) return true;
+  }
+  return false;
+}
+
+export function buildOccupancyGrid(arrows, width, height) {
+  const occ = new Int32Array(width * height);
+  occ.fill(-1);
+  for (const arrow of arrows) {
+    for (const [x, y] of arrow.cells) {
+      occ[y * width + x] = arrow.id;
+    }
+  }
+  return occ;
+}
+
+/**
+ * Cast ray from arrow's head to find first blocking cell on board.
+ */
+export function findFirstBlocker(arrow, occ, width, height) {
+  const [hx, hy] = getHead(arrow);
+  const [dx, dy] = getDirection(arrow);
+  let x = hx + dx;
+  let y = hy + dy;
+  let gap = 0;
+  while (x >= 0 && x < width && y >= 0 && y < height) {
+    const id = occ[y * width + x];
+    if (id !== -1) {
+      return {
+        blocked: true,
+        blockerId: id,
+        gap,
+        hitCell: [x, y],
+      };
+    }
+    gap++;
+    x += dx;
+    y += dy;
+  }
+  return {
+    blocked: false,
+    blockerId: -1,
+    gap,
+    hitCell: null,
+  };
+}
+
+/**
+ * Evaluate whether an arrow can currently escape, respecting all Twist Lab mechanics:
+ *  - ice: frozen until iceCount === 0
+ *  - lock: locked until keyUnlocked === true
+ *  - twin: BOTH twin partner arrows must have clear rays (neither blocked)
+ *  - chime: golden bell arrow; escapes normally and emits healing resonance wave
+ */
+export function checkArrowEscape(arrow, activeMap, occ, width, height) {
+  if (arrow.state && arrow.state !== 'idle') {
+    return { ok: false, reason: 'busy' };
+  }
+  if (arrow.kind === 'ice' && (arrow.iceCount || 0) > 0) {
+    return { ok: false, reason: 'ice', iceCount: arrow.iceCount };
+  }
+  if (arrow.kind === 'lock' && !arrow.keyUnlocked) {
+    return { ok: false, reason: 'locked', pairId: arrow.pairId };
+  }
+
+  const rayCheck = findFirstBlocker(arrow, occ, width, height);
+  if (rayCheck.blocked) {
+    return { ok: false, reason: 'blocked', ...rayCheck };
+  }
+
+  if (arrow.kind === 'twin' && arrow.pairId != null && activeMap.has(arrow.pairId)) {
+    const partner = activeMap.get(arrow.pairId);
+    if (partner.state && partner.state !== 'idle') {
+      return { ok: false, reason: 'busy' };
+    }
+    const partnerCheck = findFirstBlocker(partner, occ, width, height);
+    if (partnerCheck.blocked) {
+      return {
+        ok: false,
+        reason: 'twin_blocked',
+        twinId: partner.id,
+        ...partnerCheck,
+      };
+    }
+  }
+
+  return { ok: true, reason: 'ok', gap: rayCheck.gap };
+}
+
+/**
+ * Return all currently unobstructed idle arrows on the board.
+ */
+export function getFreeArrows(activeArrows, width, height) {
+  if (!activeArrows || activeArrows.length === 0) return [];
+  const activeMap = new Map(activeArrows.map((a) => [a.id, a]));
+  const occ = buildOccupancyGrid(activeArrows, width, height);
+  return activeArrows.filter(
+    (a) => (!a.state || a.state === 'idle') && checkArrowEscape(a, activeMap, occ, width, height).ok
+  );
+}
+
+/**
+ * Build full geometric blocking graph for a list of arrows.
+ * blockedBy.get(id) = Set of arrow IDs lying in arrow id's ray.
+ * blocks.get(id)    = Set of arrow IDs whose ray hits arrow id.
+ */
+export function buildBlockingGraph(arrows, width, height) {
+  const occ = buildOccupancyGrid(arrows, width, height);
+  const blockedBy = new Map();
+  const blocks = new Map();
+  let hasOverlap = false;
+  let hasSelfBlock = false;
+
+  const seen = new Int32Array(width * height);
+  seen.fill(-1);
+  for (const a of arrows) {
+    blockedBy.set(a.id, new Set());
+    blocks.set(a.id, new Set());
+    for (const [x, y] of a.cells) {
+      const idx = y * width + x;
+      if (seen[idx] !== -1) hasOverlap = true;
+      seen[idx] = a.id;
+    }
+  }
+
+  for (const a of arrows) {
+    const ray = getRayCells(a, width, height);
+    for (const [x, y] of ray) {
+      const hitId = occ[y * width + x];
+      if (hitId !== -1) {
+        if (hitId === a.id) {
+          hasSelfBlock = true;
+        } else {
+          blockedBy.get(a.id).add(hitId);
+          blocks.get(hitId).add(a.id);
+        }
+      }
+    }
+  }
+
+  return { occ, blockedBy, blocks, hasOverlap, hasSelfBlock };
+}
+
+/**
+ * Compute all transitive dependencies (ancestors) required to free targetId,
+ * including geometric blockers, lock->key dependency, and twin partner blockers.
+ */
+export function computeDependencies(targetId, arrowMap, blockedBy) {
+  const deps = new Set();
+  const stack = [targetId];
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    const arrow = arrowMap.get(cur);
+    if (!arrow) continue;
+
+    const geo = blockedBy.get(cur);
+    if (geo) {
+      for (const b of geo) {
+        if (b !== targetId && !deps.has(b)) {
+          deps.add(b);
+          stack.push(b);
+        }
+      }
+    }
+    if (arrow.kind === 'lock' && !arrow.keyUnlocked && arrow.pairId != null && arrowMap.has(arrow.pairId)) {
+      if (!deps.has(arrow.pairId)) {
+        deps.add(arrow.pairId);
+        stack.push(arrow.pairId);
+      }
+    }
+    if (arrow.kind === 'twin' && arrow.pairId != null && arrowMap.has(arrow.pairId)) {
+      const partnerGeo = blockedBy.get(arrow.pairId);
+      if (partnerGeo) {
+        for (const b of partnerGeo) {
+          if (b !== targetId && b !== arrow.pairId && !deps.has(b)) {
+            deps.add(b);
+            stack.push(b);
+          }
+        }
+      }
+    }
+  }
+  return deps;
+}
+
+/**
+ * Compute longest DAG dependency depth of targetId (number of sequential layers locking it).
+ */
+export function computeDependencyDepth(targetId, blockedBy) {
+  const memo = new Map();
+  const visiting = new Set();
+
+  function dfs(id) {
+    if (memo.has(id)) return memo.get(id);
+    if (visiting.has(id)) return Infinity;
+    visiting.add(id);
+    let best = 0;
+    const blockers = blockedBy.get(id);
+    if (blockers) {
+      for (const b of blockers) {
+        const d = dfs(b);
+        if (d === Infinity) return Infinity;
+        if (d + 1 > best) best = d + 1;
+      }
+    }
+    visiting.delete(id);
+    memo.set(id, best);
+    return best;
+  }
+
+  return dfs(targetId);
+}
+
+/**
+ * Full simulation verifier (supports pure geometric DAG + Twist Lab rules: ice, key/lock, twins, bombs, chimes).
+ * Returns exact solvability report, solve sequence, blue arrow metrics, and bomb safety check.
+ */
+export function verifyPuzzle(arrows, width, height) {
+  const { blockedBy, blocks, hasOverlap, hasSelfBlock } = buildBlockingGraph(arrows, width, height);
+
+  const activeMap = new Map();
+  for (const a of arrows) {
+    activeMap.set(a.id, {
+      ...a,
+      iceCount: a.iceCount || 0,
+      bombFuse: a.bombFuse || 0,
+      keyUnlocked: a.kind === 'lock' ? Boolean(a.keyUnlocked) : true,
+    });
+  }
+
+  const blueArrow = arrows.find((a) => a.kind === 'blue') || null;
+  const blueDeps = blueArrow ? computeDependencies(blueArrow.id, activeMap, blockedBy) : new Set();
+  const blueDepth = blueArrow ? computeDependencyDepth(blueArrow.id, blockedBy) : 0;
+
+  const solveOrder = [];
+  let blueFreedAtStep = -1;
+  let bombExploded = false;
+  let stepCount = 0;
+
+  while (activeMap.size > 0) {
+    const activeList = Array.from(activeMap.values());
+    const occ = buildOccupancyGrid(activeList, width, height);
+
+    const free = [];
+    for (const a of activeList) {
+      if (checkArrowEscape(a, activeMap, occ, width, height).ok) {
+        free.push(a);
+      }
+    }
+
+    if (free.length === 0) break;
+
+    const activeBombs = activeList
+      .filter((a) => a.kind === 'bomb')
+      .sort((a, b) => a.bombFuse - b.bombFuse || a.id - b.id);
+    const urgentBombDeps =
+      activeBombs.length > 0
+        ? computeDependencies(activeBombs[0].id, activeMap, blockedBy)
+        : null;
+
+    free.sort((a, b) => {
+      const aBomb = a.kind === 'bomb' ? 1 : 0;
+      const bBomb = b.kind === 'bomb' ? 1 : 0;
+      if (aBomb !== bBomb) return bBomb - aBomb;
+      if (aBomb && bBomb && a.bombFuse !== b.bombFuse) return a.bombFuse - b.bombFuse;
+
+      const aChime = a.kind === 'chime' ? 1 : 0;
+      const bChime = b.kind === 'chime' ? 1 : 0;
+      if (activeBombs.length > 0 && aChime !== bChime) return bChime - aChime;
+
+      if (urgentBombDeps) {
+        const aHelps = urgentBombDeps.has(a.id) ? 1 : 0;
+        const bHelps = urgentBombDeps.has(b.id) ? 1 : 0;
+        if (aHelps !== bHelps) return bHelps - aHelps;
+      }
+
+      const aKey = a.kind === 'key' ? 1 : 0;
+      const bKey = b.kind === 'key' ? 1 : 0;
+      if (aKey !== bKey) return bKey - aKey;
+
+      const diff = (blocks.get(b.id)?.size || 0) - (blocks.get(a.id)?.size || 0);
+      return diff !== 0 ? diff : a.id - b.id;
+    });
+
+    const chosen = free[0];
+    stepCount++;
+    solveOrder.push(chosen.id);
+
+    const removed = [chosen];
+    activeMap.delete(chosen.id);
+    if (chosen.kind === 'twin' && chosen.pairId != null && activeMap.has(chosen.pairId)) {
+      const partner = activeMap.get(chosen.pairId);
+      removed.push(partner);
+      activeMap.delete(partner.id);
+    }
+
+    let firedChime = false;
+    for (const rem of removed) {
+      if (rem.kind === 'chime') firedChime = true;
+      if (blueArrow && rem.id === blueArrow.id && blueFreedAtStep === -1) {
+        blueFreedAtStep = stepCount;
+      }
+      if (rem.kind === 'key' && rem.pairId != null && activeMap.has(rem.pairId)) {
+        activeMap.get(rem.pairId).keyUnlocked = true;
+      }
+    }
+
+    const iceStep = firedChime ? 2 : 1;
+    for (const rem of activeMap.values()) {
+      if (rem.kind === 'ice' && rem.iceCount > 0) {
+        rem.iceCount = Math.max(0, rem.iceCount - iceStep);
+      }
+      if (rem.kind === 'bomb') {
+        if (firedChime) {
+          rem.bombFuse += 2;
+        } else {
+          rem.bombFuse -= 1;
+          if (rem.bombFuse <= 0) {
+            bombExploded = true;
+          }
+        }
+      }
+    }
+  }
+
+  const allClearable = !hasOverlap && !hasSelfBlock && activeMap.size === 0 && !bombExploded;
+  const blueClearable = !hasOverlap && !hasSelfBlock && (!blueArrow || blueFreedAtStep !== -1) && !bombExploded;
+
+  let minMovesToFreeBlue = 0;
+  if (blueArrow) {
+    const countedTwins = new Set();
+    for (const depId of blueDeps) {
+      const a = arrows.find((x) => x.id === depId);
+      if (a && a.kind === 'twin' && a.pairId != null && blueDeps.has(a.pairId)) {
+        const pairKey = Math.min(a.id, a.pairId);
+        if (countedTwins.has(pairKey)) continue;
+        countedTwins.add(pairKey);
+      }
+      minMovesToFreeBlue++;
+    }
+    minMovesToFreeBlue += 1;
+  }
+
+  return {
+    allClearable,
+    blueClearable,
+    hasOverlap,
+    hasSelfBlock,
+    bombExploded,
+    remainingCount: activeMap.size,
+    remainingIds: Array.from(activeMap.keys()),
+    solveOrder,
+    blueDepth,
+    blueDepsCount: blueDeps.size,
+    minMovesToFreeBlue,
+    blueFreedAtStep,
+  };
+}
+
+/**
+ * Validate whether reversing `targetArrowId` keeps the remaining board geometrically & logically deadlock-free.
+ * Returns { ok: boolean, reason: 'ok' | 'self_block' | 'deadlock' }.
+ */
+export function validateReverseMove(activeArrows, targetArrowId, width, height) {
+  const target = activeArrows.find((a) => a.id === targetArrowId);
+  if (!target) return { ok: false, reason: 'missing' };
+
+  const reversedCells = target.cells.slice().reverse();
+  if (isSelfBlocking({ ...target, cells: reversedCells }, width, height)) {
+    return { ok: false, reason: 'self_block' };
+  }
+
+  const simulated = activeArrows.map((a) => ({
+    id: a.id,
+    kind: a.kind,
+    pairId: a.pairId,
+    iceCount: a.iceCount || 0,
+    keyUnlocked: a.kind === 'lock' ? Boolean(a.keyUnlocked) : true,
+    bombFuse: 99, // ignore fuse timing so players can reverse freely without false bomb rejections
+    cells: a.id === targetArrowId ? reversedCells : a.cells,
+  }));
+
+  const report = verifyPuzzle(simulated, width, height);
+  if (report.hasSelfBlock || report.remainingCount > 0) {
+    return { ok: false, reason: 'deadlock' };
+  }
+  return { ok: true, reason: 'ok' };
+}
+
+/**
+ * Select the single best hint arrow for the current board state.
+ */
+export function getOptimalHint(activeArrows, width, height, objective = 'free_blue') {
+  if (activeArrows.length === 0) return null;
+  const activeMap = new Map(activeArrows.map((a) => [a.id, a]));
+  const { occ, blockedBy, blocks } = buildBlockingGraph(activeArrows, width, height);
+
+  const free = activeArrows.filter((a) => checkArrowEscape(a, activeMap, occ, width, height).ok);
+  if (free.length === 0) return null;
+
+  // 1. Save an imminent bomb first if it's free
+  const urgentFreeBomb = free
+    .filter((a) => a.kind === 'bomb' && a.bombFuse <= 3)
+    .sort((a, b) => a.bombFuse - b.bombFuse)[0];
+  if (urgentFreeBomb) return urgentFreeBomb;
+
+  // 2. If a bomb is critically low (<= 4), prefer a free Chime arrow (adds +2 fuse!) or direct bomb helper
+  const urgentBoardBomb = activeArrows
+    .filter((a) => a.kind === 'bomb' && a.bombFuse <= 4)
+    .sort((a, b) => a.bombFuse - b.bombFuse)[0];
+  if (urgentBoardBomb) {
+    const freeChime = free.find((a) => a.kind === 'chime');
+    if (freeChime) return freeChime;
+    const bombDeps = computeDependencies(urgentBoardBomb.id, activeMap, blockedBy);
+    const helpers = free.filter((a) => bombDeps.has(a.id));
+    if (helpers.length > 0) return helpers[0];
+  }
+
+  // 3. In "free_blue" objective, target the shortest path to freeing the blue arrow
+  const blue = activeArrows.find((a) => a.kind === 'blue');
+  if (objective === 'free_blue' && blue) {
+    if (free.some((a) => a.id === blue.id)) return blue;
+    const deps = computeDependencies(blue.id, activeMap, blockedBy);
+    const directHelpers = free.filter((a) => deps.has(a.id));
+    if (directHelpers.length > 0) {
+      directHelpers.sort((a, b) => {
+        const aDirect = blockedBy.get(blue.id)?.has(a.id) ? 1 : 0;
+        const bDirect = blockedBy.get(blue.id)?.has(b.id) ? 1 : 0;
+        if (aDirect !== bDirect) return bDirect - aDirect;
+        const aKey = a.kind === 'key' ? 1 : 0;
+        const bKey = b.kind === 'key' ? 1 : 0;
+        if (aKey !== bKey) return bKey - aKey;
+        return (blocks.get(b.id)?.size || 0) - (blocks.get(a.id)?.size || 0);
+      });
+      return directHelpers[0];
+    }
+  }
+
+  // 4. Prefer chime when frozen arrows exist, else key, else highest fan-out blocker
+  const hasFrozen = activeArrows.some((a) => a.kind === 'ice' && (a.iceCount || 0) > 0);
+  free.sort((a, b) => {
+    if (hasFrozen) {
+      const aCh = a.kind === 'chime' ? 1 : 0;
+      const bCh = b.kind === 'chime' ? 1 : 0;
+      if (aCh !== bCh) return bCh - aCh;
+    }
+    const aKey = a.kind === 'key' ? 1 : 0;
+    const bKey = b.kind === 'key' ? 1 : 0;
+    if (aKey !== bKey) return bKey - aKey;
+    return (blocks.get(b.id)?.size || 0) - (blocks.get(a.id)?.size || 0);
+  });
+  return free[0];
+}

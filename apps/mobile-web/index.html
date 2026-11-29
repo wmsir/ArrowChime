@@ -14,92 +14,151 @@
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body data-theme="classic">
-  <div class="app-shell">
-    <!-- 顶部模式切换栏与全局图标 -->
-    <nav class="mode-strip" aria-label="游戏模式切换">
-      <div class="mode-pills" id="modePills">
-        <button class="mode-pill active" data-mode="classic" title="解救蓝箭模式（1000关+无尽）">
-          <span class="pill-dot blue"></span>解救蓝箭
+  <!-- 🏠 极简启幕首页（告别首屏信息过载，大按钮直入关卡 + 每日/每周 + 唱片收藏馆） -->
+  <section class="home-screen" id="homeScreen" aria-label="箭弦清音首页">
+    <div class="home-card">
+      <div class="home-top-bar">
+        <div class="wallet-pill" id="homeWallet">
+          <span>⭐ <strong id="homeStars">0</strong></span>
+          <span class="wallet-sep">·</span>
+          <span>🎵 <strong id="homeCoins">30</strong></span>
+        </div>
+        <div class="home-top-btns">
+          <button class="home-chip-btn accent" id="btnHomeCheckin" type="button">🎁 每日签到</button>
+          <button class="home-chip-btn" id="btnHomeSettings" type="button" title="设置与外观">⚙️</button>
+        </div>
+      </div>
+
+      <div class="home-hero">
+        <img class="home-logo" src="./icons/icon-192.png" alt="箭弦清音" width="84" height="84" />
+        <h1 class="home-title">箭弦清音</h1>
+        <p class="home-sub">指尖方向拨弦 · 箭头破局奏响十二名曲</p>
+      </div>
+
+      <button class="home-play-btn" id="btnHomeContinue" type="button">
+        <span class="hp-main" id="homePlayMain">▶ 开始第 1 关</span>
+        <span class="hp-sub" id="homePlaySub">解救蓝箭 · 入门 ★</span>
+      </button>
+
+      <div class="home-quick-grid">
+        <button class="home-quick-card" id="btnHomeDaily" type="button">
+          <span class="hq-ico">📅</span>
+          <strong class="hq-title">每日挑战</strong>
+          <small class="hq-meta" id="homeDailyMeta">今日全球同题</small>
         </button>
-        <button class="mode-pill" data-mode="clear_all" title="全图清空解压模式（1000关+无尽）">
-          <span class="pill-dot slate"></span>全图清空
+        <button class="home-quick-card" id="btnHomeWeekly" type="button">
+          <span class="hq-ico">📆</span>
+          <strong class="hq-title">每周试炼</strong>
+          <small class="hq-meta" id="homeWeeklyMeta">首通 +45🎵</small>
         </button>
-        <button class="mode-pill" data-mode="twist" title="五大机关烧脑模式">
-          <span class="pill-dot purple"></span>机关奇遇
+        <button class="home-quick-card" id="btnHomeAlbum" type="button">
+          <span class="hq-ico">💿</span>
+          <strong class="hq-title">唱片收藏馆</strong>
+          <small class="hq-meta" id="homeAlbumMeta">12 首名曲 / 乐器</small>
         </button>
-        <button class="mode-pill" data-mode="concert" title="音律乐章：随节拍连奏十首名曲">
-          <span class="pill-dot rose"></span>乐章
-        </button>
-        <button class="mode-pill" data-mode="daily" title="每日全球同题挑战">
-          <span class="pill-dot cyan"></span>每日
-        </button>
-        <button class="mode-pill" data-mode="rush" title="60秒限时极速冲刺">
-          <span class="pill-dot amber"></span>限时
+        <button class="home-quick-card" id="btnHomeGoals" type="button">
+          <span class="hq-ico">🎯</span>
+          <strong class="hq-title">目标与成就</strong>
+          <small class="hq-meta" id="homeGoalsMeta">7 日新手礼遇</small>
         </button>
       </div>
+
+      <div class="home-modes-head">
+        <span>玩法模式（随闯关渐进解锁）</span>
+        <button class="home-link-btn" id="btnHomeLevels" type="button">🗺️ 选关 / 工坊</button>
+      </div>
+      <div class="home-modes-grid" id="homeModesGrid"></div>
+    </div>
+  </section>
+
+  <!-- 🎮 主游戏视图（合并顶部横幅与红心，棋盘可视面积提升至 ~64%！） -->
+  <div class="app-shell hidden" id="gameShell">
+    <nav class="mode-strip compact-top" aria-label="顶部导航栏">
+      <div class="top-left-cluster">
+        <button class="home-back-btn" id="btnBackHome" type="button" title="返回首页">🏠</button>
+        <div class="mode-pills" id="modePills">
+          <button class="mode-pill active" data-mode="classic" title="解救蓝箭">
+            <span class="pill-dot blue"></span>蓝箭
+          </button>
+          <button class="mode-pill" data-mode="clear_all" title="全图清空">
+            <span class="pill-dot slate"></span>全清
+          </button>
+          <button class="mode-pill" data-mode="twist" title="五大机关烧脑模式">
+            <span class="pill-dot purple"></span>机关
+          </button>
+          <button class="mode-pill" data-mode="concert" title="音律乐章：真节拍演奏">
+            <span class="pill-dot rose"></span>乐章
+          </button>
+          <button class="mode-pill" data-mode="daily" title="每日全球同题挑战">
+            <span class="pill-dot cyan"></span>每日
+          </button>
+          <button class="mode-pill" data-mode="rush" title="60秒限时极速冲刺">
+            <span class="pill-dot amber"></span>限时
+          </button>
+        </div>
+      </div>
       <div class="top-icon-actions">
-        <button class="icon-btn" id="btnMusic" title="箭弦乐坊 · 10首零版权曲目试听切换">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+        <span class="hud-coin-pill" id="hudCoins" title="音符币（用于解锁唱片、乐器与画纸主题）">🎵 30</span>
+        <button class="icon-btn" id="btnMusic" title="唱片收藏馆与乐器音色">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
         </button>
-        <button class="icon-btn" id="btnLevels" title="选关（1000关+无尽）与自定义工坊 [L]">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+        <button class="icon-btn" id="btnLevels" title="选关与自定义工坊 [L]">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
         </button>
-        <button class="icon-btn" id="btnStats" title="成就勋章与生涯统计 [A]">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
+        <button class="icon-btn" id="btnStats" title="签到、目标与成就勋章 [A]">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
         </button>
-        <button class="icon-btn" id="btnTheme" title="外观主题与游戏设置">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
+        <button class="icon-btn" id="btnTheme" title="画纸主题、色弱模式与设置">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
         </button>
         <button class="icon-btn" id="btnMute" title="音效开关 [M]">
-          <svg id="iconSoundOn" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
-          <svg id="iconSoundOff" class="hidden" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+          <svg id="iconSoundOn" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+          <svg id="iconSoundOff" class="hidden" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
         </button>
-        <button class="icon-btn" id="btnHelp" title="玩法、拨弦技巧与乐坊说明">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        <button class="icon-btn" id="btnHelp" title="玩法、方向拨弦与机关指南">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
         </button>
       </div>
     </nav>
 
     <!-- 主游戏卡片 -->
     <main class="game-card" id="gameCard">
-      <!-- 顶部模式标题横幅 -->
-      <header class="card-banner" id="cardBanner">
+      <!-- 紧凑合一顶栏：关卡档位 + 标题 + 红心 + 步数一步呈现，释放大片棋盘空间 -->
+      <header class="card-banner slim-banner" id="cardBanner">
         <div class="banner-meta">
-          <span class="meta-badge" id="levelMeta">第 1 关 · 经典爱心 · 难度 1.0</span>
+          <span class="meta-badge" id="levelMeta">第 1 关 · 经典爱心 · 入门 ★</span>
           <span class="meta-right" id="statsMeta">步数 0 · 最优 5</span>
         </div>
-        <h1 class="banner-title" id="bannerTitle">解救蓝色箭头</h1>
+        <div class="banner-inline-row">
+          <h1 class="banner-title" id="bannerTitle">解救蓝色箭头</h1>
+          <div class="hearts-bar inline-hearts" id="heartsBar" aria-label="剩余生命">
+            <span class="heart" data-idx="0">
+              <svg viewBox="0 0 32 30" width="20" height="18"><path d="M16 28.2C16 28.2 2 19.6 2 9.6C2 4.6 5.9 1 10.6 1C13.3 1 15.2 2.4 16 4.2C16.8 2.4 18.7 1 21.4 1C26.1 1 30 4.6 30 9.6C30 19.6 16 28.2 16 28.2Z"/></svg>
+            </span>
+            <span class="heart" data-idx="1">
+              <svg viewBox="0 0 32 30" width="20" height="18"><path d="M16 28.2C16 28.2 2 19.6 2 9.6C2 4.6 5.9 1 10.6 1C13.3 1 15.2 2.4 16 4.2C16.8 2.4 18.7 1 21.4 1C26.1 1 30 4.6 30 9.6C30 19.6 16 28.2 16 28.2Z"/></svg>
+            </span>
+            <span class="heart" data-idx="2">
+              <svg viewBox="0 0 32 30" width="20" height="18"><path d="M16 28.2C16 28.2 2 19.6 2 9.6C2 4.6 5.9 1 10.6 1C13.3 1 15.2 2.4 16 4.2C16.8 2.4 18.7 1 21.4 1C26.1 1 30 4.6 30 9.6C30 19.6 16 28.2 16 28.2Z"/></svg>
+            </span>
+          </div>
+          <div class="rush-timer hidden" id="rushTimer">60.0秒</div>
+          <div class="combo-pill hidden" id="comboPill">连击 ×3</div>
+        </div>
       </header>
 
       <!-- 棋盘舞台 -->
       <section class="play-stage">
-        <!-- 居中 3 颗红心生命栏 + 限时/连击 -->
-        <div class="status-row">
-          <div class="hearts-bar" id="heartsBar" aria-label="剩余生命">
-            <span class="heart" data-idx="0">
-              <svg viewBox="0 0 32 30" width="24" height="22"><path d="M16 28.2C16 28.2 2 19.6 2 9.6C2 4.6 5.9 1 10.6 1C13.3 1 15.2 2.4 16 4.2C16.8 2.4 18.7 1 21.4 1C26.1 1 30 4.6 30 9.6C30 19.6 16 28.2 16 28.2Z"/></svg>
-            </span>
-            <span class="heart" data-idx="1">
-              <svg viewBox="0 0 32 30" width="24" height="22"><path d="M16 28.2C16 28.2 2 19.6 2 9.6C2 4.6 5.9 1 10.6 1C13.3 1 15.2 2.4 16 4.2C16.8 2.4 18.7 1 21.4 1C26.1 1 30 4.6 30 9.6C30 19.6 16 28.2 16 28.2Z"/></svg>
-            </span>
-            <span class="heart" data-idx="2">
-              <svg viewBox="0 0 32 30" width="24" height="22"><path d="M16 28.2C16 28.2 2 19.6 2 9.6C2 4.6 5.9 1 10.6 1C13.3 1 15.2 2.4 16 4.2C16.8 2.4 18.7 1 21.4 1C26.1 1 30 4.6 30 9.6C30 19.6 16 28.2 16 28.2Z"/></svg>
-            </span>
-          </div>
-
-          <div class="rush-timer hidden" id="rushTimer">60.0秒</div>
-          <div class="combo-pill hidden" id="comboPill">连击 ×3</div>
-        </div>
-
-        <!-- 🎵 连点成曲 · 实时音律条 + 共鸣齐飞充能按钮 -->
-        <div class="music-row">
-          <button class="music-chip" id="musicChip" title="点击切换曲目（连点或滑动拨弦，蓄满共鸣条释放和弦齐飞！）">
+        <!-- 🎵 实时音律条 + 乐句进度 + 共鸣齐飞充能按钮 -->
+        <div class="music-row compact-music">
+          <button class="music-chip" id="musicChip" title="点击打开唱片收藏馆切换曲目与乐器">
             <span class="harmony-fill" id="harmonyFill"></span>
             <span class="beat-dot hidden" id="beatDot" aria-hidden="true"></span>
             <span class="eq-bars" id="eqBars" aria-hidden="true">
               <i></i><i></i><i></i><i></i><i></i>
             </span>
             <span class="music-title" id="musicTitle">卡农 · D大调清泉</span>
+            <span class="phrase-tag" id="phraseProgress">0/8</span>
             <span class="music-tier" id="musicTier">清音独奏</span>
           </button>
           <button class="chord-burst-btn hidden" id="btnChordBurst" title="共鸣已满！一键和弦扫飞最多 3 支自由箭头 [Space]">
@@ -115,11 +174,11 @@
           <div class="toast-msg hidden" id="toastMsg"></div>
         </div>
 
-        <!-- 底部手游 6 键触控道具栏 -->
+        <!-- 底部手游触控道具栏（新手期渐进展示，提示显示每日免费次数） -->
         <footer class="tool-dock" aria-label="游戏工具栏">
           <button class="tool-btn" id="btnHint" title="提示下一步最佳可飞箭头 [H]">
             <span class="tool-ico">💡</span>
-            <span class="tool-lbl">提示</span>
+            <span class="tool-lbl">提示 <em id="hintCount">∞</em></span>
           </button>
           <button class="tool-btn" id="btnSightlines" title="开关箭头射线预览 [V]">
             <span class="tool-ico">🔦</span>
@@ -151,7 +210,7 @@
           <span class="brand-sub" id="progressFooter">剩余 37 箭 · 编号 687859 · 已过 0 关</span>
         </div>
         <div class="level-nav">
-          <button class="nav-chip" id="btnShare" title="复制本关链接与编号分享给好友同题挑战">分享</button>
+          <button class="nav-chip" id="btnShare" title="生成战绩分享图或复制同题PK链接">分享</button>
           <button class="nav-chip" id="btnPrevLevel" title="上一关 [←]">‹</button>
           <button class="nav-chip primary" id="btnNextLevelQuick" title="下一关 [→]">下一关 ›</button>
         </div>
@@ -159,41 +218,65 @@
     </main>
   </div>
 
-  <!-- 🎵 箭弦乐坊 · 10 首曲目选择弹窗 -->
+  <!-- 💿 唱片收藏馆（12 首零版权名曲唱片册 + 6 种乐器音色库） -->
   <div class="modal-backdrop hidden" id="musicModal" role="dialog" aria-modal="true">
     <div class="modal-box music-box">
       <div class="modal-head">
-        <h2 class="modal-title">🎵 箭弦乐坊（10 首名曲）</h2>
+        <h2 class="modal-title">💿 唱片收藏馆</h2>
         <button class="close-btn" data-close="musicModal" aria-label="关闭">✕</button>
       </div>
-      <p class="music-desc">快速连点或<strong>按住滑动拨弦扫箭</strong>，即可顺畅奏响所选名曲；<strong>4+ 疾速连击</strong>解锁【华彩和声】，<strong>8+ 极速连击</strong>触发【音律狂想】，蓄满能量条可释放<strong>✨ 共鸣齐飞</strong>！</p>
+      <div class="sheet-tabs">
+        <button class="sheet-tab active" id="tabSongs" type="button">🎵 十二名曲唱片册</button>
+        <button class="sheet-tab" id="tabTimbres" type="button">🎹 乐器音色库</button>
+      </div>
+      <p class="music-desc" id="musicAlbumHint">攒满 ⭐ 星级自动解锁珍藏唱片，也可随时试听并用 🎵 音符币提前收入囊中！</p>
       <div class="song-list" id="songList"></div>
+      <div class="timbre-grid hidden" id="timbreList"></div>
     </div>
   </div>
 
-  <!-- 🏆 成就与生涯统计弹窗 -->
+  <!-- 🏆 每日签到、7 日新手目标与生涯成就弹窗 -->
   <div class="modal-backdrop hidden" id="statsModal" role="dialog" aria-modal="true">
     <div class="modal-box stats-box">
       <div class="modal-head">
-        <h2 class="modal-title">🏆 生涯统计与成就勋章</h2>
+        <h2 class="modal-title">🎯 礼遇签到与生涯成就</h2>
         <button class="close-btn" data-close="statsModal" aria-label="关闭">✕</button>
       </div>
+      <div class="checkin-card" id="checkinCard">
+        <div class="checkin-top">
+          <div>
+            <strong>🎁 每日清音签到</strong>
+            <small id="checkinSub">连续签到领递增音符币（第 7 天 +100🎵）</small>
+          </div>
+          <button class="jump-btn" id="btnClaimCheckin" type="button">立即签到</button>
+        </div>
+        <div class="checkin-days" id="checkinDays"></div>
+      </div>
+      <div class="ach-head">
+        <span>🎯 新手 7 日目标</span>
+        <button class="home-link-btn hidden" id="btnRepairStreak" type="button">📅 昨日补签 (30🎵)</button>
+      </div>
+      <div class="goals-list" id="goalsList"></div>
       <div class="career-grid" id="careerGrid"></div>
       <div class="ach-head">
-        <span>成就进度</span>
+        <span>🏆 成就勋章</span>
         <strong id="achProgressLabel">0 / 12</strong>
       </div>
       <div class="ach-list" id="achList"></div>
     </div>
   </div>
 
-  <!-- 通关胜利弹窗 -->
+  <!-- 精简通关胜利弹窗（单一大主按钮 + 音符币奖励 + 紧凑图标操作行） -->
   <div class="modal-backdrop hidden" id="victoryModal" role="dialog" aria-modal="true">
     <div class="modal-box victory-box">
       <div class="stars-row" id="victoryStars">
         <span class="star">★</span><span class="star">★</span><span class="star">★</span>
       </div>
       <div class="new-record-badge hidden" id="victoryNewRecord">🎉 刷新个人新纪录！</div>
+      <div class="coin-reward-badge hidden" id="victoryCoinBadge">
+        <span id="victoryCoinText">+20 🎵 音符币</span>
+        <button class="mini-double-btn hidden" id="btnDoubleCoins" type="button">✨ 双倍领取</button>
+      </div>
       <div class="star-reason" id="victoryStarReason">❤️ 满血 + 🎯 最优步数</div>
       <h2 class="modal-title" id="victoryTitle">蓝箭成功逃脱！</h2>
       <p class="modal-sub" id="victorySub">干得漂亮，余音袅袅！</p>
@@ -217,10 +300,12 @@
       </div>
       <div class="modal-actions">
         <button class="btn-primary" id="btnVictoryNext">下一关 →</button>
-        <button class="btn-recital hidden" id="btnPlayRecital">🎧 回放本局演奏</button>
-        <button class="btn-secondary hidden" id="btnKeepClearing">继续清空剩余箭头 ✨</button>
-        <button class="btn-secondary" id="btnVictoryShare">📤 炫耀战绩给好友</button>
-        <button class="btn-ghost" id="btnVictoryReplay">重玩本关</button>
+        <div class="victory-icon-row">
+          <button class="v-icon-btn hidden" id="btnPlayRecital" type="button" title="回放本局演奏">🎧<span>回放</span></button>
+          <button class="v-icon-btn hidden" id="btnKeepClearing" type="button" title="继续自由拨弦清空剩余箭头">✨<span>清场</span></button>
+          <button class="v-icon-btn" id="btnVictoryShare" type="button" title="生成战绩图并分享好友同题PK">🖼️<span>战绩图</span></button>
+          <button class="v-icon-btn" id="btnVictoryReplay" type="button" title="重玩本关">↻<span>重玩</span></button>
+        </div>
       </div>
     </div>
   </div>
@@ -238,7 +323,7 @@
     </div>
   </div>
 
-  <!-- 1000 关选关 + 自定义工坊弹窗 -->
+  <!-- 选关 + 自定义工坊弹窗 -->
   <div class="modal-backdrop hidden" id="levelsModal" role="dialog" aria-modal="true">
     <div class="modal-box levels-box">
       <div class="modal-head">
@@ -246,16 +331,16 @@
         <button class="close-btn" data-close="levelsModal" aria-label="关闭">✕</button>
       </div>
       <div class="sheet-tabs">
-        <button class="sheet-tab active" id="tabCampaign" type="button">🏆 战役选关</button>
+        <button class="sheet-tab active" id="tabCampaign" type="button">🏆 主题章节选关</button>
         <button class="sheet-tab" id="tabCustom" type="button">🛠️ 自定义工坊</button>
       </div>
 
       <!-- 战役选关面板 -->
       <div id="campaignPanel">
         <div class="jump-bar">
-          <label class="jump-label" for="jumpLevelInput">直达任意关号（1–1000+）</label>
+          <label class="jump-label" for="jumpLevelInput">直达已解锁关号</label>
           <div class="jump-controls">
-            <input id="jumpLevelInput" class="jump-input" type="number" min="1" max="9999" placeholder="如 328" />
+            <input id="jumpLevelInput" class="jump-input" type="number" min="1" max="9999" placeholder="如 10" />
             <button class="jump-btn" id="btnJumpLevel">前往</button>
           </div>
         </div>
@@ -274,7 +359,7 @@
         </div>
         <div class="custom-row-2">
           <div class="custom-field">
-            <label class="cf-label" for="customDiff">难度系数：<strong id="customDiffVal">4.0</strong></label>
+            <label class="cf-label" for="customDiff">难度档位：<strong id="customDiffVal">4.0</strong></label>
             <input id="customDiff" type="range" min="1" max="10" step="0.5" value="4" class="cf-range" />
           </div>
           <div class="custom-field">
@@ -299,7 +384,7 @@
               <option value="none">纯净无机关</option>
               <option value="chime">🔔 铃音融冰阵</option>
               <option value="basic">🔑 钥匙 + 冰封 + 铃音</option>
-              <option value="all">🔥 五重全机关试炼</option>
+              <option value="all">🔥 全系机关试炼</option>
             </select>
           </div>
         </div>
@@ -308,15 +393,15 @@
     </div>
   </div>
 
-  <!-- 🎨 外观主题与游戏设置弹窗 -->
+  <!-- 🎨 外观主题、色弱友好与游戏设置弹窗 -->
   <div class="modal-backdrop hidden" id="settingsModal" role="dialog" aria-modal="true">
     <div class="modal-box settings-box">
       <div class="modal-head">
-        <h2 class="modal-title">🎨 外观主题与偏好设置</h2>
+        <h2 class="modal-title">🎨 画纸主题与偏好设置</h2>
         <button class="close-btn" data-close="settingsModal" aria-label="关闭">✕</button>
       </div>
       <div class="settings-section">
-        <div class="cf-label">画纸主题（5 套精选配色）</div>
+        <div class="cf-label">画纸主题（可消耗音符币收藏解锁）</div>
         <div class="theme-grid" id="themeGrid"></div>
       </div>
       <div class="settings-section">
@@ -325,12 +410,20 @@
           <input id="settingVolume" type="range" min="0" max="100" step="5" value="90" class="cf-range" />
         </div>
         <label class="toggle-row">
-          <div><strong>📳 触感震动反馈</strong><small>移动设备放飞与碰撞时轻震反馈</small></div>
+          <div><strong>📳 触感震动反馈</strong><small>支持 iOS Taptic 与安卓轻震反馈</small></div>
           <input id="settingHaptic" type="checkbox" checked />
         </label>
         <label class="toggle-row">
-          <div><strong>✋ 拨弦扫箭手势</strong><small>100% 视角按住滑过自动安全扫飞无遮挡箭</small></div>
+          <div><strong>✋ 方向拨弦手势</strong><small>顺着箭头指向滑屏即可拨弦连扫飞出</small></div>
           <input id="settingStrum" type="checkbox" checked />
+        </label>
+        <label class="toggle-row">
+          <div><strong>👁️ 色弱友好纹理</strong><small>为每种机关叠加独特几何图形与线型纹理</small></div>
+          <input id="settingColorblind" type="checkbox" />
+        </label>
+        <label class="toggle-row">
+          <div><strong>🔓 解锁全部模式入口</strong><small>跳过新手渐进解锁，立即开放全部玩法</small></div>
+          <input id="settingUnlockAll" type="checkbox" />
         </label>
       </div>
       <div class="settings-section">
@@ -353,34 +446,30 @@
       </div>
       <div class="help-body">
         <div class="help-section">
-          <h3>🎯 核心规则与生命机制</h3>
+          <h3>🎯 核心规则与方向拨弦</h3>
           <ul>
             <li><strong>点击飞出</strong>：只要箭头正前方直线上没有任何其他箭头阻挡，点击即可顺轨道丝滑飞出！</li>
-            <li><strong>3 颗红心 ❤️</strong>：若点击了前方被挡住的箭头，它会碰撞弹回（橙色高亮阻挡箭）并扣除 1 颗红心；满血且高效通关可获 ★★★。</li>
-            <li><strong>✋ 拨弦扫箭（新玩法）</strong>：在 100% 视角下<strong>按住手指/鼠标滑过棋盘</strong>，如拨古筝般自动连片扫飞沿途所有无遮挡箭头，且绝不会误触受阻箭！</li>
+            <li><strong>✋ 方向拨弦（技巧手感）</strong>：按住手指<strong>顺着无遮挡箭头的指向</strong>滑过，即可如拨琴弦般连扫飞出；蓝箭脱困进入清场阶段后更可全向畅快扫弦！</li>
+            <li><strong>🔍 大棋盘护眼保护</strong>：高关大棋盘自动舒适放大，若缩小至极小格子，本关首次误触仅高亮提示、绝不扣心。</li>
           </ul>
         </div>
         <div class="help-section">
-          <h3>🎵 连点成曲 · 共鸣齐飞 · 音律乐章</h3>
+          <h3>🎵 十二名曲唱片馆 · 真节拍乐章</h3>
           <ul>
-            <li>内置 <strong>10 首零版权名曲</strong>（卡农、茉莉花、致爱丽丝、小星星、欢乐颂、算法即兴、春江花月夜、绿袖子、天鹅湖、土耳其进行曲），连续放飞箭头依次升级<strong>旋律流淌 → 华彩和声 → 音律狂想</strong>。</li>
-            <li><strong>✨ 共鸣齐飞</strong>：每次放飞箭头都会为音律条充能，满 100% 后点击<strong>「✨ 共鸣齐飞」</strong>（或按空格键）一键连发扫飞 3 支自由箭！</li>
-            <li><strong>🎼 音律乐章 & 通关回放</strong>：在「乐章」模式中随脉冲节拍连奏整首名曲；任意模式通关后都可点击<strong>「🎧 回放本局演奏」</strong>欣赏自己的音乐盒演出！</li>
+            <li>内置 <strong>12 首零版权古典与国风名曲</strong>（含春节《金蛇狂舞》、中秋《彩云追月》），每关通关自动补完乐句收尾，还可在唱片馆收藏切换 <strong>6 种乐器音色</strong>！</li>
+            <li><strong>🎼 音律乐章</strong>：附带轻柔伴奏与视觉节拍落点环，精准踩拍判定 <strong>PERFECT / GOOD</strong>，冲刺 <strong>SSS</strong> 演奏评级！</li>
           </ul>
         </div>
         <div class="help-section">
-          <h3>🧩 五大特殊机关</h3>
+          <h3>🧩 六大特色机关</h3>
           <div class="legend-grid">
-            <div class="legend-item"><span class="swatch key">🔑</span><div><strong>金钥 & 锁门</strong><small>先放飞金色钥匙箭，自动解锁锁门箭</small></div></div>
-            <div class="legend-item"><span class="swatch ice">❄️</span><div><strong>冰封箭头</strong><small>每放飞 1 支箭数字 -1，归零自动破冰</small></div></div>
-            <div class="legend-item"><span class="swatch bomb">💣</span><div><strong>引信炸弹</strong><small>每次操作倒数 -1，归零前务必放飞</small></div></div>
-            <div class="legend-item"><span class="swatch twin">◆</span><div><strong>双子连动</strong><small>两支紫箭同步起飞，须两侧同时畅通</small></div></div>
-            <div class="legend-item legend-wide"><span class="swatch chime">♪</span><div><strong>铃音共鸣箭（全新）</strong><small>放飞后发出治愈声波：全体冰封 -2、全部炸弹引信 +2，并大幅充能共鸣槽！</small></div></div>
+            <div class="legend-item"><span class="swatch key">🔑</span><div><strong>金钥 & 锁门</strong><small>先放飞金色钥匙箭解锁锁门箭</small></div></div>
+            <div class="legend-item"><span class="swatch ice">❄️</span><div><strong>冰封箭头</strong><small>每放飞 1 支箭数字 -1，归零破冰</small></div></div>
+            <div class="legend-item"><span class="swatch bomb">💣</span><div><strong>引信炸弹</strong><small>每次操作倒数 -1，归零前放飞</small></div></div>
+            <div class="legend-item"><span class="swatch twin">◆</span><div><strong>双子连动</strong><small>两支紫箭同步起飞，须两侧畅通</small></div></div>
+            <div class="legend-item"><span class="swatch chime">♪</span><div><strong>铃音共鸣箭</strong><small>全体冰封 -2、炸弹引信 +2 并充能</small></div></div>
+            <div class="legend-item"><span class="swatch pitch">1</span><div><strong>音高音阶箭</strong><small>按 1→2→3 顺序放飞获 +5🎵 与充能</small></div></div>
           </div>
-        </div>
-        <div class="help-section">
-          <h3>🧰 底部工具与快捷键</h3>
-          <p><strong>💡 提示[H]</strong> 高亮最佳下一步 · <strong>🔦 射线[V]</strong> 预览全部方向线 · <strong>🔄 反转[F]</strong> 防死锁翻转首尾 · <strong>⏪ 撤回[U]</strong> 还原上一步 · <strong>🔍 缩放[Z]</strong> 放大后拖拽平移 · <strong>↩️ 重来[R]</strong> · <strong>Space</strong> 触发共鸣齐飞。</p>
         </div>
       </div>
       <div class="modal-actions">

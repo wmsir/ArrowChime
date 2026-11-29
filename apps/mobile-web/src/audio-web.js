@@ -308,6 +308,43 @@ export class WebAudioMusicEngine {
     this._playWhoosh(ctx, now, isBlue ? 0.095 : 0.036, isBlue ? 0.2 : 0.09, 760, isBlue ? 2400 : 1650);
   }
 
+  /** 通关时自动补完未演奏完的乐句尾音并落回主和弦，让短关也有完整乐曲收束感！ */
+  playVictoryCadence(cadenceNotes = []) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    if (!Array.isArray(cadenceNotes) || cadenceNotes.length === 0) {
+      this.playVictory();
+      return;
+    }
+    cadenceNotes.forEach((n, idx) => {
+      const t = now + idx * 0.135;
+      const isLast = Boolean(n.isFinal);
+      this._playTimbreNote(ctx, n.hz, t, n.timbre || 'harp', isLast ? 0.2 : 0.15, isLast ? 1.15 : 0.52, (idx - 1) * 0.15);
+      if (n.chordHz && n.chordHz.length > 0) {
+        n.chordHz.forEach((chz, ci) => {
+          this._playTimbreNote(ctx, chz, t + ci * 0.018, 'harp', 0.085, 1.25, (ci - 1) * 0.2);
+        });
+      }
+      if (isLast) {
+        this._playTimbreNote(ctx, n.hz * 2, t + 0.04, 'celesta', 0.07, 0.95, 0);
+      }
+    });
+  }
+
+  /** 音律乐章真节奏轻柔伴奏脉动（每拍轻响，第 1 拍铺柔和低音和弦） */
+  playConcertBeat(beatInBar = 0, chordMidi = [48, 55, 60], timbre = 'harp') {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const isDownbeat = beatInBar === 0;
+    this._playSoftPulse(ctx, now, isDownbeat ? 0.055 : 0.028);
+    if (isDownbeat && Array.isArray(chordMidi) && chordMidi.length > 0) {
+      const bassHz = 440 * Math.pow(2, (chordMidi[0] - 69) / 12);
+      this._playTimbreNote(ctx, bassHz, now, timbre === 'pipa' ? 'guzheng' : 'harp', 0.06, 0.72, 0);
+    }
+  }
+
   /** 曲目试听（选歌面板一键试听 5 音乐句） */
   playSongPreview(song) {
     const ctx = this.ensureContext();

@@ -532,25 +532,27 @@ function placeHeroBlueArrow(board, shape, rng, variant = 0) {
  * Score candidate orientation: prefer interlocking arrows that block the hero/chain
  * and have outgoing or incoming dependencies so the puzzle feels rich and tangled.
  */
-function scoreOrientation(check, blueDepsSet, blueRayCellSet, candidateCells, rng) {
+function scoreOrientation(check, blueDepsSet, blueRayCellSet, candidateCells, rng, preferGentle = false) {
   let score = 0;
   // Reward arrows that directly block the blue arrow or its existing blockers!
   let blocksChain = false;
   for (const v of check.outSet) {
     if (blueDepsSet.has(v)) {
-      score += 18;
+      score += preferGentle ? -28 : 18;
       blocksChain = true;
     }
   }
   // Reward arrows that are themselves blocked by something (interlocking!)
-  if (check.inSet.size > 0) score += 7 + Math.min(check.inSet.size, 3) * 2;
-  if (check.outSet.size > 0) score += 5;
+  if (check.inSet.size > 0) score += (preferGentle ? 3 : 7) + Math.min(check.inSet.size, 3) * (preferGentle ? 1 : 2);
+  if (check.outSet.size > 0) score += preferGentle ? 2 : 5;
 
   // Reward placing a cell directly on blue arrow's ray early
-  for (const [x, y] of candidateCells) {
-    if (blueRayCellSet.has(`${x},${y}`)) {
-      score += 12;
-      break;
+  if (!preferGentle) {
+    for (const [x, y] of candidateCells) {
+      if (blueRayCellSet.has(`${x},${y}`)) {
+        score += 12;
+        break;
+      }
     }
   }
   if (!blocksChain) score += rng() * 3;
@@ -799,6 +801,28 @@ function injectTwists(arrows, width, height, twistConfig, rng, bombSlack = 4) {
     }
   }
 
+  // 6. Pitch Scale Arrows (🎼 音高箭：按 1→2→3 顺序放飞触发音阶升华奖励，严格沿拓扑解序放置，永不破坏可解性)
+  const pitchCount = twistConfig.pitches || 0;
+  if (pitchCount > 0) {
+    const pitchCands = clone
+      .filter((a) => !usedIds.has(a.id) && a.kind === 'normal' && a.cells.length >= 3)
+      .sort((a, b) => (orderIndex.get(a.id) ?? 0) - (orderIndex.get(b.id) ?? 0));
+    if (pitchCands.length >= pitchCount) {
+      const span = Math.max(1, pitchCands.length - 1);
+      for (let i = 0; i < pitchCount; i++) {
+        const pickIdx = Math.min(
+          pitchCands.length - 1,
+          Math.floor(((i + 0.5) / pitchCount) * Math.min(span, Math.max(pitchCount * 2, Math.floor(span * 0.65))))
+        );
+        const cand = pitchCands[pickIdx];
+        if (!cand || usedIds.has(cand.id)) continue;
+        cand.kind = 'pitch';
+        cand.pitchOrder = i + 1;
+        usedIds.add(cand.id);
+      }
+    }
+  }
+
   return clone;
 }
 
@@ -810,6 +834,7 @@ export function generateShapePuzzle(shape, options = {}) {
     seed = 1001,
     hasBlue = true,
     minBlueMoves = 7,
+    maxBlueMoves = null,
     targetMaxLen = 14,
     spiralRate = 0.22,
     trapLayers = 6,
@@ -869,8 +894,9 @@ export function generateShapePuzzle(shape, options = {}) {
         let chosenPath = null;
         let chosenCheck = null;
         if (fwd.valid && rev.valid) {
-          const sf = scoreOrientation(fwd, blueDeps, blueRaySet, path, rng);
-          const sr = scoreOrientation(rev, blueDeps, blueRaySet, revPath, rng);
+          const gentle = maxBlueMoves != null && blueDeps.size >= Math.max(2, maxBlueMoves - 2);
+          const sf = scoreOrientation(fwd, blueDeps, blueRaySet, path, rng, gentle);
+          const sr = scoreOrientation(rev, blueDeps, blueRaySet, revPath, rng, gentle);
           if (sf >= sr) {
             chosenPath = path;
             chosenCheck = fwd;
@@ -927,8 +953,9 @@ export function generateShapePuzzle(shape, options = {}) {
       let chosenPath = null;
       let chosenCheck = null;
       if (fwd.valid && rev.valid) {
-        const sf = scoreOrientation(fwd, blueDeps, blueRaySet, path, rng);
-        const sr = scoreOrientation(rev, blueDeps, blueRaySet, revPath, rng);
+        const gentle = maxBlueMoves != null && blueDeps.size >= Math.max(2, maxBlueMoves - 2);
+        const sf = scoreOrientation(fwd, blueDeps, blueRaySet, path, rng, gentle);
+        const sr = scoreOrientation(rev, blueDeps, blueRaySet, revPath, rng, gentle);
         chosenPath = sf >= sr ? path : revPath;
         chosenCheck = sf >= sr ? fwd : rev;
       } else if (fwd.valid) {
@@ -986,8 +1013,9 @@ export function generateShapePuzzle(shape, options = {}) {
       let chosenPath = null;
       let chosenCheck = null;
       if (fwd.valid && rev.valid) {
-        const sf = scoreOrientation(fwd, blueDeps, blueRaySet, path, rng);
-        const sr = scoreOrientation(rev, blueDeps, blueRaySet, revPath, rng);
+        const gentle = maxBlueMoves != null && blueDeps.size >= Math.max(2, maxBlueMoves - 2);
+        const sf = scoreOrientation(fwd, blueDeps, blueRaySet, path, rng, gentle);
+        const sr = scoreOrientation(rev, blueDeps, blueRaySet, revPath, rng, gentle);
         if (sf >= sr) {
           chosenPath = path;
           chosenCheck = fwd;
@@ -1038,10 +1066,22 @@ export function generateShapePuzzle(shape, options = {}) {
       if (a.cells.length <= 2) stubCount++;
     }
     const coverage = filledCells / cellCount;
-    const blueQuality = hasBlue
-      ? Math.min(report.minMovesToFreeBlue, minBlueMoves + 8) * 3 + report.blueDepth * 6
-      : 0;
-    // 美学综合评分：高剪影饱满度 + 流畅舒展中长箭 + 抑制零碎 2 格短箭！
+    let blueQuality = 0;
+    if (hasBlue) {
+      const bm = report.minMovesToFreeBlue;
+      if (maxBlueMoves != null) {
+        if (bm >= minBlueMoves && bm <= maxBlueMoves) {
+          blueQuality = 38 + Math.min(bm, maxBlueMoves) * 2.2;
+        } else if (bm > maxBlueMoves) {
+          blueQuality = 18 - (bm - maxBlueMoves) * 28;
+        } else {
+          blueQuality = bm * 3 - (minBlueMoves - bm) * 10;
+        }
+      } else {
+        blueQuality = Math.min(bm, minBlueMoves + 8) * 3 + report.blueDepth * 6;
+      }
+    }
+    // 美学综合评分：高剪影饱满度 + 流畅舒展中长箭 + 精确步数带 + 抑制零碎 2 格短箭！
     const quality = coverage * 125 + blueQuality + gracefulCount * 1.4 - stubCount * 3.0;
 
     if (quality > bestScore) {
@@ -1057,7 +1097,11 @@ export function generateShapePuzzle(shape, options = {}) {
       };
     }
 
-    if (coverage >= 0.94 && stubCount <= 3 && (!hasBlue || report.minMovesToFreeBlue >= minBlueMoves)) {
+    const blueInBand =
+      !hasBlue ||
+      (report.minMovesToFreeBlue >= minBlueMoves &&
+        (maxBlueMoves == null || report.minMovesToFreeBlue <= maxBlueMoves));
+    if (coverage >= 0.94 && stubCount <= 3 && blueInBand) {
       break;
     }
   }

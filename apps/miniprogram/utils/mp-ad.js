@@ -24,7 +24,8 @@ export const AD_CONFIG = {
   /** 插屏广告位 ID（仅通关间隙按频控轻柔展示） */
   interstitialUnitId: '',
 
-  /** 体验保护频控参数 */
+  /** 体验保护频控参数（前 10 关零插屏保护，点击「下一关」时才按冷却展示） */
+  interstitialMinClearedLevels: 10,
   interstitialCooldownSec: 180,
   interstitialEveryLevels: 3,
   showBannerInPlay: true,
@@ -109,17 +110,24 @@ export class MiniProgramAdManager {
             .load()
             .then(() => this.rewardedAd.show())
             .catch(() => {
+              // P0-5 修复：加载失败 / 无填充时温柔降级直接发放奖励，绝不卡死失败页！
               this._rewardResolver = null;
-              resolve({ ok: false, rewarded: false, error: 'load_failed' });
+              resolve({ ok: true, rewarded: true, fallback: true, error: 'load_failed' });
             })
         );
     });
   }
 
-  /** 通关后按克制频控尝试展示插屏广告（不打断限时冲刺与乐章连奏） */
-  maybeShowInterstitial(mode) {
+  /**
+   * 仅在玩家主动点击「下一关」后按克制频控展示插屏广告（绝不盖住通关弹窗！）：
+   *  - 前 10 关新手保护期不出插屏
+   *  - 不打断限时冲刺与乐章连奏
+   *  - 每通 3 关且冷却 ≥180 秒最多触发 1 次
+   */
+  maybeShowInterstitial(mode, totalLevelsCleared = 0) {
     if (!this.interstitialAd || !this.isEnabled()) return false;
     if (mode === 'rush' || mode === 'concert') return false;
+    if ((totalLevelsCleared || 0) < (this.config.interstitialMinClearedLevels ?? 10)) return false;
 
     this._clearsSinceInterstitial++;
     const now = Date.now();
