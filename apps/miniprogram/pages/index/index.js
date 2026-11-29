@@ -75,13 +75,17 @@ Page({
     showLevelsModal: false,
     songs: SONGS,
     realms: REALMS,
-    levelsModalTitle: '解救蓝箭 · 1000关+无尽',
+    levelsModalTitle: '选择关卡',
+    showRealms: true,
+    showJumpBar: true,
+    showTierTabs: true,
+    jumpLabelText: '快速直达已解锁关号',
     jumpInput: '1',
     activeRealmIdx: 0,
     activeChapter: 0,
     chapterTabs: [],
     chapterSummaryText: '',
-    chapterStars: 0,
+    chapterStarsText: '★ 0/30',
     levelCards: [],
   },
 
@@ -231,6 +235,8 @@ Page({
       levelMetaText = `⚡ ${snap.spec.name} · 积分 ${snap.rushScore}`;
     } else if (snap.mode === 'concert') {
       levelMetaText = `🎼 第 ${snap.spec.num} 乐章 · ${snap.spec.name}`;
+    } else if (snap.mode === 'twist') {
+      levelMetaText = `第 ${snap.spec.num} 关 · ${snap.spec.name} · 难度 ${snap.spec.difficulty.toFixed(1)}`;
     } else {
       const nLbl = snap.spec.num <= CAMPAIGN_LEVEL_COUNT ? `第 ${snap.spec.num} 关` : `无尽第 ${snap.spec.num} 关`;
       levelMetaText = `${nLbl} · ${snap.spec.name} · 难度 ${snap.spec.difficulty.toFixed(1)}`;
@@ -542,18 +548,34 @@ Page({
   },
 
   _renderLevelsSheet(mode, activeChapter) {
+    const isConcert = mode === 'concert';
+    const isTwist = mode === 'twist';
+    const maxUnlockedIdx = this.engine.getMaxUnlockedIdx(mode);
+    const maxUnlockedNum = maxUnlockedIdx + 1;
+    const maxUnlockedChapter = Math.floor(maxUnlockedIdx / 10);
+    if (isTwist) activeChapter = Math.min(activeChapter, maxUnlockedChapter);
+
     const activeRealmIdx = Math.min(REALMS.length - 1, Math.floor(activeChapter / 10));
     const realmStart = Math.floor(activeChapter / 10) * 10;
-    const maxUnlockedNum = this.engine.getMaxUnlockedIdx(mode) + 1;
     const chapterTabs = [];
-    for (let i = 0; i < 10; i++) {
-      const idx = realmStart + i;
-      chapterTabs.push({ idx, label: `${idx * 10 + 1}-${idx * 10 + 10}` });
+    if (isTwist) {
+      for (let cIdx = 0; cIdx <= maxUnlockedChapter; cIdx++) {
+        chapterTabs.push({ idx: cIdx, label: `第 ${cIdx + 1} 阶` });
+      }
+    } else {
+      const count = isConcert ? 5 : 10;
+      const startC = isConcert ? 0 : realmStart;
+      for (let i = 0; i < count; i++) {
+        const idx = startC + i;
+        chapterTabs.push({ idx, label: isConcert ? `第${i + 1}轮` : `${idx * 10 + 1}-${idx * 10 + 10}` });
+      }
     }
+
     const startIdx = activeChapter * 10;
+    const countInChapter = isTwist ? Math.min(10, Math.max(1, maxUnlockedIdx - startIdx + 1)) : 10;
     let chapterStars = 0;
     const levelCards = [];
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < countInChapter; i++) {
       const idx = startIdx + i;
       const locked = !this.engine.isLevelUnlocked(mode, idx);
       const sp = getLevelSpec(mode, idx);
@@ -578,13 +600,23 @@ Page({
     const chapInfo = getChapterSummary(mode, activeChapter);
     this.setData({
       showLevelsModal: true,
-      levelsModalTitle: `${MODE_INFO[mode].title}（已解锁至第 ${maxUnlockedNum} 关）`,
+      levelsModalTitle: isConcert
+        ? `🎼 音律乐章（已解锁至第 ${maxUnlockedNum} 乐章）`
+        : isTwist
+          ? '🧩 机关奇遇 · 关卡记录'
+          : `${MODE_INFO[mode].title}（已解锁至第 ${maxUnlockedNum} 关）`,
+      showRealms: !isConcert && !isTwist,
+      showJumpBar: !(isTwist && maxUnlockedNum <= 1),
+      showTierTabs: !(isTwist && maxUnlockedChapter === 0),
+      jumpLabelText: isTwist ? '快速前往已解锁关卡' : `快速直达已解锁关号（1–${maxUnlockedNum}）`,
       jumpInput: String(this.engine.mode === mode ? this.engine.levelIdx + 1 : maxUnlockedNum),
       activeRealmIdx,
       activeChapter,
       chapterTabs,
-      chapterSummaryText: `第 ${chapInfo.chapter} 阶（${chapInfo.range}关）· ${chapInfo.summary}`,
-      chapterStars,
+      chapterSummaryText: isTwist
+        ? '🧩 机关奇遇 · 逐关解锁挑战'
+        : `第 ${chapInfo.chapter} 阶（${chapInfo.range}关）· ${chapInfo.summary}`,
+      chapterStarsText: isTwist ? `★ ${chapterStars}` : `★ ${chapterStars}/30`,
       levelCards,
     });
   },
@@ -594,6 +626,7 @@ Page({
     return {
       title: `我在《箭弦清音》挑战第${snap.spec.num}关（难度${snap.spec.difficulty.toFixed(1)}·编号${snap.fingerprint}），拨弦连点来PK！`,
       path: `/pages/index/index?mode=${snap.mode}&level=${snap.spec.num}`,
+      imageUrl: '/assets/share-cover.jpg',
     };
   },
 
@@ -602,6 +635,7 @@ Page({
     return {
       title: `箭弦清音 · 第${snap.spec.num}关（编号${snap.fingerprint}）连点奏响《${snap.songShortName}》`,
       query: `mode=${snap.mode}&level=${snap.spec.num}`,
+      imageUrl: '/assets/share-cover.jpg',
     };
   },
 });

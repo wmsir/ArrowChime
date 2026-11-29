@@ -7,7 +7,7 @@
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#EEF2F7",
-  "theme_color": "#619AF4",
+  "theme_color": "#255EC2",
   "lang": "zh-CN",
   "categories": ["games", "puzzle", "music"],
   "icons": [

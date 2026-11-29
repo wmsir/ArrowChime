@@ -202,25 +202,25 @@
         <text class="modal-title">{{levelsModalTitle}}</text>
         <view class="close-btn" bindtap="onCloseModals">✕</view>
       </view>
-      <view class="jump-bar">
-        <text class="jump-label">直达任意关号（1–1000+）</text>
+      <view wx:if="{{showJumpBar}}" class="jump-bar">
+        <text class="jump-label">{{jumpLabelText}}</text>
         <view class="jump-controls">
-          <input class="jump-input" type="number" value="{{jumpInput}}" bindinput="onJumpInput" placeholder="328" />
+          <input class="jump-input" type="number" value="{{jumpInput}}" bindinput="onJumpInput" placeholder="输入关号" />
           <view class="jump-btn" bindtap="onJumpConfirm">前往</view>
         </view>
       </view>
-      <view class="realm-tabs">
+      <view wx:if="{{showRealms}}" class="realm-tabs">
         <view wx:for="{{realms}}" wx:key="id" class="realm-tab {{item.id === activeRealmIdx ? 'active' : ''}}" data-realm="{{item.id}}" bindtap="onSelectRealm">
           <text>{{item.short}}</text>
           <text class="sub-r">{{item.range}}</text>
         </view>
       </view>
-      <view class="tier-tabs">
+      <view wx:if="{{showTierTabs}}" class="tier-tabs">
         <view wx:for="{{chapterTabs}}" wx:key="idx" class="tier-tab {{item.idx === activeChapter ? 'active' : ''}}" data-chap="{{item.idx}}" bindtap="onSelectChapter">{{item.label}}</view>
       </view>
       <view class="tier-summary">
         <text>{{chapterSummaryText}}</text>
-        <text class="ts-stars">★ {{chapterStars}}/30</text>
+        <text class="ts-stars">{{chapterStarsText}}</text>
       </view>
       <scroll-view scroll-y class="modal-scroll">
         <view class="levels-grid">

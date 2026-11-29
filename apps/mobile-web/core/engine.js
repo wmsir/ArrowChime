@@ -1246,9 +1246,9 @@ export class ArrowChimeEngine {
               ? '随机新种子再来一局 →'
               : this.mode === 'concert'
                 ? `下一乐章（第 ${this.levelIdx + 2} 乐章）→`
-                : this.levelIdx + 1 >= CAMPAIGN_LEVEL_COUNT
-                  ? `继续无尽第 ${this.levelIdx + 2} 关 →`
-                  : `下一关（第 ${this.levelIdx + 2} 关）→`,
+                : this.mode === 'twist' || this.levelIdx + 1 < CAMPAIGN_LEVEL_COUNT
+                  ? `下一关（第 ${this.levelIdx + 2} 关）→`
+                  : `继续无尽第 ${this.levelIdx + 2} 关 →`,
       });
     }, 460);
   }

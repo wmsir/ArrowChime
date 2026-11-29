@@ -335,6 +335,8 @@ class MobileApp {
       this.dom.levelMeta.textContent = `🎼 第 ${snap.spec.num} 乐章 · ${snap.spec.name}`;
     } else if (snap.mode === 'custom') {
       this.dom.levelMeta.textContent = `🛠️ ${snap.spec.name} · 难度 ${snap.spec.difficulty.toFixed(1)}`;
+    } else if (snap.mode === 'twist') {
+      this.dom.levelMeta.textContent = `第 ${snap.spec.num} 关 · ${snap.spec.name} · 难度 ${snap.spec.difficulty.toFixed(1)}`;
     } else {
       const numLabel = snap.spec.num <= CAMPAIGN_LEVEL_COUNT ? `第 ${snap.spec.num} 关` : `无尽第 ${snap.spec.num} 关`;
       this.dom.levelMeta.textContent = `${numLabel} · ${snap.spec.name} · 难度 ${snap.spec.difficulty.toFixed(1)}`;
@@ -639,27 +641,37 @@ class MobileApp {
       this.engine.mode === 'daily' || this.engine.mode === 'rush' || this.engine.mode === 'custom'
         ? 'classic'
         : this.engine.mode;
-    const activeChapter =
+    const isConcert = mode === 'concert';
+    const isTwist = mode === 'twist';
+    const maxUnlockedIdx = this.engine.getMaxUnlockedIdx(mode);
+    const maxUnlockedNum = maxUnlockedIdx + 1;
+    const maxUnlockedChapter = Math.floor(maxUnlockedIdx / 10);
+
+    let activeChapter =
       forcedChapterIdx != null
         ? Math.max(0, forcedChapterIdx)
         : this.engine.mode === mode
           ? Math.floor(this.engine.levelIdx / 10)
           : 0;
-    const isConcert = mode === 'concert';
+    if (isTwist) activeChapter = Math.min(activeChapter, maxUnlockedChapter);
     const activeRealmIdx = Math.min(REALMS.length - 1, Math.floor(activeChapter / 10));
-    const maxUnlockedIdx = this.engine.getMaxUnlockedIdx(mode);
-    const maxUnlockedNum = maxUnlockedIdx + 1;
 
     this.dom.levelsModalTitle.textContent = isConcert
       ? `🎼 音律乐章（已解锁至第 ${maxUnlockedNum} 乐章）`
-      : `${MODE_INFO[mode].title}（已解锁至第 ${maxUnlockedNum} 关）`;
+      : isTwist
+        ? '🧩 机关奇遇 · 关卡记录'
+        : `${MODE_INFO[mode].title}（已解锁至第 ${maxUnlockedNum} 关）`;
     this.dom.jumpLevelInput.value = String(this.engine.mode === mode ? this.engine.levelIdx + 1 : maxUnlockedNum);
     this.dom.jumpLevelInput.max = String(maxUnlockedNum);
+    const jumpBar = this.dom.jumpLevelInput.closest('.jump-bar');
+    if (jumpBar) jumpBar.classList.toggle('hidden', isTwist && maxUnlockedNum <= 1);
     const jumpLbl = document.querySelector('label[for="jumpLevelInput"]');
-    if (jumpLbl) jumpLbl.textContent = `快速直达已解锁关号（1–${maxUnlockedNum}）`;
+    if (jumpLbl) {
+      jumpLbl.textContent = isTwist ? '快速前往已解锁关卡' : `快速直达已解锁关号（1–${maxUnlockedNum}）`;
+    }
 
-    this.dom.realmTabs.classList.toggle('hidden', isConcert);
-    if (!isConcert) {
+    this.dom.realmTabs.classList.toggle('hidden', isConcert || isTwist);
+    if (!isConcert && !isTwist) {
       this.dom.realmTabs.innerHTML = '';
       REALMS.forEach((r) => {
         const btn = document.createElement('button');
@@ -671,22 +683,35 @@ class MobileApp {
     }
 
     this.dom.tierTabs.innerHTML = '';
-    const realmStartChap = isConcert ? 0 : Math.floor(activeChapter / 10) * 10;
-    const chapCount = isConcert ? 5 : 10;
-    for (let offset = 0; offset < chapCount; offset++) {
-      const cIdx = realmStartChap + offset;
-      const sNum = cIdx * 10 + 1;
-      const tab = document.createElement('button');
-      tab.className = 'tier-tab' + (cIdx === activeChapter ? ' active' : '');
-      tab.textContent = isConcert ? `第${offset + 1}轮` : `${sNum}-${sNum + 9}`;
-      tab.addEventListener('click', () => this.openLevelsModal(cIdx));
-      this.dom.tierTabs.appendChild(tab);
+    if (isTwist) {
+      this.dom.tierTabs.classList.toggle('hidden', maxUnlockedChapter === 0);
+      for (let cIdx = 0; cIdx <= maxUnlockedChapter; cIdx++) {
+        const tab = document.createElement('button');
+        tab.className = 'tier-tab' + (cIdx === activeChapter ? ' active' : '');
+        tab.textContent = `第 ${cIdx + 1} 阶`;
+        tab.addEventListener('click', () => this.openLevelsModal(cIdx));
+        this.dom.tierTabs.appendChild(tab);
+      }
+    } else {
+      this.dom.tierTabs.classList.remove('hidden');
+      const realmStartChap = isConcert ? 0 : Math.floor(activeChapter / 10) * 10;
+      const chapCount = isConcert ? 5 : 10;
+      for (let offset = 0; offset < chapCount; offset++) {
+        const cIdx = realmStartChap + offset;
+        const sNum = cIdx * 10 + 1;
+        const tab = document.createElement('button');
+        tab.className = 'tier-tab' + (cIdx === activeChapter ? ' active' : '');
+        tab.textContent = isConcert ? `第${offset + 1}轮` : `${sNum}-${sNum + 9}`;
+        tab.addEventListener('click', () => this.openLevelsModal(cIdx));
+        this.dom.tierTabs.appendChild(tab);
+      }
     }
 
     const startIdx = activeChapter * 10;
+    const countInChapter = isTwist ? Math.min(10, Math.max(1, maxUnlockedIdx - startIdx + 1)) : 10;
     const specs = [];
     let earnedStars = 0;
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < countInChapter; i++) {
       const sp = getLevelSpec(mode, startIdx + i);
       specs.push(sp);
       const rec = this.engine.save.completed[`${mode}:${sp.id}`];
@@ -694,7 +719,12 @@ class MobileApp {
     }
 
     const chapInfo = getChapterSummary(mode, activeChapter);
-    this.dom.tierSummary.innerHTML = `
+    this.dom.tierSummary.innerHTML = isTwist
+      ? `
+      <span>🧩 机关奇遇 · 逐关解锁挑战</span>
+      <span class="ts-stars">★ ${earnedStars}</span>
+    `
+      : `
       <span>第 ${chapInfo.chapter} 阶（${chapInfo.range}关）· ${chapInfo.summary}</span>
       <span class="ts-stars">★ ${earnedStars}/30</span>
     `;

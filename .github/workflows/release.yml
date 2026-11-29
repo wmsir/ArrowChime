@@ -60,7 +60,7 @@ jobs:
             if [ -d "$dir" ] && [[ "$dir" != *"anydpi"* ]]; then
               cp apps/mobile-web/icons/icon-192.png "$dir/ic_launcher.png"
               cp apps/mobile-web/icons/icon-192.png "$dir/ic_launcher_round.png"
-              cp apps/mobile-web/icons/icon-512.png "$dir/ic_launcher_foreground.png"
+              cp apps/mobile-web/icons/icon-adaptive-512.png "$dir/ic_launcher_foreground.png"
             fi
           done
           node -e '
@@ -79,7 +79,7 @@ jobs:
 
             const bgPath = "apps/mobile-app/android/app/src/main/res/values/ic_launcher_background.xml";
             if (fs.existsSync(bgPath)) {
-              fs.writeFileSync(bgPath, "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n  <color name=\"ic_launcher_background\">#619AF4</color>\n</resources>\n");
+              fs.writeFileSync(bgPath, "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n  <color name=\"ic_launcher_background\">#255EC2</color>\n</resources>\n");
             }
             const p = "apps/mobile-app/android/app/src/main/AndroidManifest.xml";
             let xml = fs.readFileSync(p, "utf8");
