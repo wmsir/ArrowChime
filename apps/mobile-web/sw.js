@@ -1,4 +1,4 @@
-const CACHE_NAME = 'arrowchime-v2.1.4';
+const CACHE_NAME = 'arrowchime-v2.1.5';
 const ASSETS = [
   './',
   './index.html',

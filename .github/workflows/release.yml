@@ -233,9 +233,8 @@ jobs:
         run: |
           node scripts/sync-core.mjs
           mkdir -p release-artifacts
-          cd apps
-          zip -qry "../release-artifacts/ArrowChime-WeChat-MiniProgram-${TAG}.zip" miniprogram
-          zip -qry "../release-artifacts/ArrowChime-WeChat-MiniGame-${TAG}.zip" minigame
+          (cd apps/miniprogram && zip -qry "../../release-artifacts/ArrowChime-WeChat-MiniProgram-${TAG}.zip" .)
+          (cd apps/minigame && zip -qry "../../release-artifacts/ArrowChime-WeChat-MiniGame-${TAG}.zip" .)
       - uses: actions/upload-artifact@v4
         with:
           name: miniprogram-zip

@@ -1,5 +1,5 @@
 {
-  "description": "《箭弦清音 · ArrowChime》微信小游戏官方工程（compileType: game · 100% 共享 core/ 核心引擎）",
+  "description": "《箭弦清音 · ArrowChime》微信小游戏官方工程（compileType: game）",
   "packOptions": {
     "ignore": [
       {
@@ -14,9 +14,6 @@
     "enhance": true,
     "postcss": false,
     "minified": true,
-    "uglifyFileName": false,
-    "checkInvalidKey": true,
-    "ignoreUploadUnusedFiles": true,
     "babelSetting": {
       "ignore": [],
       "disablePlugins": [],
@@ -27,5 +24,9 @@
   "libVersion": "3.5.0",
   "appid": "wx8ba158a547bca23e",
   "projectname": "ArrowChimeMiniGame",
-  "condition": {}
+  "condition": {
+    "game": {
+      "list": []
+    }
+  }
 }
