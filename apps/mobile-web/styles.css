@@ -396,6 +396,14 @@ body[data-theme="blueprint"] .card-banner {
   gap: 2px;
   height: 12px;
 }
+.beat-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ec4899;
+  flex-shrink: 0;
+  transition: transform 0.08s ease, opacity 0.08s ease;
+}
 .eq-bars i {
   display: block;
   width: 2.5px;
@@ -660,7 +668,7 @@ body[data-theme="blueprint"] .nav-chip.primary.locked {
   padding: 19px 18px 18px;
   text-align: center;
 }
-.levels-box, .help-box, .music-box, .stats-box { max-width: 490px; text-align: left; }
+.levels-box, .help-box, .music-box, .stats-box, .settings-box { max-width: 490px; text-align: left; }
 
 .modal-head {
   display: flex;
@@ -692,6 +700,17 @@ body[data-theme="blueprint"] .stars-row .star { color: #334155; }
   color: #f59e0b;
   text-shadow: 0 4px 16px rgba(245, 158, 11, 0.55);
   transform: scale(1.14);
+}
+.new-record-badge {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 900;
+  color: #b45309;
+  background: linear-gradient(135deg, #fef3c7, #fde68a);
+  border: 1px solid #f59e0b;
+  padding: 2px 10px;
+  border-radius: 999px;
+  margin-bottom: 6px;
 }
 .star-reason {
   display: inline-block;
@@ -968,6 +987,101 @@ body[data-theme="blueprint"] .realm-tab.active { background: #38bdf8; border-col
 .level-card .lc-tag { font-size: 10px; color: var(--text-muted); font-weight: 600; }
 .level-card .lc-stars { font-size: 12px; color: #cbd5e1; }
 .level-card .lc-stars .on { color: #f59e0b; }
+.level-card .lc-best { font-size: 9.5px; font-weight: 700; color: var(--accent-blue); font-variant-numeric: tabular-nums; }
+
+/* 🎨 外观主题与游戏设置弹窗 */
+.settings-section {
+  margin-bottom: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.settings-section:last-child { margin-bottom: 0; }
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
+.theme-card {
+  border: 2px solid var(--dock-border);
+  background: var(--dock-bg);
+  color: var(--text-primary);
+  border-radius: 12px;
+  padding: 7px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.12s ease;
+}
+.theme-card:hover { transform: translateY(-1px); }
+.theme-card.active { border-color: var(--accent-blue); box-shadow: 0 3px 10px rgba(45, 133, 245, 0.22); }
+.theme-swatch {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid rgba(15, 23, 42, 0.16);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.theme-swatch-dot { width: 10px; height: 10px; border-radius: 50%; }
+
+.setting-row {
+  background: var(--dock-bg);
+  border: 1px solid var(--dock-border);
+  border-radius: 12px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.setting-row label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12.5px;
+}
+.setting-row small { color: var(--accent-blue); font-weight: 800; font-variant-numeric: tabular-nums; }
+
+.toggle-row {
+  background: var(--dock-bg);
+  border: 1px solid var(--dock-border);
+  border-radius: 12px;
+  padding: 9px 11px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+.toggle-row strong { display: block; font-size: 12.5px; }
+.toggle-row small { display: block; font-size: 10.5px; color: var(--text-muted); margin-top: 1px; }
+.toggle-row input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent-blue);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.backup-actions {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
+}
+.btn-sm { padding: 8px 6px; font-size: 11.5px; border-radius: 10px; }
+.btn-danger-ghost {
+  border: 1px solid rgba(239, 68, 68, 0.36);
+  background: rgba(239, 68, 68, 0.08);
+  color: #dc2626;
+  font-weight: 800;
+  cursor: pointer;
+}
+body[data-theme="blueprint"] .btn-danger-ghost { color: #fca5a5; }
 
 /* 🛠️ 自定义工坊 */
 .custom-panel { display: flex; flex-direction: column; gap: 11px; }
@@ -1058,4 +1172,17 @@ body[data-theme="blueprint"] .realm-tab.active { background: #38bdf8; border-col
   .legend-grid { grid-template-columns: 1fr; }
   .legend-wide { grid-column: span 1; }
   .shape-picker { grid-template-columns: repeat(3, 1fr); }
+  .theme-grid { grid-template-columns: repeat(3, 1fr); }
+}
+
+/* 短屏/横屏紧凑模式，最大化棋盘可视面积 */
+@media (max-height: 620px) {
+  .app-shell { padding: 4px 8px; gap: 4px; }
+  .card-banner { padding: 5px 12px 7px; }
+  .banner-title { font-size: 18px; }
+  .status-row { padding: 4px 12px 1px; min-height: 24px; }
+  .heart svg { width: 19px; height: 18px; }
+  .tool-dock { padding: 4px 6px; }
+  .tool-btn { padding: 3px 2px; }
+  .card-footer { padding: 5px 10px; }
 }

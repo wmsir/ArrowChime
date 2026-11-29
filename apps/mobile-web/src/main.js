@@ -1,9 +1,10 @@
 /**
- * 《箭弦清音 · ArrowChime》手游版入口 v2.0（PWA + Capacitor Android/iOS 兼容）
- * 支持：6 大模式 + 自定义工坊 + 拨弦扫箭手势 + 共鸣齐飞 + 撤回 + 通关回放 + 12 项成就系统
+ * 《箭弦清音 · ArrowChime》手游版入口 v2.1（PWA + Capacitor Android/iOS 兼容）
+ * 支持：6 大模式 + 自定义工坊 + 顺序通关解锁 + 智能射线 + 拨弦扫箭 + 共鸣齐飞 + 撤回 + 通关回放 + 外观设置与存档备份 + 12 项成就
  */
 
-import { ACHIEVEMENTS, ArrowChimeEngine } from '../core/engine.js';
+import { THEMES } from '../core/canvas-renderer.js';
+import { ACHIEVEMENTS, ArrowChimeEngine, THEME_ORDER } from '../core/engine.js';
 import {
   ALL_SHAPE_IDS,
   CAMPAIGN_LEVEL_COUNT,
@@ -37,14 +38,26 @@ function vibrate(pattern) {
   } catch {}
 }
 
+function getNextDailyCountdownText() {
+  const now = new Date();
+  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0);
+  const diffSec = Math.max(0, Math.floor((next.getTime() - now.getTime()) / 1000));
+  const hh = String(Math.floor(diffSec / 3600)).padStart(2, '0');
+  const mm = String(Math.floor((diffSec % 3600) / 60)).padStart(2, '0');
+  const ss = String(diffSec % 60).padStart(2, '0');
+  return `${hh}:${mm}:${ss}`;
+}
+
 class MobileApp {
   constructor() {
     this.audio = new WebAudioMusicEngine();
     this.toastTimer = null;
     this.lastFrameTs = performance.now();
     this._lastRushText = '';
+    this._lastVictoryData = null;
     this._lastVictoryRecital = null;
     this._selectedCustomShape = 'note';
+    this._lastEmptyTapTs = 0;
     this.pointer = {
       down: false,
       dragging: false,
@@ -93,6 +106,7 @@ class MobileApp {
       },
     });
 
+    this.audio.setVolume(this.engine.save.settings?.volume ?? 0.9);
     this.audio.setMuted(Boolean(this.engine.save.muted));
     document.body.setAttribute('data-theme', this.engine.save.theme || 'classic');
 
@@ -100,7 +114,7 @@ class MobileApp {
     this.bindEvents();
     this.registerServiceWorker();
 
-    // 支持链接参数直达（含 custom 工坊与 concert 乐章），否则自动恢复上次进度！
+    // 支持链接参数直达（含 custom 工坊与 concert 乐章），否则自动恢复上次进度
     const params = new URLSearchParams(window.location.search);
     const paramMode = params.get('mode');
     if (paramMode === 'custom') {
@@ -139,6 +153,7 @@ class MobileApp {
       comboPill: $('comboPill'),
       musicChip: $('musicChip'),
       harmonyFill: $('harmonyFill'),
+      beatDot: $('beatDot'),
       musicTitle: $('musicTitle'),
       musicTier: $('musicTier'),
       btnChordBurst: $('btnChordBurst'),
@@ -175,8 +190,19 @@ class MobileApp {
       achProgressLabel: $('achProgressLabel'),
       achList: $('achList'),
 
+      settingsModal: $('settingsModal'),
+      themeGrid: $('themeGrid'),
+      settingVolume: $('settingVolume'),
+      settingVolumeVal: $('settingVolumeVal'),
+      settingHaptic: $('settingHaptic'),
+      settingStrum: $('settingStrum'),
+      btnExportSave: $('btnExportSave'),
+      btnImportSave: $('btnImportSave'),
+      btnResetSave: $('btnResetSave'),
+
       victoryModal: $('victoryModal'),
       victoryStars: $('victoryStars'),
+      victoryNewRecord: $('victoryNewRecord'),
       victoryStarReason: $('victoryStarReason'),
       victoryTitle: $('victoryTitle'),
       victorySub: $('victorySub'),
@@ -187,6 +213,7 @@ class MobileApp {
       btnVictoryNext: $('btnVictoryNext'),
       btnPlayRecital: $('btnPlayRecital'),
       btnKeepClearing: $('btnKeepClearing'),
+      btnVictoryShare: $('btnVictoryShare'),
       btnVictoryReplay: $('btnVictoryReplay'),
 
       gameOverModal: $('gameOverModal'),
@@ -222,10 +249,30 @@ class MobileApp {
     };
   }
 
+  getAllModals() {
+    return [
+      this.dom.victoryModal,
+      this.dom.gameOverModal,
+      this.dom.levelsModal,
+      this.dom.helpModal,
+      this.dom.musicModal,
+      this.dom.statsModal,
+      this.dom.settingsModal,
+    ];
+  }
+
+  isAnyModalOpen() {
+    return this.getAllModals().some((m) => m && !m.classList.contains('hidden'));
+  }
+
+  syncPauseState() {
+    this.engine.setPaused(document.hidden || this.isAnyModalOpen());
+  }
+
   attachAndResizeCanvas() {
     const rect = this.dom.canvasWrap.getBoundingClientRect();
     const cssW = Math.max(260, Math.floor(rect.width));
-    const cssH = Math.max(220, Math.floor(rect.height));
+    const cssH = Math.max(210, Math.floor(rect.height));
     const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
     this.dom.canvas.style.width = `${cssW}px`;
     this.dom.canvas.style.height = `${cssH}px`;
@@ -247,12 +294,8 @@ class MobileApp {
 
   hideAllModals() {
     this.audio.stopRecital();
-    this.dom.victoryModal.classList.add('hidden');
-    this.dom.gameOverModal.classList.add('hidden');
-    this.dom.levelsModal.classList.add('hidden');
-    this.dom.helpModal.classList.add('hidden');
-    this.dom.musicModal.classList.add('hidden');
-    this.dom.statsModal.classList.add('hidden');
+    this.getAllModals().forEach((m) => m && m.classList.add('hidden'));
+    this.syncPauseState();
   }
 
   animateHeartBreak(idx) {
@@ -275,8 +318,15 @@ class MobileApp {
     const [c1, c2] = BANNER_GRADIENTS[snap.mode] || BANNER_GRADIENTS.classic;
     this.dom.cardBanner.style.background = `linear-gradient(180deg, ${c1} 0%, ${c2} 100%)`;
 
+    // 动态同步移动端浏览器状态栏 theme-color
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', snap.themeId === 'blueprint' ? '#070D19' : c1);
+    }
+
     if (snap.mode === 'daily') {
-      this.dom.levelMeta.textContent = `📅 ${snap.spec.name} · 难度 ${snap.spec.difficulty.toFixed(1)}`;
+      const doneTag = snap.dailyCompletedToday ? ' ✓今日已破关' : '';
+      this.dom.levelMeta.textContent = `📅 ${snap.spec.name}${doneTag} · 难度 ${snap.spec.difficulty.toFixed(1)}`;
     } else if (snap.mode === 'rush') {
       this.dom.levelMeta.textContent = `⚡ ${snap.spec.name} · 积分 ${snap.rushScore}`;
     } else if (snap.mode === 'concert') {
@@ -309,7 +359,8 @@ class MobileApp {
     this.dom.comboPill.classList.toggle('hidden', snap.combo < 3);
     if (snap.combo >= 3) this.dom.comboPill.textContent = `连击 ×${snap.combo}`;
 
-    // 🎵 实时音律条与共鸣充能槽
+    // 🎵 实时音律条、BPM 节拍点与共鸣充能槽
+    this.dom.beatDot.classList.toggle('hidden', snap.mode !== 'concert');
     this.dom.musicTitle.textContent = snap.songName;
     this.dom.musicTier.textContent = ENSEMBLE_LABELS[snap.musicTier] || '清音独奏';
     this.dom.musicChip.classList.remove('tier-0', 'tier-1', 'tier-2', 'tier-3');
@@ -320,11 +371,18 @@ class MobileApp {
     // 缩放/平移时浮现居中重置按钮
     this.dom.btnRecenter.classList.toggle('hidden', !snap.isPannedOrZoomed);
 
-    // 底部浮层提示
+    // 底部浮层提示（含首次上手引导与每日破关倒计时）
     if (snap.toolMode === 'reverse') {
       this.dom.subBanner.textContent = '🔄 安全反转模式：悬停预览方向，点击翻转箭头首尾（自动防死锁）！';
       this.dom.subBanner.classList.remove('hidden');
       this.dom.subBanner.classList.add('reverse-active');
+    } else if (snap.isOnboarding) {
+      this.dom.subBanner.textContent = '👆 点击或按住滑过「前方无遮挡」的黑色箭头飞出，清空通道解救中央蓝色箭头！';
+      this.dom.subBanner.classList.remove('hidden', 'reverse-active');
+    } else if (snap.mode === 'daily' && snap.dailyCompletedToday && snap.dailyTodayRecord) {
+      const r = snap.dailyTodayRecord;
+      this.dom.subBanner.textContent = `✓ 今日已通关（${'★'.repeat(r.stars)} · ${r.moves}步 · ${r.time}秒）· 距明日新题 ${getNextDailyCountdownText()}`;
+      this.dom.subBanner.classList.remove('hidden', 'reverse-active');
     } else if (snap.spec && snap.spec.desc) {
       this.dom.subBanner.textContent = snap.spec.desc;
       this.dom.subBanner.classList.remove('hidden', 'reverse-active');
@@ -370,7 +428,9 @@ class MobileApp {
   }
 
   openVictoryModal(data) {
+    this._lastVictoryData = data;
     this._lastVictoryRecital = data.recital || null;
+    this.dom.victoryNewRecord.classList.toggle('hidden', !data.isNewRecord);
     this.dom.victoryTitle.textContent =
       data.mode === 'concert'
         ? `乐章演奏完成 · ${data.concertGrade || 'S'} 级！`
@@ -407,6 +467,7 @@ class MobileApp {
     if (canKeep) this.dom.btnKeepClearing.textContent = `继续拨弦清空剩余 ${data.remaining} 支箭头 🎵`;
     this.dom.btnVictoryNext.textContent = data.nextLabel;
     this.dom.victoryModal.classList.remove('hidden');
+    this.syncPauseState();
   }
 
   openGameOverModal(data) {
@@ -418,6 +479,7 @@ class MobileApp {
       : '提示：先观察箭头正前方直线上是否无阻挡，也可使用「🔦 射线」「💡 提示」或按住滑动安全拨弦！';
     this.dom.btnRevive.classList.toggle('hidden', !data.canRevive);
     this.dom.gameOverModal.classList.remove('hidden');
+    this.syncPauseState();
   }
 
   openMusicModal() {
@@ -460,6 +522,42 @@ class MobileApp {
     });
 
     this.dom.musicModal.classList.remove('hidden');
+    this.syncPauseState();
+  }
+
+  openSettingsModal() {
+    const snap = this.engine.getHudSnapshot();
+    const curTheme = snap.themeId;
+
+    this.dom.themeGrid.innerHTML = '';
+    THEME_ORDER.forEach((tid) => {
+      const t = THEMES[tid];
+      if (!t) return;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'theme-card' + (tid === curTheme ? ' active' : '');
+      btn.innerHTML = `
+        <span class="theme-swatch" style="background:${t.bg};">
+          <span class="theme-swatch-dot" style="background:${t.blue};"></span>
+        </span>
+        <span>${t.name}</span>
+      `;
+      btn.addEventListener('click', () => {
+        this.engine.setTheme(tid);
+        this.showToast(`🎨 已切换画纸主题：${t.name}`);
+        this.openSettingsModal();
+      });
+      this.dom.themeGrid.appendChild(btn);
+    });
+
+    const volPct = Math.round((snap.settings?.volume ?? 0.9) * 100);
+    this.dom.settingVolume.value = String(volPct);
+    this.dom.settingVolumeVal.textContent = `${volPct}%`;
+    this.dom.settingHaptic.checked = snap.settings?.hapticEnabled !== false;
+    this.dom.settingStrum.checked = snap.settings?.strumEnabled !== false;
+
+    this.dom.settingsModal.classList.remove('hidden');
+    this.syncPauseState();
   }
 
   openStatsModal() {
@@ -476,7 +574,7 @@ class MobileApp {
       { v: st.perfectThreeStars || 0, k: '满星 ★★★' },
       { v: st.maxStrumEver || 0, k: '单次拨弦扫箭' },
       { v: st.chordBurstsUsed || 0, k: '共鸣齐飞次数' },
-      { v: `${st.dailyCompletedDates?.length || 0}天`, k: '每日打卡' },
+      { v: `${st.dailyStreak || 0}天`, k: `连签(累计${st.dailyCompletedDates?.length || 0}天)` },
       { v: `${st.songsPlayed?.length || 0}/${SONGS.length}`, k: '已奏曲目' },
     ];
     this.dom.careerGrid.innerHTML = cells
@@ -496,6 +594,7 @@ class MobileApp {
     ).join('');
 
     this.dom.statsModal.classList.remove('hidden');
+    this.syncPauseState();
   }
 
   getDiffClass(d) {
@@ -611,6 +710,7 @@ class MobileApp {
       const starHtml = locked
         ? '<span class="lc-lock-txt">🔒 通关前置解锁</span>'
         : [0, 1, 2].map((i) => `<span class="${i < stars ? 'on' : ''}">★</span>`).join('');
+      const bestHtml = !locked && rec ? `<span class="lc-best">最佳 ${rec.moves}步 · ${rec.time}s</span>` : '';
       const icon = locked ? '🔒' : SHAPES[lvl.shapeId]?.icon || '➔';
       btn.innerHTML = `
         <span class="lc-ico">${icon}</span>
@@ -618,10 +718,11 @@ class MobileApp {
         <span class="lc-diff ${this.getDiffClass(lvl.difficulty)}">难度 ${lvl.difficulty.toFixed(1)}</span>
         <span class="lc-tag">${locked ? `需先通关第 ${idx} 关` : lvl.tag}</span>
         <span class="lc-stars">${starHtml}</span>
+        ${bestHtml}
       `;
       btn.addEventListener('click', () => {
         if (locked) {
-          this.engine.startLevel(mode, idx); // 触发锁定音效与明确提示，不关闭弹窗
+          this.engine.startLevel(mode, idx);
           return;
         }
         this.hideAllModals();
@@ -632,9 +733,10 @@ class MobileApp {
 
     this.setLevelsTab(this.engine.mode === 'custom' ? 'custom' : 'campaign');
     this.dom.levelsModal.classList.remove('hidden');
+    this.syncPauseState();
   }
 
-  shareCurrentLevel() {
+  shareCurrentLevel(victoryData = null) {
     const snap = this.engine.getHudSnapshot();
     const url = new URL(window.location.href);
     url.search = '';
@@ -648,14 +750,16 @@ class MobileApp {
     } else {
       url.searchParams.set('level', String(snap.spec.num));
     }
-    const shareText = `我在《箭弦清音》挑战【${snap.modeInfo.title} · ${snap.spec.name}（难度${snap.spec.difficulty.toFixed(1)}，编号${snap.fingerprint}）】，拨弦连点奏响《${snap.songShortName}》，来同题PK！ ${url.toString()}`;
+    const shareText = victoryData
+      ? `我在《箭弦清音》以 ${'★'.repeat(victoryData.stars)}（${victoryData.moves}步 · ${victoryData.elapsedSec.toFixed(1)}秒 · 最高×${victoryData.maxCombo}连击）通关【${snap.modeInfo.title} · ${snap.spec.name}（编号${snap.fingerprint}）】，伴奏《${snap.songShortName}》！敢来同题PK吗？ ${url.toString()}`
+      : `我在《箭弦清音》挑战【${snap.modeInfo.title} · ${snap.spec.name}（难度${snap.spec.difficulty.toFixed(1)}，编号${snap.fingerprint}）】，拨弦连点奏响《${snap.songShortName}》，来同题PK！ ${url.toString()}`;
 
     if (navigator.share) {
       navigator.share({ title: '箭弦清音 · 同题挑战', text: shareText, url: url.toString() }).catch(() => {});
     } else if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard
         .writeText(shareText)
-        .then(() => this.showToast(`📤 已复制同题挑战链接（编号 ${snap.fingerprint}）！`))
+        .then(() => this.showToast(`📤 已复制战绩与同题链接（编号 ${snap.fingerprint}）！`))
         .catch(() => this.showToast(`编号 ${snap.fingerprint} · ${snap.spec.name}`));
     } else {
       this.showToast(`本关编号 ${snap.fingerprint} · ${snap.spec.name}`);
@@ -666,6 +770,15 @@ class MobileApp {
     const dt = Math.min(0.05, Math.max(0.001, (ts - this.lastFrameTs) / 1000));
     this.lastFrameTs = ts;
     this.engine.step(dt, ts / 1000);
+
+    // 音律乐章 BPM 节拍脉冲视觉同步
+    if (this.engine.mode === 'concert' && this.engine.state.status === 'playing' && !this.engine.paused) {
+      const p = this.engine.state.beatPhase || 0;
+      const pulse = Math.max(0, 1 - p * 3.0);
+      this.dom.beatDot.style.transform = `scale(${(0.85 + pulse * 0.55).toFixed(2)})`;
+      this.dom.beatDot.style.opacity = String((0.45 + pulse * 0.55).toFixed(2));
+    }
+
     if (this.engine.mode === 'rush' && this.engine.state.status === 'playing') {
       const txt = `${Math.max(0, this.engine.rushTimeLeft).toFixed(1)}秒`;
       if (txt !== this._lastRushText) {
@@ -680,6 +793,7 @@ class MobileApp {
   bindEvents() {
     window.addEventListener('resize', () => this.attachAndResizeCanvas());
     window.addEventListener('touchstart', () => this.audio.unlockIOS(), { once: true, passive: true });
+    document.addEventListener('visibilitychange', () => this.syncPauseState());
 
     this.dom.modePills.addEventListener('click', (e) => {
       const btn = e.target.closest('.mode-pill');
@@ -700,10 +814,55 @@ class MobileApp {
     this.dom.btnRecenter.addEventListener('click', () => this.engine.resetCamera());
     this.dom.btnLevels.addEventListener('click', () => this.openLevelsModal());
     this.dom.btnStats.addEventListener('click', () => this.openStatsModal());
-    this.dom.btnTheme.addEventListener('click', () => this.engine.cycleTheme());
+    this.dom.btnTheme.addEventListener('click', () => this.openSettingsModal());
     this.dom.btnMute.addEventListener('click', () => this.engine.toggleMute());
-    this.dom.btnHelp.addEventListener('click', () => this.dom.helpModal.classList.remove('hidden'));
+    this.dom.btnHelp.addEventListener('click', () => {
+      this.dom.helpModal.classList.remove('hidden');
+      this.syncPauseState();
+    });
     this.dom.btnShare.addEventListener('click', () => this.shareCurrentLevel());
+
+    // 设置弹窗控件绑定
+    this.dom.settingVolume.addEventListener('input', () => {
+      const pct = parseInt(this.dom.settingVolume.value, 10) || 0;
+      this.dom.settingVolumeVal.textContent = `${pct}%`;
+      this.engine.setVolume(pct / 100);
+    });
+    this.dom.settingHaptic.addEventListener('change', () => {
+      this.engine.setHapticEnabled(this.dom.settingHaptic.checked);
+      this.showToast(this.dom.settingHaptic.checked ? '📳 触感震动已开启' : '📳 触感震动已关闭');
+    });
+    this.dom.settingStrum.addEventListener('change', () => {
+      this.engine.setStrumEnabled(this.dom.settingStrum.checked);
+      this.showToast(this.dom.settingStrum.checked ? '✋ 拨弦扫箭手势已开启' : '✋ 已切换为纯点按模式');
+    });
+    this.dom.btnExportSave.addEventListener('click', () => {
+      const code = this.engine.exportSaveJson();
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard
+          .writeText(code)
+          .then(() => this.showToast('💾 存档码已复制到剪贴板，可粘贴保存备份！'))
+          .catch(() => window.prompt('请复制下方存档码妥善保存：', code));
+      } else {
+        window.prompt('请复制下方存档码妥善保存：', code);
+      }
+    });
+    this.dom.btnImportSave.addEventListener('click', () => {
+      const pasted = window.prompt('请粘贴之前导出的箭弦清音存档 JSON：');
+      if (!pasted) return;
+      if (this.engine.importSaveJson(pasted)) {
+        this.hideAllModals();
+        this.showToast('✅ 存档已成功恢复！');
+      } else {
+        this.showToast('⚠️ 存档格式无效，未改动当前进度');
+      }
+    });
+    this.dom.btnResetSave.addEventListener('click', () => {
+      if (!window.confirm('确定清空全部闯关进度、成就与统计数据并从第 1 关重新开始吗？')) return;
+      this.hideAllModals();
+      this.engine.resetSave();
+      this.showToast('🔄 存档已重置，重新开启音律之旅！');
+    });
 
     this.dom.tabCampaign.addEventListener('click', () => this.setLevelsTab('campaign'));
     this.dom.tabCustom.addEventListener('click', () => this.setLevelsTab('custom'));
@@ -808,9 +967,13 @@ class MobileApp {
         }
       );
     });
+    this.dom.btnVictoryShare.addEventListener('click', () => {
+      this.shareCurrentLevel(this._lastVictoryData);
+    });
     this.dom.btnKeepClearing.addEventListener('click', () => {
       this.audio.stopRecital();
       this.dom.victoryModal.classList.add('hidden');
+      this.syncPauseState();
       this.engine.continueBonusClearing();
     });
     this.dom.btnVictoryReplay.addEventListener('click', () => {
@@ -820,6 +983,7 @@ class MobileApp {
     });
     this.dom.btnRevive.addEventListener('click', () => {
       this.dom.gameOverModal.classList.add('hidden');
+      this.syncPauseState();
       this.engine.revive();
     });
     this.dom.btnRetry.addEventListener('click', () => {
@@ -832,15 +996,21 @@ class MobileApp {
       btn.addEventListener('click', () => {
         const el = document.getElementById(btn.dataset.close);
         if (el) el.classList.add('hidden');
+        this.syncPauseState();
       });
     });
-    [this.dom.levelsModal, this.dom.helpModal, this.dom.musicModal, this.dom.statsModal].forEach((bg) => {
-      bg.addEventListener('click', (e) => {
-        if (e.target === bg) bg.classList.add('hidden');
-      });
-    });
+    [this.dom.levelsModal, this.dom.helpModal, this.dom.musicModal, this.dom.statsModal, this.dom.settingsModal].forEach(
+      (bg) => {
+        bg.addEventListener('click', (e) => {
+          if (e.target === bg) {
+            bg.classList.add('hidden');
+            this.syncPauseState();
+          }
+        });
+      }
+    );
 
-    // 触控与鼠标交互：点击 + 100% 视角拨弦扫箭 (Swipe-to-Strum) + 缩放后拖拽平移 + 双指捏合缩放
+    // 触控与鼠标交互：点击 + 100% 视角拨弦扫箭 + 缩放后拖拽平移 + 双击空白居中 + 双指捏合缩放
     const canvas = this.dom.canvas;
     canvas.addEventListener('pointerdown', (e) => {
       this.audio.ensureContext();
@@ -856,6 +1026,7 @@ class MobileApp {
         return;
       }
 
+      const rect = canvas.getBoundingClientRect();
       this.pointer.down = true;
       this.pointer.dragging = false;
       this.pointer.strumming = false;
@@ -864,7 +1035,7 @@ class MobileApp {
       this.pointer.startY = e.clientY;
       this.pointer.panStartX = this.engine.renderer.panX;
       this.pointer.panStartY = this.engine.renderer.panY;
-      this.engine.beginStrum();
+      this.engine.beginStrum(e.clientX - rect.left, e.clientY - rect.top);
     });
 
     canvas.addEventListener('pointermove', (e) => {
@@ -890,8 +1061,12 @@ class MobileApp {
           this.engine.setPan(this.pointer.panStartX + dx, this.pointer.panStartY + dy);
           return;
         }
-        // 100% 视角下滑动超过 12px 激活「✋ 拨弦扫箭」：仅安全扫飞无遮挡箭头！
-        if (moveDist > 12 && this.engine.renderer.zoom <= 1.02 && this.engine.state.toolMode !== 'reverse') {
+        if (
+          moveDist > 12 &&
+          this.engine.renderer.zoom <= 1.02 &&
+          this.engine.state.toolMode !== 'reverse' &&
+          this.engine.save.settings?.strumEnabled !== false
+        ) {
           this.pointer.strumming = true;
           const rect = canvas.getBoundingClientRect();
           this.engine.sweepAtLocal(e.clientX - rect.left, e.clientY - rect.top);
@@ -917,7 +1092,22 @@ class MobileApp {
       }
       if (!wasDrag && !wasStrum && !movedFar && e.type === 'pointerup') {
         const rect = canvas.getBoundingClientRect();
-        this.engine.tapAtLocal(e.clientX - rect.left, e.clientY - rect.top);
+        const lx = e.clientX - rect.left;
+        const ly = e.clientY - rect.top;
+        const hit = this.engine.renderer.hitTestLocal(lx, ly, this.engine.state.arrows);
+        if (hit) {
+          this.engine.handleArrowTap(hit);
+          this._lastEmptyTapTs = 0;
+        } else if (this.engine.renderer.zoom > 1.02) {
+          // 放大状态下双击棋盘空白区域一键居中重置视角
+          const now = performance.now();
+          if (now - this._lastEmptyTapTs < 340) {
+            this.engine.resetCamera();
+            this._lastEmptyTapTs = 0;
+          } else {
+            this._lastEmptyTapTs = now;
+          }
+        }
       }
     };
     canvas.addEventListener('pointerup', onUp);
@@ -937,6 +1127,18 @@ class MobileApp {
     window.addEventListener('keydown', (e) => {
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
       const k = e.key.toLowerCase();
+
+      // 弹窗开启时隔离游戏快捷键，避免误操作后台棋盘！
+      if (this.isAnyModalOpen()) {
+        if (k === 'escape') {
+          this.hideAllModals();
+        } else if (k === 'enter' && !this.dom.victoryModal.classList.contains('hidden')) {
+          e.preventDefault();
+          this.dom.btnVictoryNext.click();
+        }
+        return;
+      }
+
       if ((e.ctrlKey || e.metaKey) && k === 'z') {
         e.preventDefault();
         this.engine.undo();
@@ -966,7 +1168,6 @@ class MobileApp {
         this.dom.btnNextLevelQuick.click();
       } else if (k === 'escape') {
         if (this.engine.state.toolMode === 'reverse') this.engine.toggleReverseMode();
-        else this.hideAllModals();
       }
     });
   }

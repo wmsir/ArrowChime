@@ -11,11 +11,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ACHIEVEMENTS, ArrowChimeEngine } from '../packages/core/engine.js';
+import { ACHIEVEMENTS, ArrowChimeEngine, computeConsecutiveStreak } from '../packages/core/engine.js';
 import { ALL_SHAPE_IDS, buildLevel, getLevelSpec } from '../packages/core/levels.js';
 import { generateShapePuzzle } from '../packages/core/generator.js';
 import { SHAPES, getScaledShape } from '../packages/core/shapes.js';
-import { getFreeArrows, validateReverseMove, verifyPuzzle } from '../packages/core/solver.js';
+import { checkArrowEscape, getFreeArrows, validateReverseMove, verifyPuzzle } from '../packages/core/solver.js';
 import { MelodyDirector, SONGS } from '../packages/core/melodies.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -227,9 +227,41 @@ console.log('[4/6] All 10 royalty-free songs, Tier 3 escalation & recital record
   eng.startLevel('classic', 25);
   assert(eng.getSavedLevelIdx('classic') === 25, 'lastLevelByMode should persist level 26 (idx 25)');
   assert(ACHIEVEMENTS.length === 12, 'Expected 12 achievement definitions');
+
+  // Test pause freezes rush countdown & elapsed timer
+  eng.startLevel('rush', 0);
+  eng.setPaused(true);
+  const tBefore = eng.rushTimeLeft;
+  const eBefore = eng.state.elapsedSec;
+  eng.step(0.05, 100.0);
+  assert(eng.rushTimeLeft === tBefore && eng.state.elapsedSec === eBefore, 'Paused engine must freeze Rush countdown & elapsedSec');
+  eng.setPaused(false);
+  eng.step(0.05, 100.05);
+  assert(eng.rushTimeLeft < tBefore && eng.state.elapsedSec > eBefore, 'Unpaused engine must advance Rush countdown & elapsedSec');
+
+  // Test checkArrowEscape rejects busy/bouncing arrow
+  const busyArrow = { id: 0, kind: 'normal', state: 'bouncing', cells: [[0, 0], [1, 0]] };
+  const busyRes = checkArrowEscape(busyArrow, new Map([[0, busyArrow]]), new Int32Array(25).fill(-1), 5, 5);
+  assert(busyRes.ok === false && busyRes.reason === 'busy', 'Bouncing arrow must be rejected by checkArrowEscape');
+
+  // Test consecutive daily streak calculation
+  assert(computeConsecutiveStreak(['2026-11-27', '2026-11-28', '2026-11-29'], '2026-11-29') === 3, 'Expected 3-day consecutive streak');
+  assert(computeConsecutiveStreak(['2026-11-20', '2026-11-29'], '2026-11-29') === 1, 'Gapped dates should yield streak 1');
+  assert(computeConsecutiveStreak(['2026-11-28'], '2026-11-29') === 1, 'Yesterday streak should persist until today ends');
+  assert(computeConsecutiveStreak(['2026-11-26'], '2026-11-29') === 0, 'Stale dates should yield streak 0');
+
+  // Test settings persistence & save export/import round-trip
+  eng.setVolume(0.55);
+  eng.setHapticEnabled(false);
+  eng.setStrumEnabled(false);
+  const exported = eng.exportSaveJson();
+  const eng2 = new ArrowChimeEngine({ storage: { load: () => null, save: () => {} } });
+  assert(eng2.importSaveJson(exported) === true, 'Save import should succeed');
+  assert(eng2.save.settings.volume === 0.55 && eng2.save.settings.hapticEnabled === false && eng2.save.settings.strumEnabled === false, 'Imported settings must match exported settings');
+  eng2._clearTimers();
   eng._clearTimers();
 }
-console.log('[5/6] Engine mechanics (Sequential Lock, Undo, Revive +1, Deadlock-safe Reverse, Chord Burst, Achievements) verified');
+console.log('[5/6] Engine mechanics (Sequential Lock, Pause, Undo, Revive +1, Deadlock-safe Reverse, Chord Burst, Streak, Settings) verified');
 
 // 6. Mobile Web DOM binding & WeChat Mini Program config integrity
 const html = fs.readFileSync(path.join(root, 'apps/mobile-web/index.html'), 'utf8');

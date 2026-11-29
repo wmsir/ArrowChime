@@ -1,4 +1,4 @@
-const CACHE_NAME = 'arrowchime-v2.0.1';
+const CACHE_NAME = 'arrowchime-v2.1.0';
 const ASSETS = [
   './',
   './index.html',
@@ -34,8 +34,8 @@ self.addEventListener('activate', (e) => {
 });
 
 /**
- * Network-First with Cache Fallback:
- * 在线优先拉取最新版本（确保 GitHub Pages 更新即时生效），离线自动回退至本地缓存！
+ * Network-First with Cache Fallback + ignoreSearch:
+ * 在线优先拉取最新版本；离线时即使带 ?mode=...&level=... 深链参数也能精准命中缓存正常直玩！
  */
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
@@ -48,6 +48,6 @@ self.addEventListener('fetch', (e) => {
         }
         return resp;
       })
-      .catch(() => caches.match(e.request))
+      .catch(() => caches.match(e.request, { ignoreSearch: true }))
   );
 });

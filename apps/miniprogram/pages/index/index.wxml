@@ -103,8 +103,8 @@
       </view>
       <view class="level-nav">
         <button class="nav-chip share-btn" open-type="share">分享</button>
-        <view wx:if="{{hasCampaign}}" class="nav-chip" bindtap="onPrevLevel">‹</view>
-        <view class="nav-chip primary {{hasCampaign && !hud.canGoNext ? 'locked' : ''}}" bindtap="onNextLevel">{{hasCampaign ? (hud.canGoNext ? '下一关 ›' : '🔒 下一关') : '重来'}}</view>
+        <view wx:if="{{hasCampaign}}" class="nav-chip {{hud.levelIdx <= 0 ? 'locked' : ''}}" bindtap="onPrevLevel">‹</view>
+        <view class="nav-chip primary {{hasCampaign && !hud.canGoNext ? 'locked' : ''}}" bindtap="onNextLevel">{{nextBtnText}}</view>
       </view>
     </view>
   </view>

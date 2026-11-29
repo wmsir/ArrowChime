@@ -45,11 +45,16 @@ export class MiniProgramAudioEngine {
   constructor() {
     this.ctx = null;
     this.muted = false;
+    this.volume = 0.9;
     this.useWebAudio = typeof wx !== 'undefined' && typeof wx.createWebAudioContext === 'function';
     this.wavCache = new Map();
     this.innerPool = [];
     this.poolCursor = 0;
     this._recitalTimers = [];
+  }
+
+  setVolume(vol) {
+    this.volume = Math.max(0, Math.min(1, Number(vol) || 0));
   }
 
   setMuted(muted) {
@@ -111,11 +116,12 @@ export class MiniProgramAudioEngine {
       const ratio = timbre === 'celesta' ? 4.0 : timbre === 'musicbox' ? 3.01 : 2;
       osc2.frequency.setValueAtTime(freq * ratio, startTime);
 
+      const scaledVol = Math.max(0.002, vol * this.volume);
       g.gain.setValueAtTime(0.001, startTime);
-      g.gain.linearRampToValueAtTime(vol, startTime + 0.007);
+      g.gain.linearRampToValueAtTime(scaledVol, startTime + 0.007);
       g.gain.exponentialRampToValueAtTime(0.001, startTime + dur);
 
-      g2.gain.setValueAtTime(vol * 0.22, startTime);
+      g2.gain.setValueAtTime(scaledVol * 0.22, startTime);
       g2.gain.exponentialRampToValueAtTime(0.001, startTime + dur * 0.55);
 
       if (isPlucked && typeof ctx.createBiquadFilter === 'function') {

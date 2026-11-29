@@ -94,6 +94,9 @@ export function findFirstBlocker(arrow, occ, width, height) {
  *  - chime: golden bell arrow; escapes normally and emits healing resonance wave
  */
 export function checkArrowEscape(arrow, activeMap, occ, width, height) {
+  if (arrow.state && arrow.state !== 'idle') {
+    return { ok: false, reason: 'busy' };
+  }
   if (arrow.kind === 'ice' && (arrow.iceCount || 0) > 0) {
     return { ok: false, reason: 'ice', iceCount: arrow.iceCount };
   }
@@ -108,6 +111,9 @@ export function checkArrowEscape(arrow, activeMap, occ, width, height) {
 
   if (arrow.kind === 'twin' && arrow.pairId != null && activeMap.has(arrow.pairId)) {
     const partner = activeMap.get(arrow.pairId);
+    if (partner.state && partner.state !== 'idle') {
+      return { ok: false, reason: 'busy' };
+    }
     const partnerCheck = findFirstBlocker(partner, occ, width, height);
     if (partnerCheck.blocked) {
       return {

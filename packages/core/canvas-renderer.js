@@ -9,7 +9,7 @@
  *  - 音律乐章柔和节拍脉冲光环 + 疾速连点声波涟漪与音符粒子
  */
 
-import { getDirection, getHead, getRayCells } from './solver.js';
+import { buildOccupancyGrid, checkArrowEscape, findFirstBlocker, getDirection, getHead, getRayCells } from './solver.js';
 
 export const THEMES = {
   classic: {
@@ -216,9 +216,24 @@ export class BoardRenderer {
     this.zoom = 1;
     this.panX = 0;
     this.panY = 0;
+    this.targetZoom = null;
+    this.targetPanX = null;
+    this.targetPanY = null;
 
     this.shakeTime = 0;
     this.shakeAmp = 0;
+  }
+
+  animateCameraTo(zoom, panX, panY) {
+    this.targetZoom = zoom;
+    this.targetPanX = panX;
+    this.targetPanY = panY;
+  }
+
+  stopCameraAnim() {
+    this.targetZoom = null;
+    this.targetPanX = null;
+    this.targetPanY = null;
   }
 
   attachCanvas(canvas, ctx = null) {
@@ -263,6 +278,7 @@ export class BoardRenderer {
   }
 
   resetCamera(boardW, boardH) {
+    this.stopCameraAnim();
     this.zoom = 1;
     this.panX = 0;
     this.panY = 0;
@@ -314,6 +330,25 @@ export class BoardRenderer {
     const ctx = this.ctx;
     if (!ctx) return;
     const theme = this.theme;
+
+    // 丝滑相机缩放/聚焦插值（仅用于按钮缩放/居中/提示聚焦；手势拖拽与捏合保持 1:1 零延迟）
+    if (this.targetZoom != null) {
+      const k = Math.min(1, dt * 14);
+      this.zoom += (this.targetZoom - this.zoom) * k;
+      this.panX += (this.targetPanX - this.panX) * k;
+      this.panY += (this.targetPanY - this.panY) * k;
+      if (
+        Math.abs(this.targetZoom - this.zoom) < 0.004 &&
+        Math.abs(this.targetPanX - this.panX) < 0.6 &&
+        Math.abs(this.targetPanY - this.panY) < 0.6
+      ) {
+        this.zoom = this.targetZoom;
+        this.panX = this.targetPanX;
+        this.panY = this.targetPanY;
+        this.stopCameraAnim();
+      }
+    }
+
     this.computeLayout(state.width, state.height);
 
     ctx.save();
@@ -442,22 +477,51 @@ export class BoardRenderer {
   }
 
   _drawAllSightlines(ctx, arrows, width, height, theme) {
-    ctx.save();
-    ctx.strokeStyle = theme.sightline;
-    ctx.lineWidth = Math.max(1, this.cellSize * 0.055);
-    ctx.setLineDash([this.cellSize * 0.16, this.cellSize * 0.18]);
+    const idleArrows = arrows.filter((a) => a.state === 'idle' || a.state === 'bouncing');
+    const occ = buildOccupancyGrid(idleArrows, width, height);
+    const activeMap = new Map(idleArrows.map((a) => [a.id, a]));
 
-    for (const a of arrows) {
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.setLineDash([this.cellSize * 0.16, this.cellSize * 0.16]);
+
+    for (const a of idleArrows) {
       if (a.state !== 'idle') continue;
       const [hx, hy] = getHead(a);
       const [dx, dy] = getDirection(a);
-      const ray = getRayCells(a, width, height);
-      const [sx, sy] = this.gridToScreen(hx + dx * 0.42, hy + dy * 0.42);
-      const [ex, ey] = this.gridToScreen(hx + dx * (ray.length + 0.8), hy + dy * (ray.length + 0.8));
-      ctx.beginPath();
-      ctx.moveTo(sx, sy);
-      ctx.lineTo(ex, ey);
-      ctx.stroke();
+      const check = checkArrowEscape(a, activeMap, occ, width, height);
+      const blocker = findFirstBlocker(a, occ, width, height);
+
+      const [sx, sy] = this.gridToScreen(hx + dx * 0.4, hy + dy * 0.4);
+      if (check.ok) {
+        // 畅通可飞箭头：翠绿清透射线直通棋盘外，一眼分辨最优突破口！
+        const ray = getRayCells(a, width, height);
+        const [ex, ey] = this.gridToScreen(hx + dx * (ray.length + 0.9), hy + dy * (ray.length + 0.9));
+        ctx.strokeStyle = theme.isDark ? 'rgba(52, 211, 153, 0.48)' : 'rgba(16, 185, 129, 0.42)';
+        ctx.lineWidth = Math.max(1.4, this.cellSize * 0.075);
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+      } else if (blocker.blocked && blocker.hitCell) {
+        // 受阻箭头：射线精准止于首个阻挡点并标示微弱截断点，告别全屏乱线！
+        const stopDist = Math.max(0.42, blocker.gap + 0.72);
+        const [ex, ey] = this.gridToScreen(hx + dx * stopDist, hy + dy * stopDist);
+        ctx.strokeStyle = theme.isDark ? 'rgba(148, 163, 184, 0.24)' : 'rgba(100, 116, 139, 0.22)';
+        ctx.lineWidth = Math.max(1, this.cellSize * 0.048);
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+
+        ctx.save();
+        ctx.setLineDash([]);
+        ctx.fillStyle = theme.isDark ? 'rgba(248, 113, 113, 0.55)' : 'rgba(239, 68, 68, 0.42)';
+        ctx.beginPath();
+        ctx.arc(ex, ey, Math.max(2, this.cellSize * 0.095), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
     }
     ctx.restore();
   }

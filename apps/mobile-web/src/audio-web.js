@@ -15,8 +15,16 @@ export class WebAudioMusicEngine {
     this.dryBus = null;
     this.noiseBuffer = null;
     this.muted = false;
+    this.volume = 0.9;
     this._iosUnlocked = false;
     this._recitalTimers = [];
+  }
+
+  setVolume(vol) {
+    this.volume = Math.max(0, Math.min(1, Number(vol) || 0));
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : this.volume, this.ctx.currentTime, 0.02);
+    }
   }
 
   /** iOS Safari / WKWebView 需在首次 touchstart 内同步播放静音 1-sample 缓冲解锁音频 */
@@ -37,7 +45,7 @@ export class WebAudioMusicEngine {
     this.muted = Boolean(muted);
     if (this.muted) this.stopRecital();
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 0.9, this.ctx.currentTime, 0.02);
+      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : this.volume, this.ctx.currentTime, 0.02);
     }
   }
 
@@ -65,7 +73,7 @@ export class WebAudioMusicEngine {
     comp.release.setValueAtTime(0.18, ctx.currentTime);
 
     this.masterGain = ctx.createGain();
-    this.masterGain.gain.setValueAtTime(this.muted ? 0 : 0.9, ctx.currentTime);
+    this.masterGain.gain.setValueAtTime(this.muted ? 0 : this.volume, ctx.currentTime);
 
     // 柔和双抽头厅堂混响延迟总线
     this.reverbInput = ctx.createGain();

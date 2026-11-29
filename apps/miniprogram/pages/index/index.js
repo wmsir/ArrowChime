@@ -60,6 +60,7 @@ Page({
     subBannerText: '',
     toastText: '',
     hasCampaign: true,
+    nextBtnText: '🔒 下一关',
     victoryData: null,
     victoryTimeText: '0.0秒',
     gameOverData: null,
@@ -144,6 +145,17 @@ Page({
     this._initCanvas();
   },
 
+  onHide() {
+    this.engine?.setPaused(true);
+    this.audio?.stopRecital();
+  },
+
+  onShow() {
+    if (this.engine && !this.data.showMusicModal && !this.data.showLevelsModal && !this.data.victoryData && !this.data.gameOverData) {
+      this.engine.setPaused(false);
+    }
+  },
+
   onUnload() {
     this._running = false;
     this.audio?.stopRecital();
@@ -214,11 +226,24 @@ Page({
 
     let subBannerText = '';
     if (snap.toolMode === 'reverse') subBannerText = '🔄 安全反转模式：点击任意箭头翻转首尾方向（自动防死锁）！';
+    else if (snap.isOnboarding) subBannerText = '👆 点击或按住滑过「前方无遮挡」的黑色箭头飞出，助中央蓝箭脱困！';
     else if (snap.spec && snap.spec.desc) subBannerText = snap.spec.desc;
     else if (snap.bonusClearing) subBannerText = '✨ 蓝箭已脱困！滑动拨弦扫箭清空全部箭头！';
 
     const rushTxt = `${Math.max(0, snap.rushTimeLeft).toFixed(1)}秒`;
     this._lastRushText = rushTxt;
+    const hasCampaign = getCampaignLength(snap.mode) > 0;
+    const nextBtnText = hasCampaign
+      ? snap.canGoNext
+        ? snap.mode === 'concert'
+          ? '下乐章 ›'
+          : '下一关 ›'
+        : snap.mode === 'concert'
+          ? '🔒 下乐章'
+          : '🔒 下一关'
+      : snap.mode === 'rush'
+        ? '重冲'
+        : '重置今日';
 
     this.setData({
       hud: snap,
@@ -227,7 +252,8 @@ Page({
       rushTimeText: rushTxt,
       musicTierLabel: ENSEMBLE_LABELS[snap.musicTier] || '清音独奏',
       subBannerText,
-      hasCampaign: getCampaignLength(snap.mode) > 0,
+      hasCampaign,
+      nextBtnText,
     });
   },
 
@@ -257,7 +283,7 @@ Page({
       this.touchState.startY = touches[0].clientY;
       this.touchState.panStartX = this.engine.renderer.panX;
       this.touchState.panStartY = this.engine.renderer.panY;
-      this.engine.beginStrum();
+      this.engine.beginStrum(touches[0].clientX - this.canvasRect.left, touches[0].clientY - this.canvasRect.top);
     }
   },
 

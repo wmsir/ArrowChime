@@ -64,6 +64,11 @@ const DEFAULT_SAVE = {
   bestRush: 0,
   songMode: 'auto',
   muted: false,
+  settings: {
+    volume: 0.9,
+    hapticEnabled: true,
+    strumEnabled: true,
+  },
   lastLevelByMode: {
     classic: 0,
     clear_all: 0,
@@ -92,6 +97,37 @@ const DEFAULT_SAVE = {
   },
 };
 
+/** 计算真实连续打卡天数（按 YYYY-MM-DD 逐日校验，不因跨月/跨年或时区出错） */
+export function computeConsecutiveStreak(dates, todayKey = getTodayKey()) {
+  if (!Array.isArray(dates) || dates.length === 0) return 0;
+  const set = new Set(dates.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)));
+  if (set.size === 0) return 0;
+
+  const toUtcDay = (key) => {
+    const [y, m, d] = key.split('-').map(Number);
+    return Math.floor(Date.UTC(y, m - 1, d) / 86400000);
+  };
+  const fromUtcDay = (day) => {
+    const dt = new Date(day * 86400000);
+    const y = dt.getUTCFullYear();
+    const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(dt.getUTCDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  };
+
+  let curDay = toUtcDay(todayKey);
+  if (!set.has(fromUtcDay(curDay))) {
+    curDay -= 1; // 若今日尚未打卡，允许衔接到昨日连续纪录
+    if (!set.has(fromUtcDay(curDay))) return 0;
+  }
+  let streak = 0;
+  while (set.has(fromUtcDay(curDay))) {
+    streak++;
+    curDay--;
+  }
+  return streak;
+}
+
 function mergeSave(raw) {
   const base = raw && typeof raw === 'object' ? raw : {};
   const completed = { ...(base.completed || {}) };
@@ -109,9 +145,17 @@ function mergeSave(raw) {
     lastLevelByMode[m] = Math.min(Math.max(0, (lastLevelByMode[m] || 0) | 0), unlockedLevelByMode[m]);
   }
 
+  const dailyCompletedDates = Array.isArray(base.stats?.dailyCompletedDates)
+    ? base.stats.dailyCompletedDates.slice()
+    : [];
+
   return {
     ...DEFAULT_SAVE,
     ...base,
+    settings: {
+      ...DEFAULT_SAVE.settings,
+      ...(base.settings || {}),
+    },
     completed,
     lastLevelByMode,
     unlockedLevelByMode,
@@ -119,9 +163,8 @@ function mergeSave(raw) {
     stats: {
       ...DEFAULT_SAVE.stats,
       ...(base.stats || {}),
-      dailyCompletedDates: Array.isArray(base.stats?.dailyCompletedDates)
-        ? base.stats.dailyCompletedDates.slice()
-        : [],
+      dailyCompletedDates,
+      dailyStreak: computeConsecutiveStreak(dailyCompletedDates),
       songsPlayed: Array.isArray(base.stats?.songsPlayed) ? base.stats.songsPlayed.slice() : [],
     },
   };
@@ -131,7 +174,13 @@ export class ArrowChimeEngine {
   constructor(adapters = {}) {
     this.audio = adapters.audio || {};
     this.storage = adapters.storage || { load: () => null, save: () => {} };
-    this.haptic = adapters.haptic || {};
+    const rawHaptic = adapters.haptic || {};
+    this.haptic = {
+      light: () => this.save?.settings?.hapticEnabled !== false && rawHaptic.light?.(),
+      medium: () => this.save?.settings?.hapticEnabled !== false && rawHaptic.medium?.(),
+      heavy: () => this.save?.settings?.hapticEnabled !== false && rawHaptic.heavy?.(),
+      success: () => this.save?.settings?.hapticEnabled !== false && rawHaptic.success?.(),
+    };
     this.ui = adapters.ui || {};
 
     this.renderer = new BoardRenderer(null, null);
@@ -141,6 +190,8 @@ export class ArrowChimeEngine {
     this.themeIdx = Math.max(0, THEME_ORDER.indexOf(this.save.theme || 'classic'));
     this.renderer.setTheme(THEME_ORDER[this.themeIdx]);
     this.melody.setSongMode(this.save.songMode || 'auto');
+    this.audio.setVolume?.(this.save.settings.volume);
+    this.audio.setMuted?.(Boolean(this.save.muted));
 
     this.mode = 'classic';
     this.levelIdx = 0;
@@ -149,9 +200,11 @@ export class ArrowChimeEngine {
     this.rushTimeLeft = 60;
     this.rushScore = 0;
     this.reviveUsed = false;
+    this.paused = false;
     this.sessionId = 0;
     this.nowSec = 0;
     this._strumCountInGesture = 0;
+    this._lastStrumPos = null;
 
     this.state = {
       width: 19,
@@ -403,12 +456,19 @@ export class ArrowChimeEngine {
       (k) => !k.startsWith('daily:') && !k.startsWith('custom:')
     ).length;
 
+    const todayKey = getTodayKey();
+    const dailyRec = this.save.completed[`daily:daily-${todayKey}`] || null;
+
     return {
       mode: this.mode,
       modeInfo: MODE_INFO[this.mode] || MODE_INFO.classic,
       levelIdx: this.levelIdx,
       maxUnlockedIdx: this.getMaxUnlockedIdx(this.mode),
       canGoNext: !isCampaignMode(this.mode) || this.isLevelUnlocked(this.mode, this.levelIdx + 1),
+      isOnboarding: this.mode === 'classic' && this.levelIdx === 0 && clearedCount === 0 && s.moves < 2,
+      dailyCompletedToday: Boolean(dailyRec),
+      dailyTodayRecord: dailyRec,
+      paused: this.paused,
       spec: s.spec,
       shape: s.shape,
       objective: this.getCurrentObjective(),
@@ -430,9 +490,11 @@ export class ArrowChimeEngine {
       chordReady: s.chordReady,
       concertScore: s.concertScore,
       onBeatCount: s.onBeatCount,
-      zoomPercent: Math.round(this.renderer.zoom * 100),
+      zoomPercent: Math.round((this.renderer.targetZoom ?? this.renderer.zoom) * 100),
       isPannedOrZoomed:
-        this.renderer.zoom > 1.02 || Math.abs(this.renderer.panX) > 4 || Math.abs(this.renderer.panY) > 4,
+        (this.renderer.targetZoom ?? this.renderer.zoom) > 1.02 ||
+        Math.abs(this.renderer.targetPanX ?? this.renderer.panX) > 4 ||
+        Math.abs(this.renderer.targetPanY ?? this.renderer.panY) > 4,
       rushTimeLeft: this.rushTimeLeft,
       rushScore: this.rushScore,
       rushStage: this.rushStage,
@@ -440,6 +502,7 @@ export class ArrowChimeEngine {
       themeId: THEME_ORDER[this.themeIdx],
       themeName: THEMES[THEME_ORDER[this.themeIdx]].name,
       muted: Boolean(this.save.muted),
+      settings: { ...this.save.settings },
       songMode: this.melody.mode,
       songId: song.id,
       songName: song.name,
@@ -460,6 +523,10 @@ export class ArrowChimeEngine {
     this.ui.onHud?.(this.getHudSnapshot());
   }
 
+  setPaused(paused) {
+    this.paused = Boolean(paused);
+  }
+
   _pushUndoSnapshot() {
     const s = this.state;
     const snap = {
@@ -469,6 +536,7 @@ export class ArrowChimeEngine {
       chordReady: s.chordReady,
       concertScore: s.concertScore,
       onBeatCount: s.onBeatCount,
+      noteCursor: this.melody.noteCursor,
       arrows: s.arrows.map((a) => ({
         id: a.id,
         kind: a.kind,
@@ -492,46 +560,72 @@ export class ArrowChimeEngine {
   }
 
   /** 开始一次拨弦扫箭手势 */
-  beginStrum() {
+  beginStrum(localX = null, localY = null) {
     this._strumCountInGesture = 0;
+    this._lastStrumPos = localX != null && localY != null ? { x: localX, y: localY } : null;
   }
 
   /**
    * ✋ 拨弦扫箭（Swipe-to-Strum）：
-   * 在 100% 视角下按住滑过棋盘时调用，仅放飞当前畅通无阻的箭头，绝不误伤受阻箭头！
+   * 支持高速滑动线段插值，绝不漏扫，且仅放飞当前畅通无阻的箭头，绝不误伤受阻箭头！
    */
   sweepAtLocal(localX, localY) {
     const s = this.state;
-    if (s.status !== 'playing' || s.toolMode === 'reverse') return false;
+    if (s.status !== 'playing' || s.toolMode === 'reverse' || this.save.settings.strumEnabled === false) {
+      return false;
+    }
+
+    const prev = this._lastStrumPos;
+    this._lastStrumPos = { x: localX, y: localY };
+
+    // 按步长插值采样，防止快速滑屏跨越箭身
+    const samplePts = [];
+    if (prev) {
+      const dist = Math.hypot(localX - prev.x, localY - prev.y);
+      const stepPx = Math.max(7, this.renderer.cellSize * 0.35);
+      const steps = Math.min(18, Math.max(1, Math.ceil(dist / stepPx)));
+      for (let i = 1; i <= steps; i++) {
+        const t = i / steps;
+        samplePts.push([prev.x + (localX - prev.x) * t, prev.y + (localY - prev.y) * t]);
+      }
+    } else {
+      samplePts.push([localX, localY]);
+    }
 
     s.strumTrail.push({ x: localX, y: localY, age: 0 });
     if (s.strumTrail.length > 26) s.strumTrail.shift();
 
-    const hit = this.renderer.hitTestLocal(localX, localY, s.arrows, 0.44);
-    if (!hit || hit.state !== 'idle') return false;
+    let launchedAny = false;
+    for (const [px, py] of samplePts) {
+      if (s.status !== 'playing') break;
+      const hit = this.renderer.hitTestLocal(px, py, s.arrows, 0.44);
+      if (!hit || hit.state !== 'idle') continue;
 
-    const active = this.getActiveArrows();
-    const activeMap = new Map(active.map((a) => [a.id, a]));
-    const occ = buildOccupancyGrid(active, s.width, s.height);
-    const check = checkArrowEscape(hit, activeMap, occ, s.width, s.height);
-    if (!check.ok) return false;
+      const active = this.getActiveArrows();
+      const activeMap = new Map(active.map((a) => [a.id, a]));
+      const occ = buildOccupancyGrid(active, s.width, s.height);
+      const check = checkArrowEscape(hit, activeMap, occ, s.width, s.height);
+      if (!check.ok) continue;
 
-    this._strumCountInGesture++;
-    if (this._strumCountInGesture > this.save.stats.maxStrumEver) {
-      this.save.stats.maxStrumEver = this._strumCountInGesture;
+      launchedAny = true;
+      this._strumCountInGesture++;
+      if (this._strumCountInGesture > this.save.stats.maxStrumEver) {
+        this.save.stats.maxStrumEver = this._strumCountInGesture;
+      }
+      this.launchArrowEscape(hit, activeMap, { isStrum: true });
+
+      if (this._strumCountInGesture === 4) {
+        const [hx, hy] = getHead(hit);
+        this.spawnFloatText(hx, hy, '🎸 拨弦连扫 ×4!', '#2563EB');
+        this._unlockAchievement('strum_4');
+      }
     }
-    this.launchArrowEscape(hit, activeMap, { isStrum: true });
-
-    if (this._strumCountInGesture === 4) {
-      const [hx, hy] = getHead(hit);
-      this.spawnFloatText(hx, hy, '🎸 拨弦连扫 ×4!', '#2563EB');
-      this._unlockAchievement('strum_4');
-    }
-    return true;
+    return launchedAny;
   }
 
   endStrum() {
     this._strumCountInGesture = 0;
+    this._lastStrumPos = null;
   }
 
   hoverAtLocal(localX, localY) {
@@ -816,7 +910,10 @@ export class ArrowChimeEngine {
         } else {
           rem.bombFuse -= 1;
           if (rem.bombFuse < lowestBomb) lowestBomb = rem.bombFuse;
-          if (rem.bombFuse <= 0) this.triggerBombDetonation(rem);
+          if (rem.bombFuse <= 0) {
+            this.triggerBombDetonation(rem);
+            if (this.state.status !== 'playing') break;
+          }
         }
       }
     }
@@ -919,6 +1016,8 @@ export class ArrowChimeEngine {
       return false;
     }
 
+    // 取消可能残留的共鸣齐飞延迟发射，避免撤回后幽灵箭飞出
+    this._clearTimers();
     const snap = s.undoStack.pop();
     s.undoCharges--;
     s.moves = snap.moves;
@@ -927,6 +1026,9 @@ export class ArrowChimeEngine {
     s.chordReady = snap.chordReady;
     s.concertScore = snap.concertScore;
     s.onBeatCount = snap.onBeatCount;
+    if (typeof snap.noteCursor === 'number') {
+      this.melody.noteCursor = snap.noteCursor;
+    }
     s.hintArrowId = null;
     s.toolMode = 'normal';
     s.combo = 0;
@@ -1086,14 +1188,20 @@ export class ArrowChimeEngine {
       const today = getTodayKey();
       if (!this.save.stats.dailyCompletedDates.includes(today)) {
         this.save.stats.dailyCompletedDates.push(today);
-        this.save.stats.dailyStreak = this.save.stats.dailyCompletedDates.length;
-        if (this.save.stats.dailyCompletedDates.length >= 3) this._unlockAchievement('daily_3');
       }
+      this.save.stats.dailyStreak = computeConsecutiveStreak(this.save.stats.dailyCompletedDates, today);
+      if (this.save.stats.dailyCompletedDates.length >= 3) this._unlockAchievement('daily_3');
     }
 
     const key = `${this.mode}:${s.spec.id}`;
     const prev = this.save.completed[key];
-    if (!prev || stars > prev.stars || (stars === prev.stars && s.moves < prev.moves)) {
+    const improved =
+      !prev ||
+      stars > prev.stars ||
+      (stars === prev.stars && s.moves < prev.moves) ||
+      (stars === prev.stars && s.moves === prev.moves && s.elapsedSec < prev.time);
+    const isNewRecord = Boolean(prev && improved);
+    if (improved) {
       this.save.completed[key] = { stars, moves: s.moves, time: Number(s.elapsedSec.toFixed(1)) };
     }
     // 通关当前关后立即解锁下一关！
@@ -1114,6 +1222,7 @@ export class ArrowChimeEngine {
       this.ui.onVictory?.({
         reason,
         isAllCleared,
+        isNewRecord,
         stars,
         starHint,
         concertGrade,
@@ -1158,6 +1267,17 @@ export class ArrowChimeEngine {
     this.audio.playHint?.();
     this.haptic.light?.();
     const [hx, hy] = getHead(best);
+    // 若处于放大状态，丝滑聚焦镜头到推荐箭头所在区域
+    if (this.renderer.zoom > 1.05) {
+      const targetPanX = ((this.state.width - 1) * 0.5 - hx) * this.renderer.cellSize;
+      const targetPanY = ((this.state.height - 1) * 0.5 - hy) * this.renderer.cellSize;
+      const limit = this.renderer.cssWidth * 0.55;
+      this.renderer.animateCameraTo(
+        this.renderer.zoom,
+        Math.max(-limit, Math.min(limit, targetPanX)),
+        Math.max(-limit, Math.min(limit, targetPanY))
+      );
+    }
     this.spawnRing(hx, hy, '#10B981', 1.4);
     this.ui.onToast?.('💡 已高亮推荐下一步可自由飞出的箭头！');
   }
@@ -1165,7 +1285,9 @@ export class ArrowChimeEngine {
   toggleSightlines() {
     this.state.showSightlines = !this.state.showSightlines;
     this.emitHud();
-    this.ui.onToast?.(this.state.showSightlines ? '🔦 射线预览已开启' : '🔦 射线预览已关闭');
+    this.ui.onToast?.(
+      this.state.showSightlines ? '🔦 智能射线已开启（绿线可飞，灰线止于阻挡点）' : '🔦 射线预览已关闭'
+    );
   }
 
   toggleReverseMode() {
@@ -1179,23 +1301,24 @@ export class ArrowChimeEngine {
   }
 
   cycleZoom() {
-    const cur = this.renderer.zoom;
+    const cur = this.renderer.targetZoom ?? this.renderer.zoom;
     const next = ZOOM_STEPS.find((z) => z > cur + 0.05) || ZOOM_STEPS[0];
-    this.renderer.zoom = next;
     if (next === 1) {
-      this.renderer.panX = 0;
-      this.renderer.panY = 0;
+      this.renderer.animateCameraTo(1, 0, 0);
+    } else {
+      this.renderer.animateCameraTo(next, this.renderer.panX, this.renderer.panY);
     }
     this.emitHud();
   }
 
   resetCamera() {
-    this.renderer.resetCamera(this.state.width, this.state.height);
+    this.renderer.animateCameraTo(1, 0, 0);
     this.emitHud();
     this.ui.onToast?.('⌖ 视角已居中重置');
   }
 
   setZoom(val) {
+    this.renderer.stopCameraAnim();
     this.renderer.zoom = Math.max(0.85, Math.min(2.4, val));
     if (Math.abs(this.renderer.zoom - 1) < 0.05) {
       this.renderer.zoom = 1;
@@ -1206,10 +1329,68 @@ export class ArrowChimeEngine {
   }
 
   setPan(panX, panY) {
+    this.renderer.stopCameraAnim();
     const limit = this.renderer.cssWidth * 0.55;
     this.renderer.panX = Math.max(-limit, Math.min(limit, panX));
     this.renderer.panY = Math.max(-limit, Math.min(limit, panY));
     this.emitHud();
+  }
+
+  setVolume(vol) {
+    const v = Math.max(0, Math.min(1, Number(vol) || 0));
+    this.save.settings.volume = Math.round(v * 100) / 100;
+    if (v > 0 && this.save.muted) {
+      this.save.muted = false;
+      this.audio.setMuted?.(false);
+    }
+    this.audio.setVolume?.(this.save.settings.volume);
+    this.persistSave();
+    this.emitHud();
+  }
+
+  setHapticEnabled(enabled) {
+    this.save.settings.hapticEnabled = Boolean(enabled);
+    this.persistSave();
+    this.emitHud();
+  }
+
+  setStrumEnabled(enabled) {
+    this.save.settings.strumEnabled = Boolean(enabled);
+    this.persistSave();
+    this.emitHud();
+  }
+
+  exportSaveJson() {
+    return JSON.stringify(this.save);
+  }
+
+  importSaveJson(jsonStr) {
+    try {
+      const parsed = JSON.parse(jsonStr);
+      if (!parsed || typeof parsed !== 'object') return false;
+      this.save = mergeSave(parsed);
+      this.themeIdx = Math.max(0, THEME_ORDER.indexOf(this.save.theme || 'classic'));
+      this.renderer.setTheme(THEME_ORDER[this.themeIdx]);
+      this.melody.setSongMode(this.save.songMode || 'auto');
+      this.audio.setVolume?.(this.save.settings.volume);
+      this.audio.setMuted?.(Boolean(this.save.muted));
+      this.persistSave();
+      this.startLevel(this.mode, this.getSavedLevelIdx(this.mode), { clampToUnlocked: true });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  resetSave() {
+    this.save = mergeSave({});
+    this.themeIdx = 0;
+    this.renderer.setTheme('classic');
+    this.melody.setSongMode('auto');
+    this.audio.setVolume?.(this.save.settings.volume);
+    this.audio.setMuted?.(false);
+    this.persistSave();
+    this.startLevel('classic', 0);
   }
 
   cycleTheme() {
@@ -1369,7 +1550,7 @@ export class ArrowChimeEngine {
       if (s.strumTrail[i].age >= 0.24) s.strumTrail.splice(i, 1);
     }
 
-    if (s.status === 'playing') {
+    if (s.status === 'playing' && !this.paused) {
       s.elapsedSec += dt;
       if (this.mode === 'rush') {
         this.rushTimeLeft = Math.max(0, this.rushTimeLeft - dt);

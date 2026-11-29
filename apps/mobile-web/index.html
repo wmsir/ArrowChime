@@ -47,7 +47,7 @@
         <button class="icon-btn" id="btnStats" title="成就勋章与生涯统计 [A]">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
         </button>
-        <button class="icon-btn" id="btnTheme" title="切换画纸主题（5套主题）">
+        <button class="icon-btn" id="btnTheme" title="外观主题与游戏设置">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
         </button>
         <button class="icon-btn" id="btnMute" title="音效开关 [M]">
@@ -95,6 +95,7 @@
         <div class="music-row">
           <button class="music-chip" id="musicChip" title="点击切换曲目（连点或滑动拨弦，蓄满共鸣条释放和弦齐飞！）">
             <span class="harmony-fill" id="harmonyFill"></span>
+            <span class="beat-dot hidden" id="beatDot" aria-hidden="true"></span>
             <span class="eq-bars" id="eqBars" aria-hidden="true">
               <i></i><i></i><i></i><i></i><i></i>
             </span>
@@ -192,6 +193,7 @@
       <div class="stars-row" id="victoryStars">
         <span class="star">★</span><span class="star">★</span><span class="star">★</span>
       </div>
+      <div class="new-record-badge hidden" id="victoryNewRecord">🎉 刷新个人新纪录！</div>
       <div class="star-reason" id="victoryStarReason">❤️ 满血 + 🎯 最优步数</div>
       <h2 class="modal-title" id="victoryTitle">蓝箭成功逃脱！</h2>
       <p class="modal-sub" id="victorySub">干得漂亮，余音袅袅！</p>
@@ -217,6 +219,7 @@
         <button class="btn-primary" id="btnVictoryNext">下一关 →</button>
         <button class="btn-recital hidden" id="btnPlayRecital">🎧 回放本局演奏</button>
         <button class="btn-secondary hidden" id="btnKeepClearing">继续清空剩余箭头 ✨</button>
+        <button class="btn-secondary" id="btnVictoryShare">📤 炫耀战绩给好友</button>
         <button class="btn-ghost" id="btnVictoryReplay">重玩本关</button>
       </div>
     </div>
@@ -301,6 +304,42 @@
           </div>
         </div>
         <button type="button" class="btn-primary" id="btnStartCustom">🚀 开启自定义试炼</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 🎨 外观主题与游戏设置弹窗 -->
+  <div class="modal-backdrop hidden" id="settingsModal" role="dialog" aria-modal="true">
+    <div class="modal-box settings-box">
+      <div class="modal-head">
+        <h2 class="modal-title">🎨 外观主题与偏好设置</h2>
+        <button class="close-btn" data-close="settingsModal" aria-label="关闭">✕</button>
+      </div>
+      <div class="settings-section">
+        <div class="cf-label">画纸主题（5 套精选配色）</div>
+        <div class="theme-grid" id="themeGrid"></div>
+      </div>
+      <div class="settings-section">
+        <div class="setting-row">
+          <label for="settingVolume"><strong>🔊 乐音音量</strong><small id="settingVolumeVal">90%</small></label>
+          <input id="settingVolume" type="range" min="0" max="100" step="5" value="90" class="cf-range" />
+        </div>
+        <label class="toggle-row">
+          <div><strong>📳 触感震动反馈</strong><small>移动设备放飞与碰撞时轻震反馈</small></div>
+          <input id="settingHaptic" type="checkbox" checked />
+        </label>
+        <label class="toggle-row">
+          <div><strong>✋ 拨弦扫箭手势</strong><small>100% 视角按住滑过自动安全扫飞无遮挡箭</small></div>
+          <input id="settingStrum" type="checkbox" checked />
+        </label>
+      </div>
+      <div class="settings-section">
+        <div class="cf-label">💾 进度存档管理（跨设备备份）</div>
+        <div class="backup-actions">
+          <button type="button" class="btn-secondary btn-sm" id="btnExportSave">导出存档码</button>
+          <button type="button" class="btn-secondary btn-sm" id="btnImportSave">导入恢复</button>
+          <button type="button" class="btn-danger-ghost btn-sm" id="btnResetSave">清空重置</button>
+        </div>
       </div>
     </div>
   </div>
