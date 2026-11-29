@@ -8,7 +8,7 @@
  *  2. 微观 10 关锯齿呼吸波（每 10 关内按 1..10 节拍起伏）：
  *     - 第 1–3 关：热身适应（×0.88 ~ ×0.98）
  *     - 第 4 关  ：小考提升（×1.04）
- *     - 第 5 关  ：⚔️ 中段精英关（×1.13）
+ *     - 第 5 关  ：⚔ 中段精英关（×1.13）
  *     - 第 6 关  ：🌿 舒压呼吸关（×0.86，缓解高强度疲劳）
  *     - 第 7–9 关：稳步攀升至冲刺（×1.02 → ×1.15）
  *     - 第 10 关 ：👑 十关大关主（×1.24，压轴大造型 + 精选机关试炼）
@@ -94,7 +94,7 @@ export const REALMS = [
   { id: 4, range: '401-500', name: '碧海帆影', short: '碧海', badge: '⚓', songId: 'greensleeves', bossShape: 'anchor', chestCoins: 90, shapes: ['anchor', 'fish', 'shield', 'hourglass', 'lightning', 'rocket', 'clover', 'tree'] },
   { id: 5, range: '501-600', name: '月夜花江', short: '花江', badge: '🏮', songId: 'moonriver', bossShape: 'lantern', chestCoins: 100, shapes: ['lantern', 'moon', 'fish', 'bell', 'heart', 'butterfly', 'note', 'tree'] },
   { id: 6, range: '601-700', name: '欢歌盛典', short: '盛典', badge: '🎉', songId: 'ode', bossShape: 'trophy', chestCoins: 110, shapes: ['trophy', 'crown', 'star', 'lightning', 'rocket', 'diamond', 'shield', 'bear'] },
-  { id: 7, range: '701-800', name: '天鹅湖畔', short: '天鹅', badge: '🦢', songId: 'swanlake', bossShape: 'infinity', chestCoins: 120, shapes: ['infinity', 'butterfly', 'heart', 'moon', 'diamond', 'hourglass', 'bell', 'note'] },
+  { id: 7, range: '701-800', name: '天鹅湖畔', short: '天鹅', badge: '♪', songId: 'swanlake', bossShape: 'infinity', chestCoins: 120, shapes: ['infinity', 'butterfly', 'heart', 'moon', 'diamond', 'hourglass', 'bell', 'note'] },
   { id: 8, range: '801-900', name: '金蛇狂想', short: '狂想', badge: '⚡', songId: 'golden_snake', bossShape: 'shield', chestCoins: 140, shapes: ['lightning', 'lantern', 'shield', 'rocket', 'crown', 'trophy', 'anchor', 'fish'] },
   { id: 9, range: '901-1000', name: '神话乐殿', short: '神话', badge: '🏆', songId: 'turkish', bossShape: 'master_heart', chestCoins: 200, shapes: ['master_heart', 'crown', 'trophy', 'infinity', 'bell', 'note', 'star', 'diamond'] },
 ];
@@ -116,9 +116,9 @@ export function formatDifficultyTier(difficulty = 1.0) {
  */
 const CLASSIC_ONBOARDING = {
   2: { shapeId: 'diamond', scale: 0.78, minBlueMoves: 4, maxBlueMoves: 7, trapLayers: 2, desc: '👆 试着「顺着箭头指向」滑动手指，体验方向拨弦连扫飞出！' },
-  3: { shapeId: 'star', scale: 0.8, minBlueMoves: 5, maxBlueMoves: 8, trapLayers: 2, desc: '⚠️ 观察前方直线：点击被其他箭挡住的箭头会弹回并扣 1 颗红心' },
+  3: { shapeId: 'star', scale: 0.8, minBlueMoves: 5, maxBlueMoves: 8, trapLayers: 2, desc: '⚠ 观察前方直线：点击被其他箭挡住的箭头会弹回并扣 1 颗红心' },
   4: { shapeId: 'cat', scale: 0.84, minBlueMoves: 5, maxBlueMoves: 9, trapLayers: 3, desc: '🔦 已解锁「射线」工具：打开可一眼区分绿线(可飞)与灰线(受阻)' },
-  5: { shapeId: 'crown', scale: 0.86, minBlueMoves: 6, maxBlueMoves: 10, trapLayers: 3, desc: '⚔️ 首场小考！连续放飞 4 支以上箭头，触发【华彩和声】伴奏！' },
+  5: { shapeId: 'crown', scale: 0.86, minBlueMoves: 6, maxBlueMoves: 10, trapLayers: 3, desc: '⚔ 首场小考！连续放飞 4 支以上箭头，触发【华彩和声】伴奏！' },
   6: { shapeId: 'clover', scale: 0.82, minBlueMoves: 4, maxBlueMoves: 7, trapLayers: 2, desc: '🌿 舒压呼吸关：放松节奏，感受每关通关时的完整乐句收尾' },
   7: { shapeId: 'butterfly', scale: 0.88, minBlueMoves: 6, maxBlueMoves: 10, trapLayers: 3, desc: '✨ 蓄满音乐条共鸣能量，即可释放「共鸣齐飞」一键扫飞 3 支自由箭！' },
   8: { shapeId: 'note', scale: 0.88, minBlueMoves: 6, maxBlueMoves: 11, trapLayers: 3, desc: '🔄 走错或被卡住？善用底部「反转」与「撤回」轻松破局' },
@@ -132,7 +132,7 @@ export const WAVE_PROFILE = [
   { mul: 0.93, role: '标准', icon: '', isBoss: false, isRest: false },
   { mul: 0.98, role: '标准', icon: '', isBoss: false, isRest: false },
   { mul: 1.04, role: '进阶', icon: '', isBoss: false, isRest: false },
-  { mul: 1.13, role: '精英', icon: '⚔️', isBoss: true, isRest: false },
+  { mul: 1.13, role: '精英', icon: '⚔', isBoss: true, isRest: false },
   { mul: 0.86, role: '舒压', icon: '🌿', isBoss: false, isRest: true },
   { mul: 1.02, role: '标准', icon: '', isBoss: false, isRest: false },
   { mul: 1.08, role: '进阶', icon: '', isBoss: false, isRest: false },
@@ -213,7 +213,7 @@ export function getRealmInfo(num) {
     range: `${realmIdx * 100 + 1}-${(realmIdx + 1) * 100}`,
     name: '无尽神域',
     short: '无尽',
-    badge: '♾️',
+    badge: '∞',
   };
 }
 
@@ -353,7 +353,7 @@ function twistTagAndDesc(cfg, mode) {
   if (!cfg) return { tag: '', desc: '' };
   const parts = [];
   if (cfg.keys) parts.push('🔑金钥');
-  if (cfg.ice) parts.push('❄️冰封');
+  if (cfg.ice) parts.push('❄冰封');
   if (cfg.bombs) parts.push('💣炸弹');
   if (cfg.twins) parts.push('🔗双子');
   if (cfg.chimes) parts.push('🔔铃音');
@@ -368,7 +368,7 @@ function twistTagAndDesc(cfg, mode) {
   }
   if (parts.length === 1) {
     if (cfg.keys) return { tag: '🔑 金钥锁门', desc: '先放飞金色钥匙箭，即可自动解锁对应锁门箭！' };
-    if (cfg.ice) return { tag: '❄️ 冰封融化', desc: '每放飞 1 支箭头，冰封数字 -1，归零自动破冰！' };
+    if (cfg.ice) return { tag: '❄ 冰封融化', desc: '每放飞 1 支箭头，冰封数字 -1，归零自动破冰！' };
     if (cfg.bombs) return { tag: '💣 定时炸弹', desc: '每次操作炸弹引信 -1，务必在归零前优先放飞！' };
     if (cfg.twins) return { tag: '🔗 双子连动', desc: '两支紫色双子箭同步起飞，须两侧前方都畅通！' };
     if (cfg.chimes) return { tag: '🔔 铃音共鸣', desc: '放飞金色铃音箭，全体冰封 -2、炸弹引信 +2 并大幅充能共鸣！' };
@@ -569,7 +569,7 @@ export function buildCustomSpec(opts = {}) {
     num: seedNum,
     chapter: 1,
     pos: 0,
-    realm: { name: '自定义工坊', short: '工坊', badge: '🛠️' },
+    realm: { name: '自定义工坊', short: '工坊', badge: '🛠' },
     tierName: `自定义 · 难度 ${difficulty.toFixed(1)}`,
     difficulty,
     wave: WAVE_PROFILE[3],

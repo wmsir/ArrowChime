@@ -19,6 +19,124 @@ import { MiniGameAudioEngine } from './utils/mg-audio.js';
 const api = typeof wx !== 'undefined' ? wx : typeof tt !== 'undefined' ? tt : null;
 const STORAGE_KEY = 'arrowchime_minigame_save_v1';
 
+function cleanCanvasText(str) {
+  return String(str == null ? '' : str).replace(/[\uFE0E\uFE0F\u200D]/g, '');
+}
+
+function drawVectorHeart(ctx, cx, cy, size, filled) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  const s = size;
+  ctx.beginPath();
+  ctx.moveTo(0, s * 0.72);
+  ctx.bezierCurveTo(-s * 1.18, s * 0.06, -s * 1.12, -s * 0.88, -s * 0.48, -s * 0.88);
+  ctx.bezierCurveTo(-s * 0.16, -s * 0.88, 0, -s * 0.56, 0, -s * 0.42);
+  ctx.bezierCurveTo(0, -s * 0.56, s * 0.16, -s * 0.88, s * 0.48, -s * 0.88);
+  ctx.bezierCurveTo(s * 1.12, -s * 0.88, s * 1.18, s * 0.06, 0, s * 0.72);
+  ctx.closePath();
+  if (filled) {
+    const g = ctx.createLinearGradient(0, -s, 0, s * 0.8);
+    g.addColorStop(0, '#FF6B81');
+    g.addColorStop(1, '#E11D48');
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.lineWidth = 1.1;
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+    ctx.stroke();
+    // 晶莹高光小点
+    ctx.beginPath();
+    ctx.arc(-s * 0.36, -s * 0.38, s * 0.16, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,255,255,0.58)';
+    ctx.fill();
+  } else {
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawHeaderVectorIcon(ctx, kind, cx, cy, muted = false) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.fillStyle = '#FFFFFF';
+  ctx.lineWidth = 1.7;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  if (kind === 'home') {
+    ctx.beginPath();
+    ctx.moveTo(-6.5, 0.5);
+    ctx.lineTo(0, -5.5);
+    ctx.lineTo(6.5, 0.5);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-4.5, -0.5);
+    ctx.lineTo(-4.5, 5.2);
+    ctx.lineTo(4.5, 5.2);
+    ctx.lineTo(4.5, -0.5);
+    ctx.stroke();
+  } else if (kind === 'disc') {
+    ctx.beginPath();
+    ctx.arc(0, 0, 7.2, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, 2.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(0, 0, 4.7, -Math.PI * 0.72, -Math.PI * 0.18);
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  } else if (kind === 'palette') {
+    ctx.beginPath();
+    ctx.arc(0, 0, 7.2, 0.35, Math.PI * 1.9);
+    ctx.quadraticCurveTo(3.2, 2.4, 2.5, 5.2);
+    ctx.quadraticCurveTo(1.2, 6.8, -1.0, 6.8);
+    ctx.stroke();
+    const dots = [
+      [-3.2, -1.8],
+      [0, -3.6],
+      [3.3, -1.6],
+      [-2.2, 2.4],
+    ];
+    dots.forEach(([dx, dy]) => {
+      ctx.beginPath();
+      ctx.arc(dx, dy, 1.25, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  } else if (kind === 'sound') {
+    ctx.beginPath();
+    ctx.moveTo(-6.8, -2.6);
+    ctx.lineTo(-3.6, -2.6);
+    ctx.lineTo(0.2, -5.8);
+    ctx.lineTo(0.2, 5.8);
+    ctx.lineTo(-3.6, 2.6);
+    ctx.lineTo(-6.8, 2.6);
+    ctx.closePath();
+    ctx.fill();
+    if (muted) {
+      ctx.strokeStyle = '#FCA5A5';
+      ctx.lineWidth = 1.9;
+      ctx.beginPath();
+      ctx.moveTo(2.8, -3.2);
+      ctx.lineTo(7.4, 3.2);
+      ctx.moveTo(7.4, -3.2);
+      ctx.lineTo(2.8, 3.2);
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.arc(1.2, 0, 3.4, -Math.PI * 0.36, Math.PI * 0.36);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(1.2, 0, 6.1, -Math.PI * 0.38, Math.PI * 0.38);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
 function rrect(ctx, x, y, w, h, r) {
   const rad = Math.max(0, Math.min(r, w * 0.5, h * 0.5));
   ctx.beginPath();
@@ -58,20 +176,21 @@ class ArrowChimeMiniGame {
     this.mainCanvas.height = Math.floor(this.screenH * this.dpr);
     this.ctx = this.mainCanvas.getContext('2d');
 
+    this.audio = new MiniGameAudioEngine();
+    this.adManager = new MiniGameAdManager();
+    this.adManager.init(this.screenW, this.screenH, this.safeBottom);
+
     this.headerHeight = this.menuBottom + 44;
     this.musicBarHeight = 36;
     this.boardTop = this.headerHeight + this.musicBarHeight;
-    this.dockHeight = 56;
-    this.bannerReserve = 66;
+    this.dockHeight = 58;
+    const hasBannerAd = Boolean(this.adManager.isEnabled() && this.adManager.config.bannerUnitId);
+    this.bannerReserve = hasBannerAd ? 66 : 12;
     this.boardHeight = Math.max(240, this.screenH - this.boardTop - this.dockHeight - this.bannerReserve - this.safeBottom);
 
     this.boardCanvas = api.createCanvas();
     this.boardCtx = this.boardCanvas.getContext('2d');
     this._shareCanvas = null;
-
-    this.audio = new MiniGameAudioEngine();
-    this.adManager = new MiniGameAdManager();
-    this.adManager.init(this.screenW, this.screenH, this.safeBottom);
 
     this.screen = 'home'; // 'home' | 'play'
     this.modal = null; // null | { type: 'victory' | 'gameover' | 'rank' | 'album', data }
@@ -388,15 +507,16 @@ class ArrowChimeMiniGame {
     }
 
     if (this.toast && Date.now() < this.toast.until) {
+      const cleanToast = cleanCanvasText(this.toast.text);
       ctx.font = 'bold 13px sans-serif';
-      const tw = Math.min(W - 36, ctx.measureText(this.toast.text).width + 28);
+      const tw = Math.min(W - 36, ctx.measureText(cleanToast).width + 28);
       ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
       rrect(ctx, (W - tw) * 0.5, this.menuBottom + 10, tw, 34, 17);
       ctx.fill();
       ctx.fillStyle = '#FFFFFF';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(this.toast.text, W * 0.5, this.menuBottom + 27, tw - 16);
+      ctx.fillText(cleanToast, W * 0.5, this.menuBottom + 27, tw - 16);
     }
 
     ctx.restore();
@@ -421,7 +541,7 @@ class ArrowChimeMiniGame {
     ctx.font = 'bold 12px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(`⭐ ${snap.totalStars} · 🎵 ${snap.coins}`, 14 + Math.max(108, walletW) * 0.5, topY + h * 0.5);
+    ctx.fillText(`★ ${snap.totalStars} · ♪ ${snap.coins}`, 14 + Math.max(108, walletW) * 0.5, topY + h * 0.5);
 
     const ckW = 78;
     const ckX = Math.min(maxRight - ckW, 14 + Math.max(108, walletW) + 8);
@@ -457,7 +577,7 @@ class ArrowChimeMiniGame {
 
     const cards = [
       { label: '📅 每日挑战', sub: snap.dailyCompletedToday ? '✓ 今日已破' : '全球同题', mode: 'daily' },
-      { label: '📆 每周试炼', sub: '首通 +45🎵', mode: 'weekly' },
+      { label: '📆 每周试炼', sub: '首通 +45♪', mode: 'weekly' },
       { label: '✨ 全图清空', sub: snap.unlocks.modes.clear_all ? '解压连击' : '过2关解锁', mode: 'clear_all' },
       { label: '🧩 机关奇遇', sub: snap.unlocks.modes.twist ? '五大机关' : '过4关解锁', mode: 'twist' },
       { label: '🎼 音律乐章', sub: snap.unlocks.modes.concert ? '真节拍演奏' : '过5关解锁', mode: 'concert' },
@@ -555,14 +675,15 @@ class ArrowChimeMiniGame {
     const mid1Y = row1Y + row1H * 0.5;
 
     ctx.fillStyle = 'rgba(255,255,255,0.22)';
-    rrect(ctx, 12, row1Y, 52, row1H, row1H * 0.5);
+    rrect(ctx, 12, row1Y, 58, row1H, row1H * 0.5);
     ctx.fill();
+    drawHeaderVectorIcon(ctx, 'home', 26, mid1Y);
     ctx.fillStyle = '#FFFFFF';
     ctx.font = 'bold 12px sans-serif';
-    ctx.textAlign = 'center';
+    ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText('🏠首页', 38, mid1Y);
-    this._addBtn(12, row1Y, 52, row1H, () => {
+    ctx.fillText('首页', 37, mid1Y);
+    this._addBtn(12, row1Y, 58, row1H, () => {
       this.audio.stopRecital();
       this.screen = 'home';
       this.modal = null;
@@ -570,54 +691,64 @@ class ArrowChimeMiniGame {
     });
 
     const iconBtns = [
-      { txt: snap.muted ? '🔇' : '🔊', fn: () => this.engine.toggleMute() },
-      { txt: '🎨', fn: () => this.engine.cycleTheme() },
-      { txt: '💿', fn: () => { this.modal = { type: 'album', data: {} }; } },
+      { kind: 'sound', fn: () => this.engine.toggleMute() },
+      { kind: 'palette', fn: () => this.engine.cycleTheme() },
+      { kind: 'disc', fn: () => { this.modal = { type: 'album', data: {} }; } },
     ];
     let rightCursor = this.menuLeft - 8;
     iconBtns.forEach((ib) => {
       rightCursor -= row1H + 4;
-      ctx.fillStyle = 'rgba(255,255,255,0.2)';
+      ctx.fillStyle = 'rgba(255,255,255,0.22)';
       rrect(ctx, rightCursor, row1Y, row1H, row1H, row1H * 0.5);
       ctx.fill();
-      ctx.fillStyle = '#FFFFFF';
-      ctx.font = '14px sans-serif';
-      ctx.fillText(ib.txt, rightCursor + row1H * 0.5, mid1Y);
+      drawHeaderVectorIcon(ctx, ib.kind, rightCursor + row1H * 0.5, mid1Y, Boolean(snap.muted));
       this._addBtn(rightCursor, row1Y, row1H, row1H, ib.fn);
     });
 
     ctx.textAlign = 'left';
     ctx.fillStyle = '#FFFFFF';
     ctx.font = 'bold 15px sans-serif';
-    const titleStr = snap.isShareChallenge
-      ? '⚔️ 好友同题挑战'
-      : snap.mode === 'daily' || snap.mode === 'weekly' || snap.mode === 'rush'
-        ? snap.spec.name
-        : `第${snap.spec.num}关 · ${snap.spec.name}`;
-    ctx.fillText(titleStr, 72, mid1Y, Math.max(80, rightCursor - 78));
+    const titleStr = cleanCanvasText(
+      snap.isShareChallenge
+        ? '★ 好友同题挑战'
+        : snap.mode === 'daily' || snap.mode === 'weekly' || snap.mode === 'rush'
+          ? snap.spec.name
+          : `第${snap.spec.num}关 · ${snap.spec.name}`
+    );
+    ctx.fillText(titleStr, 78, mid1Y, Math.max(76, rightCursor - 84));
 
-    // 第 2 行：档位 + 步数/限时倒计时/连击 + 红心
+    // 第 2 行：档位 + 步数/限时倒计时/音符币 + 连击 + 矢量高清红心（彻底消除安卓 ❤□ 方框！）
     const row2Y = this.menuBottom + 20;
     ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
     ctx.fillStyle = 'rgba(255,255,255,0.92)';
     ctx.font = '12px sans-serif';
-    const leftMeta =
-      snap.mode === 'rush'
-        ? `⏰ ${Math.max(0, this.engine.rushTimeLeft).toFixed(1)}秒 · 积分 ${snap.rushScore}`
-        : `${snap.diffTier?.label || '入门 ★'} · 步数 ${snap.moves}/${snap.parMoves} · 🎵${snap.coins}`;
-    ctx.fillText(leftMeta, 14, row2Y);
+    if (snap.mode === 'rush') {
+      ctx.fillText(`⏰ ${Math.max(0, this.engine.rushTimeLeft).toFixed(1)}秒 · 积分 ${snap.rushScore}`, 14, row2Y);
+    } else {
+      const baseMeta = `${snap.diffTier?.label || '入门 ★'} · 步数 ${snap.moves}/${snap.parMoves} · `;
+      ctx.fillText(baseMeta, 14, row2Y);
+      const coinX = 14 + ctx.measureText(baseMeta).width;
+      ctx.fillStyle = '#FEF08A';
+      ctx.font = 'bold 12px sans-serif';
+      ctx.fillText(`♪ ${snap.coins}`, coinX, row2Y);
+    }
 
     if (snap.combo >= 3) {
       ctx.fillStyle = '#FEF08A';
       ctx.font = 'bold 12px sans-serif';
       ctx.textAlign = 'right';
-      ctx.fillText(`🔥×${snap.combo}`, W - 78, row2Y);
+      ctx.fillText(`🔥×${snap.combo}`, W - 82, row2Y);
     }
 
-    ctx.textAlign = 'right';
-    ctx.font = '14px sans-serif';
-    const heartStr = '❤️'.repeat(snap.lives) + '🤍'.repeat(Math.max(0, 3 - snap.lives));
-    ctx.fillText(heartStr, W - 14, row2Y);
+    // 3 颗矢量高清红心（右对齐，间隔均匀，零 Emoji 兼容问题）
+    const totalHearts = 3;
+    const heartGap = 21;
+    const heartRightCx = W - 20;
+    for (let i = 0; i < totalHearts; i++) {
+      const hx = heartRightCx - (totalHearts - 1 - i) * heartGap;
+      drawVectorHeart(ctx, hx, row2Y + 0.5, 8.2, i < snap.lives);
+    }
 
     // 音乐律动条 + 共鸣齐飞按钮
     const barY = this.headerHeight + 4;
@@ -658,7 +789,7 @@ class ArrowChimeMiniGame {
     // 棋盘离屏合成
     ctx.drawImage(this.boardCanvas, 0, this.boardTop, W, this.boardHeight);
 
-    // 放大或平移时浮现「⌖ 居中」按钮
+    // 放大或平移时浮现「◎ 居中」按钮
     if (snap.isPannedOrZoomed) {
       const rcX = W - 74;
       const rcY = this.boardTop + 8;
@@ -668,17 +799,18 @@ class ArrowChimeMiniGame {
       ctx.fillStyle = '#FFFFFF';
       ctx.font = 'bold 11px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('⌖ 居中', rcX + 31, rcY + 13);
+      ctx.fillText('◎ 居中', rcX + 31, rcY + 13);
       this._addBtn(rcX, rcY, 62, 26, () => this.engine.resetCamera());
     }
 
     // 棋盘底部轻盈引导/机关/反转提示条
     let subText = '';
-    if (snap.toolMode === 'reverse') subText = '🔄 反转模式：点击任意箭头翻转首尾（自动防死锁）';
+    if (snap.toolMode === 'reverse') subText = '反转模式：点击任意箭头翻转首尾（自动防死锁）';
     else if (snap.isOnboarding) subText = '👆 点击前方无遮挡的黑色箭头飞出，解救中央蓝箭！';
-    else if (snap.bonusClearing) subText = '✨ 蓝箭已脱困！全向自由拨弦清场领 +15🎵！';
+    else if (snap.bonusClearing) subText = '✨ 蓝箭已脱困！全向自由拨弦清场领 +15♪！';
     else if (snap.spec && snap.spec.desc) subText = snap.spec.desc;
     if (subText) {
+      subText = cleanCanvasText(subText);
       const sy = this.boardTop + this.boardHeight - 28;
       ctx.fillStyle = snap.toolMode === 'reverse' ? 'rgba(124, 58, 237, 0.9)' : theme.isDark ? 'rgba(30, 41, 59, 0.88)' : 'rgba(248, 250, 252, 0.92)';
       rrect(ctx, 14, sy, W - 28, 24, 12);
@@ -690,30 +822,80 @@ class ArrowChimeMiniGame {
       ctx.fillText(subText, W * 0.5, sy + 12, W - 44);
     }
 
-    // 底部 6 键触控工具栏（带激活态与禁用态高亮）
+    // 底部 6 键双行高清工具栏（零模糊 Emoji、零 FE0F 方框、全机型高对比直观易懂！）
     const dockY = this.boardTop + this.boardHeight + 6;
     const tools = [
-      { lbl: `💡${snap.isFreeOnboardingHints ? '∞' : snap.remainingHints}`, active: false, disabled: false, fn: () => this._onHintTap() },
-      { lbl: snap.showSightlines ? '🔦开' : '🔦射线', active: snap.showSightlines, disabled: false, fn: () => this.engine.toggleSightlines() },
-      { lbl: `🔄${snap.reverseCharges}`, active: snap.toolMode === 'reverse', disabled: false, fn: () => this._onReverseTap() },
-      { lbl: `⏪${snap.undoCharges}`, active: false, disabled: !snap.canUndo, fn: () => this.engine.undo() },
-      { lbl: `🔍${snap.zoomPercent}%`, active: snap.zoomPercent > 102, disabled: false, fn: () => this.engine.cycleZoom() },
-      { lbl: '↩️重来', active: false, disabled: false, fn: () => this._restartCurrentLevel() },
+      {
+        val: snap.isFreeOnboardingHints ? '∞' : String(snap.remainingHints),
+        name: '提示',
+        color: '#2563EB',
+        active: false,
+        disabled: false,
+        fn: () => this._onHintTap(),
+      },
+      {
+        val: snap.showSightlines ? 'ON' : '◎',
+        name: '射线',
+        color: '#0284C7',
+        active: snap.showSightlines,
+        disabled: false,
+        fn: () => this.engine.toggleSightlines(),
+      },
+      {
+        val: String(snap.reverseCharges),
+        name: '反转',
+        color: '#7C3AED',
+        active: snap.toolMode === 'reverse',
+        disabled: false,
+        fn: () => this._onReverseTap(),
+      },
+      {
+        val: String(snap.undoCharges),
+        name: '撤回',
+        color: '#475569',
+        active: false,
+        disabled: !snap.canUndo,
+        fn: () => this.engine.undo(),
+      },
+      {
+        val: `${snap.zoomPercent}%`,
+        name: '缩放',
+        color: '#0F766E',
+        active: snap.zoomPercent > 102,
+        disabled: false,
+        fn: () => this.engine.cycleZoom(),
+      },
+      {
+        val: '↻',
+        name: '重来',
+        color: '#DC2626',
+        active: false,
+        disabled: false,
+        fn: () => this._restartCurrentLevel(),
+      },
     ];
     const bw = (W - 24 - (tools.length - 1) * 5) / tools.length;
     tools.forEach((tb, idx) => {
       const bx = 12 + idx * (bw + 5);
-      ctx.fillStyle = tb.active ? '#2563EB' : theme.isDark ? '#1E293B' : '#F1F5F9';
-      ctx.globalAlpha = tb.disabled ? 0.45 : 1;
-      rrect(ctx, bx, dockY, bw, 44, 11);
+      ctx.fillStyle = tb.active ? '#2563EB' : theme.isDark ? '#1E293B' : '#FFFFFF';
+      ctx.globalAlpha = tb.disabled ? 0.42 : 1;
+      rrect(ctx, bx, dockY, bw, 46, 12);
       ctx.fill();
-      ctx.fillStyle = tb.active ? '#FFFFFF' : theme.isDark ? '#F8FAFC' : '#1E293B';
-      ctx.font = 'bold 11px sans-serif';
+      ctx.strokeStyle = tb.active ? '#2563EB' : theme.isDark ? 'rgba(255,255,255,0.1)' : 'rgba(15,23,42,0.09)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(tb.lbl, bx + bw * 0.5, dockY + 22);
+      ctx.fillStyle = tb.active ? '#FFFFFF' : theme.isDark ? '#93C5FD' : tb.color;
+      ctx.font = tb.val.length >= 4 ? 'bold 11px sans-serif' : 'bold 14px sans-serif';
+      ctx.fillText(tb.val, bx + bw * 0.5, dockY + 16);
+
+      ctx.fillStyle = tb.active ? 'rgba(255,255,255,0.92)' : theme.isDark ? '#CBD5E1' : '#334155';
+      ctx.font = 'bold 10px sans-serif';
+      ctx.fillText(tb.name, bx + bw * 0.5, dockY + 34);
       ctx.globalAlpha = 1;
-      if (!tb.disabled) this._addBtn(bx, dockY, bw, 44, tb.fn);
+      if (!tb.disabled) this._addBtn(bx, dockY, bw, 46, tb.fn);
     });
   }
 
@@ -833,17 +1015,17 @@ class ArrowChimeMiniGame {
       ctx.font = 'bold 17px sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(`💿 唱片馆（🎵 ${snap.coins}）`, mx + 18, my + 26);
+      ctx.fillText(`💿 唱片馆（♪ ${snap.coins}）`, mx + 18, my + 26);
 
-      const cbX = mx + mw - 114;
+      const cbX = mx + mw - 102;
       ctx.fillStyle = snap.settings?.colorblindMode ? '#0284C7' : '#E2E8F0';
-      rrect(ctx, cbX, my + 13, 98, 26, 13);
+      rrect(ctx, cbX, my + 13, 86, 26, 13);
       ctx.fill();
       ctx.fillStyle = snap.settings?.colorblindMode ? '#FFFFFF' : '#334155';
       ctx.font = 'bold 11px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(snap.settings?.colorblindMode ? '👁️ 色弱:开' : '👁️ 色弱:关', cbX + 49, my + 26);
-      this._addBtn(cbX, my + 13, 98, 26, () => {
+      ctx.fillText(snap.settings?.colorblindMode ? '◉ 色弱:开' : '○ 色弱:关', cbX + 43, my + 26);
+      this._addBtn(cbX, my + 13, 86, 26, () => {
         this.engine.setColorblindMode(!snap.settings?.colorblindMode);
       });
 
@@ -885,7 +1067,7 @@ class ArrowChimeMiniGame {
           ctx.textAlign = 'right';
           ctx.fillStyle = unlocked ? '#2563EB' : '#D97706';
           ctx.font = 'bold 12px sans-serif';
-          ctx.fillText(active ? '使用中' : unlocked ? '装备' : `🔒 🎵${tb.coins}`, mx + mw - 26, sy + 19);
+          ctx.fillText(active ? '使用中' : unlocked ? '装备' : `🔒 ♪${tb.coins}`, mx + mw - 26, sy + 19);
           this._addBtn(mx + 16, sy, mw - 32, 38, () => {
             if (!unlocked) {
               this.engine.unlockTimbre(tb.id);
@@ -910,7 +1092,7 @@ class ArrowChimeMiniGame {
           ctx.fillText(`${unlocked ? '💿' : '🔒'} ${song.name}`, mx + 26, sy + 19, mw - 120);
           ctx.textAlign = 'right';
           ctx.fillStyle = unlocked ? '#2563EB' : '#D97706';
-          ctx.fillText(active ? '演奏中' : unlocked ? '选用' : `🎵${rule.coins}`, mx + mw - 26, sy + 19);
+          ctx.fillText(active ? '演奏中' : unlocked ? '选用' : `♪${rule.coins}`, mx + mw - 26, sy + 19);
           this._addBtn(mx + 16, sy, mw - 32, 38, () => {
             if (!unlocked) {
               const res = this.engine.unlockSong(song.id);
@@ -949,10 +1131,10 @@ class ArrowChimeMiniGame {
       ctx.fillStyle = '#D97706';
       ctx.font = 'bold 13px sans-serif';
       const coinShow = this._victoryDoubleClaimed ? (d.coinsEarned || 0) * 2 : d.coinsEarned || 0;
-      ctx.fillText(`+${coinShow} 🎵 音符币 · ${d.moves}步 / 最优${d.parMoves}步`, W * 0.5, my + 102);
+      ctx.fillText(`+${coinShow} ♪ 音符币 · ${d.moves}步 / 最优${d.parMoves}步`, W * 0.5, my + 102);
       ctx.fillStyle = '#64748B';
       ctx.font = '12px sans-serif';
-      ctx.fillText(d.starHint || '', W * 0.5, my + 128, mw - 28);
+      ctx.fillText(cleanCanvasText(d.starHint || ''), W * 0.5, my + 128, mw - 28);
 
       // 主按钮：下一关（正确处理 daily / weekly / isShareChallenge！）
       ctx.fillStyle = '#2563EB';
@@ -960,7 +1142,7 @@ class ArrowChimeMiniGame {
       ctx.fill();
       ctx.fillStyle = '#FFFFFF';
       ctx.font = 'bold 16px sans-serif';
-      ctx.fillText(d.nextLabel || '下一关 →', W * 0.5, my + 175);
+      ctx.fillText(cleanCanvasText(d.nextLabel || '下一关 →'), W * 0.5, my + 175);
       this._addBtn(mx + 22, my + 152, mw - 44, 46, () => {
         this.audio.stopRecital();
         const curMode = this.engine.mode;
@@ -994,7 +1176,7 @@ class ArrowChimeMiniGame {
       rrect(ctx, mx + 32 + half, my + 208, half, 40, 12);
       ctx.fill();
       ctx.fillStyle = '#1D4ED8';
-      ctx.fillText('🖼️ 战绩分享', mx + 32 + half * 1.5, my + 228);
+      ctx.fillText('📤 战绩分享', mx + 32 + half * 1.5, my + 228);
       this._addBtn(mx + 32 + half, my + 208, half, 40, () => {
         api.shareAppMessage && api.shareAppMessage(this._buildDynamicSharePayload(d));
       });
@@ -1025,18 +1207,20 @@ class ArrowChimeMiniGame {
       ctx.fillStyle = '#64748B';
       ctx.font = '13px sans-serif';
       ctx.fillText(
-        isTimeout ? `本局总分 ${d.rushScore || 0}（最高 ${d.bestRush || 0} 关）` : '观看赞助短片即可续命 +1 ❤️ 并保留当前棋盘',
+        isTimeout ? `本局总分 ${d.rushScore || 0}（最高 ${d.bestRush || 0} 关）` : '观看赞助短片即可续命 +1 心并保留当前棋盘',
         W * 0.5,
-        my + 106
+        my + 106,
+        mw - 32
       );
 
       if (d.canRevive) {
         ctx.fillStyle = '#2563EB';
         rrect(ctx, mx + 24, my + 150, mw - 48, 46, 14);
         ctx.fill();
+        drawVectorHeart(ctx, W * 0.5 - 66, my + 173, 7.5, true);
         ctx.fillStyle = '#FFFFFF';
         ctx.font = 'bold 15px sans-serif';
-        ctx.fillText('❤️ 续命复活 (+1心)', W * 0.5, my + 173);
+        ctx.fillText('续命复活 (+1心)', W * 0.5 + 8, my + 173);
         this._addBtn(mx + 24, my + 150, mw - 48, 46, () => {
           this.adManager.showRewardedVideo().then((r) => {
             if (r.rewarded) {

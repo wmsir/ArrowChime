@@ -411,6 +411,17 @@ assert(
   mgGameSrc.includes('age_rating') && mgGameSrc.includes('适龄提示') && mgGameSrc.includes('抵制不良游戏'),
   'apps/minigame/game.js must display CADPA 8+ age rating badge & health notice on Home screen'
 );
+assert(
+  mgGameSrc.includes('drawVectorHeart') && !/[\uFE0E\uFE0F\u200D]/.test(mgGameSrc),
+  'apps/minigame/game.js must use vector hearts and contain zero U+FE0F/U+200D variation selectors (prevents Android Canvas tofu boxes)'
+);
+for (const coreMod of fs.readdirSync(path.join(root, 'packages/core')).filter((f) => f.endsWith('.js'))) {
+  const src = fs.readFileSync(path.join(root, 'packages/core', coreMod), 'utf8');
+  assert(
+    !/[\uFE0E\uFE0F\u200D]/.test(src),
+    `packages/core/${coreMod} must not contain U+FE0F/U+200D variation selectors (breaks Android Canvas 2D)`
+  );
+}
 const listingJson = JSON.parse(
   fs.readFileSync(path.join(root, 'apps/minigame/upload-materials/listing-info.json'), 'utf8')
 );

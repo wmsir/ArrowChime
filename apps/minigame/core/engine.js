@@ -6,9 +6,9 @@
  *  - ✋ 拨弦扫箭 (sweepAtLocal)：100% 视角下滑动经过无遮挡箭头如拨古筝般连片扫飞，永不误触受阻箭！
  *  - ✨ 和弦共鸣齐飞 (triggerChordBurst)：连击与铃音箭充能满 100%，一键同时扫飞 3 支自由箭并奏响华彩和弦！
  *  - ⏪ 撤回一步 (undo)：每关 2 次战术撤回（还原棋盘状态，保留公平红心机制）
- *  - 🛡️ 防死锁安全反转：反转前自动执行 DAG 可解性验证，杜绝反转卡死
+ *  - 🛡 防死锁安全反转：反转前自动执行 DAG 可解性验证，杜绝反转卡死
  *  - 🔔 第 5 种原创机关「铃音箭」：放飞时全体冰封 -2、炸弹引信 +2、共鸣充能 +25%
- *  - 🎼 第 6 模式「音律乐章」+ 🛠️「自定义工坊试炼」+ 通关演奏回放数据
+ *  - 🎼 第 6 模式「音律乐章」+ 🛠「自定义工坊试炼」+ 通关演奏回放数据
  *  - 🏆 12 项生涯成就勋章、每日打卡连签、分模式断点续关记忆
  */
 
@@ -758,7 +758,7 @@ export class ArrowChimeEngine {
     if (isShareChallenge) {
       const fm = options.challengeMeta?.friendMoves;
       this.ui.onToast?.(
-        fm ? `⚔️ 好友同题挑战！目标击败 ${fm} 步纪录（不影响你的主线进度）` : '⚔️ 好友同题挑战已开启（不影响你的主线进度）！',
+        fm ? `⚔ 好友同题挑战！目标击败 ${fm} 步纪录（不影响你的主线进度）` : '⚔ 好友同题挑战已开启（不影响你的主线进度）！',
         2600
       );
     } else if (mode === 'classic' || mode === 'clear_all' || mode === 'twist') {
@@ -1041,7 +1041,7 @@ export class ArrowChimeEngine {
       this.audio.playIceCrack?.(false);
       this.haptic.light?.();
       const mid = arrow.cells[Math.floor(arrow.cells.length / 2)];
-      this.spawnFloatText(mid[0], mid[1], `❄️ 还需 ${arrow.iceCount} 步破冰`, '#0284C7');
+      this.spawnFloatText(mid[0], mid[1], `❄ 还需 ${arrow.iceCount} 步破冰`, '#0284C7');
     } else if (check.reason === 'locked') {
       arrow.flashTimer = 0.28;
       arrow.flashColor = '#F59E0B';
@@ -1079,7 +1079,7 @@ export class ArrowChimeEngine {
       this.spawnFloatText(
         hx,
         hy,
-        validation.reason === 'self_block' ? '⚠️ 反转会撞自身' : '⚠️ 反转将死锁 · 已保护',
+        validation.reason === 'self_block' ? '⚠ 反转会撞自身' : '⚠ 反转将死锁 · 已保护',
         '#DC2626'
       );
       return;
@@ -1302,7 +1302,7 @@ export class ArrowChimeEngine {
         if (rem.iceCount === 0) {
           anyIceMelted = true;
           this.spawnRing(mid[0], mid[1], '#0EA5E9', 1.15);
-          this.spawnFloatText(mid[0], mid[1], '❄️ 破冰!', '#0284C7');
+          this.spawnFloatText(mid[0], mid[1], '❄ 破冰!', '#0284C7');
         } else {
           anyIceCracked = true;
         }
@@ -1504,7 +1504,7 @@ export class ArrowChimeEngine {
     this.spawnFloatText(
       impactPt[0],
       impactPt[1],
-      meta.isTwinPartner ? '🔗 伙伴受阻 -1❤️' : '前方受阻 -1❤️',
+      meta.isTwinPartner ? '🔗 伙伴受阻 -1❤' : '前方受阻 -1❤',
       '#DC2626'
     );
     this.deductHeart();
@@ -1517,7 +1517,7 @@ export class ArrowChimeEngine {
     bombArrow.bombFuse = 5;
     this.spawnRing(mid[0], mid[1], '#EF4444', 2.0);
     this.spawnSparks(mid[0], mid[1], '#F97316', 18);
-    this.spawnFloatText(mid[0], mid[1], '💥 引信引爆 -1❤️', '#DC2626');
+    this.spawnFloatText(mid[0], mid[1], '💥 引信引爆 -1❤', '#DC2626');
     this.renderer.triggerShake(7, 0.3);
     this.audio.playBombExplode?.();
     this.haptic.heavy?.();
@@ -1630,7 +1630,7 @@ export class ArrowChimeEngine {
     s.victorySettled = true;
 
     let stars = 3;
-    let starHint = '❤️ 满血完美通关';
+    let starHint = '❤ 满血完美通关';
     if (s.lives === 2) {
       stars = 2;
       starHint = '扣除 1 颗红心（满血通关可得 ★★★）';
@@ -1641,7 +1641,7 @@ export class ArrowChimeEngine {
       stars = 2;
       starHint = `满血但步数偏多（≤ ${Math.floor(s.parMoves * 2.2)} 步可得 ★★★）`;
     } else if (reason === 'blue_freed' && s.moves <= s.parMoves) {
-      starHint = '❤️ 满血 + 🎯 最优步数 · 完美 ★★★！';
+      starHint = '❤ 满血 + 🎯 最优步数 · 完美 ★★★！';
     }
 
     // 音律乐章精准节拍评级（按 PERFECT / GOOD 真实命中率评定）
@@ -1753,10 +1753,10 @@ export class ArrowChimeEngine {
     const pkText =
       s.isShareChallenge && friendMoves
         ? s.moves < friendMoves
-          ? `⚔️ 同题 PK 获胜！你用 ${s.moves} 步击败了好友的 ${friendMoves} 步！`
+          ? `⚔ 同题 PK 获胜！你用 ${s.moves} 步击败了好友的 ${friendMoves} 步！`
           : s.moves === friendMoves
-            ? `⚔️ 同题 PK 打平！与好友同为 ${s.moves} 步！`
-            : `⚔️ 同题挑战完成！本次 ${s.moves} 步（好友纪录 ${friendMoves} 步）`
+            ? `⚔ 同题 PK 打平！与好友同为 ${s.moves} 步！`
+            : `⚔ 同题挑战完成！本次 ${s.moves} 步（好友纪录 ${friendMoves} 步）`
         : null;
 
     this._schedule(() => {
@@ -1921,7 +1921,7 @@ export class ArrowChimeEngine {
   resetCamera() {
     this.renderer.animateCameraTo(1, 0, 0);
     this.emitHud();
-    this.ui.onToast?.('⌖ 视角已居中重置');
+    this.ui.onToast?.('◎ 视角已居中重置');
   }
 
   setZoom(val) {
@@ -2081,7 +2081,7 @@ export class ArrowChimeEngine {
     this.state.lives = 1;
     this.state.status = 'playing';
     this.emitHud();
-    this.ui.onToast?.('❤️ 已续命复活（+1 颗红心）！祝你一举通关！');
+    this.ui.onToast?.('❤ 已续命复活（+1 颗红心）！祝你一举通关！');
   }
 
   grantExtraReverse(count = 1) {

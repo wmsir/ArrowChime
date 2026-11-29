@@ -1179,10 +1179,11 @@ export class BoardRenderer {
         ctx.globalAlpha = t < 0.65 ? 0.98 : (1 - t) / 0.35;
         ctx.lineJoin = 'round';
         ctx.lineWidth = 4;
+        const safeText = String(fx.text || '').replace(/[\uFE0E\uFE0F\u200D]/g, '');
         ctx.strokeStyle = theme.isDark ? 'rgba(15, 23, 42, 0.92)' : 'rgba(255, 255, 255, 0.92)';
-        ctx.strokeText(fx.text, clampedX, drawY);
+        ctx.strokeText(safeText, clampedX, drawY);
         ctx.fillStyle = theme.isDark ? DARK_TEXT_REMAP[fx.color] || fx.color : fx.color;
-        ctx.fillText(fx.text, clampedX, drawY);
+        ctx.fillText(safeText, clampedX, drawY);
       }
 
       ctx.restore();
