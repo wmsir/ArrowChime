@@ -91,7 +91,14 @@ Page({
 
   onLoad(query = {}) {
     const sys = wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync();
-    this.setData({ statusBarHeight: sys.statusBarHeight || 24 });
+    let topPad = (sys.statusBarHeight || 24) + 6;
+    try {
+      if (typeof wx.getMenuButtonBoundingClientRect === 'function') {
+        const cap = wx.getMenuButtonBoundingClientRect();
+        if (cap && cap.bottom > 0) topPad = cap.bottom + 6;
+      }
+    } catch {}
+    this.setData({ statusBarHeight: topPad });
 
     const validModes = ['classic', 'clear_all', 'twist', 'concert', 'daily', 'weekly', 'rush'];
     this._initMode = validModes.includes(query.mode) ? query.mode : 'classic';
@@ -236,18 +243,21 @@ Page({
   },
 
   _applyHud(snap) {
+    const tierLbl = snap.diffTier ? snap.diffTier.label : `难度 ${snap.spec.difficulty.toFixed(1)}`;
     let levelMetaText;
     if (snap.mode === 'daily') {
-      levelMetaText = `📅 ${snap.spec.name} · 难度 ${snap.spec.difficulty.toFixed(1)}`;
+      levelMetaText = `📅 ${snap.spec.name} · ${tierLbl}`;
+    } else if (snap.mode === 'weekly') {
+      levelMetaText = `📆 ${snap.spec.name} · ${tierLbl}`;
     } else if (snap.mode === 'rush') {
       levelMetaText = `⚡ ${snap.spec.name} · 积分 ${snap.rushScore}`;
     } else if (snap.mode === 'concert') {
       levelMetaText = `🎼 第 ${snap.spec.num} 乐章 · ${snap.spec.name}`;
     } else if (snap.mode === 'twist') {
-      levelMetaText = `第 ${snap.spec.num} 关 · ${snap.spec.name} · 难度 ${snap.spec.difficulty.toFixed(1)}`;
+      levelMetaText = `第 ${snap.spec.num} 关 · ${snap.spec.name} · ${tierLbl}`;
     } else {
       const nLbl = snap.spec.num <= CAMPAIGN_LEVEL_COUNT ? `第 ${snap.spec.num} 关` : `无尽第 ${snap.spec.num} 关`;
-      levelMetaText = `${nLbl} · ${snap.spec.name} · 难度 ${snap.spec.difficulty.toFixed(1)}`;
+      levelMetaText = `${nLbl} · ${snap.spec.name} · ${tierLbl}`;
     }
 
     const statsMetaText =
@@ -468,6 +478,19 @@ Page({
     this.audio.stopRecital();
     this.setData({ victoryData: null });
     this.engine.startLevel(this.engine.mode, this.engine.levelIdx);
+  },
+  onDoubleCoins() {
+    if (this.adManager?.hasRewardedAd()) {
+      this._openAdPrompt({
+        scene: 'double_coins',
+        icon: '🎵',
+        title: '清音礼遇 · 双倍领取音符币',
+        desc: '观看一段简短赞助视频，即可将本关通关音符币奖励翻倍领取！',
+        rewardTag: '本关奖励 ×2 🎵',
+      });
+      return;
+    }
+    this.engine.claimDoubleVictoryCoins();
   },
   onRevive() {
     if (this.adManager?.hasRewardedAd()) {

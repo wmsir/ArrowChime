@@ -4,6 +4,8 @@
  *  2. 自动降级：若旧版微信不支持 WebAudioContext，则使用纯 JS 实时编码 16-bit PCM WAV 并通过 InnerAudioContext 池播放
  */
 
+const api = typeof wx !== 'undefined' ? wx : typeof tt !== 'undefined' ? tt : null;
+
 function encodeSineWavBase64(freqHz, durationSec = 0.24, sampleRate = 16000) {
   const numSamples = Math.floor(sampleRate * durationSec);
   const dataSize = numSamples * 2;
@@ -38,7 +40,7 @@ function encodeSineWavBase64(freqHz, durationSec = 0.24, sampleRate = 16000) {
     const sample = Math.max(-1, Math.min(1, wave * attack * decay * 0.55));
     view.setInt16(44 + i * 2, Math.floor(sample * 32767), true);
   }
-  return wx.arrayBufferToBase64(buf);
+  return api && typeof api.arrayBufferToBase64 === 'function' ? api.arrayBufferToBase64(buf) : '';
 }
 
 export class MiniGameAudioEngine {
@@ -46,11 +48,16 @@ export class MiniGameAudioEngine {
     this.ctx = null;
     this.muted = false;
     this.volume = 0.9;
-    this.useWebAudio = typeof wx !== 'undefined' && typeof wx.createWebAudioContext === 'function';
+    this.useWebAudio = Boolean(api && typeof api.createWebAudioContext === 'function');
     this.wavCache = new Map();
     this.innerPool = [];
     this.poolCursor = 0;
     this._recitalTimers = [];
+  }
+
+  /** iOS 微信小游戏须在首次触摸回调内激活 WebAudioContext */
+  unlock() {
+    this._ensureCtx();
   }
 
   setVolume(vol) {
@@ -63,36 +70,40 @@ export class MiniGameAudioEngine {
   }
 
   _ensureCtx() {
-    if (this.muted || !this.useWebAudio) return null;
+    if (this.muted || !this.useWebAudio || !api) return null;
     if (!this.ctx) {
       try {
-        this.ctx = wx.createWebAudioContext();
+        this.ctx = api.createWebAudioContext();
       } catch {
         this.useWebAudio = false;
         return null;
       }
     }
     if (this.ctx && this.ctx.state === 'suspended' && typeof this.ctx.resume === 'function') {
-      this.ctx.resume();
+      try {
+        this.ctx.resume();
+      } catch {}
     }
     return this.ctx;
   }
 
   _playFallbackTone(freqHz, durationSec = 0.22) {
-    if (this.muted || typeof wx === 'undefined' || !wx.getFileSystemManager) return;
+    if (this.muted || !api || typeof api.getFileSystemManager !== 'function') return;
     try {
       const key = `${Math.round(freqHz)}_${Math.round(durationSec * 100)}`;
       let filePath = this.wavCache.get(key);
       if (!filePath) {
-        const fs = wx.getFileSystemManager();
-        filePath = `${wx.env.USER_DATA_PATH}/ac_${key}.wav`;
+        const fs = api.getFileSystemManager();
+        filePath = `${api.env.USER_DATA_PATH}/ac_${key}.wav`;
         const b64 = encodeSineWavBase64(freqHz, durationSec);
+        if (!b64) return;
         fs.writeFileSync(filePath, b64, 'base64');
         this.wavCache.set(key, filePath);
       }
-      if (this.innerPool.length < 4) {
-        this.innerPool.push(wx.createInnerAudioContext({ useWebAudioImplement: false }));
+      if (this.innerPool.length < 4 && typeof api.createInnerAudioContext === 'function') {
+        this.innerPool.push(api.createInnerAudioContext({ useWebAudioImplement: false }));
       }
+      if (this.innerPool.length === 0) return;
       const player = this.innerPool[this.poolCursor % this.innerPool.length];
       this.poolCursor++;
       player.stop();

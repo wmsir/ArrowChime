@@ -1,13 +1,16 @@
 /**
  * 《箭弦清音 · ArrowChime》微信小游戏纯 Canvas 官方主入口（compileType: "game"）
- *  - 100% 共享 packages/core/ 核心引擎（方向拨弦、平滑 1-20 教学曲线、十二名曲、六大机关、动态 5:4 战绩分享图、埋点）
- *  - 完整适配微信小游戏 & 抖音小游戏 API：启动参数同题挑战 PK、动态分享卡片、好友排行榜云托管、激励视频/Banner/插屏频控！
+ * 已针对微信开发者工具 2.01 / iPhone 灵动岛胶囊 / 安卓真机全面适配：
+ *  - 自动读取 wx.getMenuButtonBoundingClientRect() 避开微信右上角胶囊（绝不遮挡任何按钮！）
+ *  - 100% 共享 packages/core/ 核心引擎（方向拨弦、平滑 1-20 教学曲线、十二名曲、六大机关、色弱纹理、埋点）
+ *  - 完整支持单指点按 / 方向拨弦 / 双指捏合缩放 / 放大拖拽平移 / 居中复位 / 共鸣齐飞 / 通关乐句收尾与回放
+ *  - 完整支持好友同题挑战分享直达、复用离屏 Canvas 动态生成 5:4 战绩图、好友排行榜开放数据域与流量主广告频控
  */
 
 import { THEMES } from './core/canvas-renderer.js';
-import { ArrowChimeEngine, THEME_ORDER } from './core/engine.js';
-import { formatDifficultyTier, getLevelSpec, MODE_INFO } from './core/levels.js';
-import { ENSEMBLE_LABELS } from './core/melodies.js';
+import { ArrowChimeEngine } from './core/engine.js';
+import { formatDifficultyTier, getLevelSpec } from './core/levels.js';
+import { ENSEMBLE_LABELS, SONG_UNLOCK_RULES, SONGS } from './core/melodies.js';
 import { drawShareCard } from './core/share-card.js';
 import { APP_VERSION } from './core/version.js';
 import { MiniGameAdManager } from './utils/mg-ad.js';
@@ -38,27 +41,56 @@ class ArrowChimeMiniGame {
     this.safeTop = (sys.safeArea && sys.safeArea.top) || sys.statusBarHeight || 24;
     this.safeBottom = Math.max(0, this.screenH - ((sys.safeArea && sys.safeArea.bottom) || this.screenH));
 
+    // 读取微信右上角胶囊精准坐标，彻底避免顶部按钮与系统胶囊重叠！
+    let menuRect = null;
+    try {
+      if (typeof api.getMenuButtonBoundingClientRect === 'function') {
+        menuRect = api.getMenuButtonBoundingClientRect();
+      }
+    } catch {}
+    this.menuTop = menuRect && menuRect.top > 0 ? menuRect.top : this.safeTop + 6;
+    this.menuHeight = menuRect && menuRect.height > 0 ? menuRect.height : 32;
+    this.menuBottom = menuRect && menuRect.bottom > 0 ? menuRect.bottom : this.menuTop + this.menuHeight;
+    this.menuLeft = menuRect && menuRect.left > 0 ? menuRect.left : this.screenW - 96;
+
     this.mainCanvas = api.createCanvas();
     this.mainCanvas.width = Math.floor(this.screenW * this.dpr);
     this.mainCanvas.height = Math.floor(this.screenH * this.dpr);
     this.ctx = this.mainCanvas.getContext('2d');
 
-    // 独立离屏棋盘画布（让共享 BoardRenderer 零改动全速渲染！）
-    this.boardTop = this.safeTop + 102;
-    this.boardHeight = Math.max(260, this.screenH - this.boardTop - 134 - this.safeBottom);
+    // 独立离屏棋盘画布（位于胶囊与标题栏之下、底部工具栏与 Banner 安全区之上）
+    this.headerHeight = this.menuBottom + 44;
+    this.musicBarHeight = 36;
+    this.boardTop = this.headerHeight + this.musicBarHeight;
+    this.dockHeight = 56;
+    this.bannerReserve = 66;
+    this.boardHeight = Math.max(240, this.screenH - this.boardTop - this.dockHeight - this.bannerReserve - this.safeBottom);
+
     this.boardCanvas = api.createCanvas();
     this.boardCtx = this.boardCanvas.getContext('2d');
+    this._shareCanvas = null;
 
     this.audio = new MiniGameAudioEngine();
     this.adManager = new MiniGameAdManager();
     this.adManager.init(this.screenW, this.screenH, this.safeBottom);
 
     this.screen = 'home'; // 'home' | 'play'
-    this.modal = null; // null | { type: 'victory' | 'gameover' | 'rank', data }
+    this.modal = null; // null | { type: 'victory' | 'gameover' | 'rank' | 'album', data }
     this.toast = null;
     this.hud = null;
     this.buttons = [];
-    this.touch = { down: false, strumming: false, dragging: false, moved: false, startX: 0, startY: 0, panX: 0, panY: 0 };
+    this.touch = {
+      down: false,
+      strumming: false,
+      dragging: false,
+      moved: false,
+      startX: 0,
+      startY: 0,
+      panX: 0,
+      panY: 0,
+      pinchDist: 0,
+      pinchZoom: 1,
+    };
 
     this.engine = new ArrowChimeEngine({
       platform: 'wechat_minigame',
@@ -134,18 +166,24 @@ class ArrowChimeMiniGame {
     requestAnimationFrame(tick);
   }
 
+  _enterPlayMode(mode, idx, options = {}) {
+    this.screen = 'play';
+    this.modal = null;
+    this.engine.setPaused(false);
+    this.engine.startLevel(mode, idx, options);
+    // 立即预渲染首帧，彻底避免首帧闪白
+    this.engine.renderer.render(this.engine.state, 0.016, Date.now() / 1000);
+  }
+
   _handleLaunchOptions(opts) {
     const q = (opts && opts.query) || {};
     const valid = ['classic', 'clear_all', 'twist', 'concert', 'daily', 'weekly', 'rush'];
     if (q.mode && (q.level || q.mode === 'daily' || q.mode === 'weekly')) {
       const mode = valid.includes(q.mode) ? q.mode : 'classic';
       const idx = q.level ? Math.max(0, (parseInt(q.level, 10) || 1) - 1) : 0;
-      const beyond = q.level && !this.engine.isLevelUnlocked(mode, idx);
+      const beyond = Boolean(q.level && !this.engine.isLevelUnlocked(mode, idx));
       const fm = q.fm ? parseInt(q.fm, 10) || null : null;
-      this.screen = 'play';
-      this.modal = null;
-      this.engine.setPaused(false);
-      this.engine.startLevel(mode, idx, {
+      this._enterPlayMode(mode, idx, {
         isShareChallenge: beyond || Boolean(fm),
         challengeMeta: fm ? { friendMoves: fm, friendStars: parseInt(q.fs || '3', 10) || 3 } : null,
       });
@@ -175,8 +213,10 @@ class ArrowChimeMiniGame {
     const snap = this.engine.getHudSnapshot();
     let imageUrl = '';
     try {
-      const card = api.createCanvas();
-      drawShareCard(card, {
+      if (!this._shareCanvas) {
+        this._shareCanvas = api.createCanvas();
+      }
+      drawShareCard(this._shareCanvas, {
         shape: snap.shape,
         modeTitle: snap.modeInfo.title,
         levelLabel: snap.mode === 'daily' ? snap.spec.name : `第 ${snap.spec.num} 关 · ${snap.spec.name}`,
@@ -188,8 +228,17 @@ class ArrowChimeMiniGame {
         songName: snap.songName,
         fingerprint: snap.fingerprint,
       });
-      if (typeof card.toTempFilePathSync === 'function') {
-        imageUrl = card.toTempFilePathSync({ fileType: 'jpg', quality: 0.85, destWidth: 500, destHeight: 400 });
+      if (typeof this._shareCanvas.toTempFilePathSync === 'function') {
+        imageUrl = this._shareCanvas.toTempFilePathSync({
+          x: 0,
+          y: 0,
+          width: 750,
+          height: 600,
+          destWidth: 500,
+          destHeight: 400,
+          fileType: 'jpg',
+          quality: 0.85,
+        });
       }
     } catch {}
 
@@ -208,19 +257,36 @@ class ArrowChimeMiniGame {
     try {
       api.showShareMenu && api.showShareMenu({ withShareTicket: true, menus: ['shareAppMessage', 'shareTimeline'] });
       api.onShareAppMessage &&
-        api.onShareAppMessage(() => this._buildDynamicSharePayload(this.modal?.type === 'victory' ? this.modal.data : null));
+        api.onShareAppMessage(() =>
+          this._buildDynamicSharePayload(this.modal && this.modal.type === 'victory' ? this.modal.data : null)
+        );
+      api.onShareTimeline &&
+        api.onShareTimeline(() =>
+          this._buildDynamicSharePayload(this.modal && this.modal.type === 'victory' ? this.modal.data : null)
+        );
     } catch {}
   }
 
   _bindTouch() {
     if (!api || typeof api.onTouchStart !== 'function') return;
     api.onTouchStart((e) => {
-      const t = e.touches && e.touches[0];
+      this.audio.unlock();
+      const touches = e.touches || [];
+      if (touches.length >= 2 && this.screen === 'play' && !this.modal) {
+        const d = Math.hypot(touches[1].clientX - touches[0].clientX, touches[1].clientY - touches[0].clientY);
+        this.touch.pinchDist = d;
+        this.touch.pinchZoom = this.engine.renderer.zoom;
+        this.touch.dragging = true;
+        this.touch.strumming = false;
+        this.touch.down = true;
+        return;
+      }
+
+      const t = touches[0];
       if (!t) return;
       const x = t.clientX;
       const y = t.clientY;
 
-      // 优先命中界面按钮
       for (let i = this.buttons.length - 1; i >= 0; i--) {
         const b = this.buttons[i];
         if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) {
@@ -240,13 +306,21 @@ class ArrowChimeMiniGame {
         startY: y,
         panX: this.engine.renderer.panX,
         panY: this.engine.renderer.panY,
+        pinchDist: 0,
+        pinchZoom: this.engine.renderer.zoom,
       };
       this.engine.beginStrum(x, y - this.boardTop);
     });
 
     api.onTouchMove((e) => {
       if (!this.touch.down || this.screen !== 'play' || this.modal) return;
-      const t = e.touches && e.touches[0];
+      const touches = e.touches || [];
+      if (touches.length >= 2 && this.touch.pinchDist > 0) {
+        const d = Math.hypot(touches[1].clientX - touches[0].clientX, touches[1].clientY - touches[0].clientY);
+        this.engine.setZoom(this.touch.pinchZoom * (d / this.touch.pinchDist));
+        return;
+      }
+      const t = touches[0];
       if (!t) return;
       const dx = t.clientX - this.touch.startX;
       const dy = t.clientY - this.touch.startY;
@@ -263,9 +337,11 @@ class ArrowChimeMiniGame {
 
     api.onTouchEnd((e) => {
       if (!this.touch.down) return;
+      if (e.touches && e.touches.length > 0) return;
       const wasTap = !this.touch.dragging && !this.touch.strumming && !this.touch.moved;
       const t = e.changedTouches && e.changedTouches[0];
       this.touch.down = false;
+      this.touch.pinchDist = 0;
       this.engine.endStrum();
       if (wasTap && t && this.screen === 'play' && !this.modal) {
         this.engine.tapAtLocal(t.clientX, t.clientY - this.boardTop);
@@ -299,17 +375,16 @@ class ArrowChimeMiniGame {
       this._renderModal(ctx, W, H, snap);
     }
 
-    // 轻量化顶部 Toast
     if (this.toast && Date.now() < this.toast.until) {
       ctx.font = 'bold 13px sans-serif';
       const tw = Math.min(W - 36, ctx.measureText(this.toast.text).width + 28);
       ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
-      rrect(ctx, (W - tw) * 0.5, this.safeTop + 56, tw, 34, 17);
+      rrect(ctx, (W - tw) * 0.5, this.menuBottom + 10, tw, 34, 17);
       ctx.fill();
       ctx.fillStyle = '#FFFFFF';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(this.toast.text, W * 0.5, this.safeTop + 73, tw - 16);
+      ctx.fillText(this.toast.text, W * 0.5, this.menuBottom + 27, tw - 16);
     }
 
     ctx.restore();
@@ -323,93 +398,103 @@ class ArrowChimeMiniGame {
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
 
-    const top = this.safeTop + 18;
-    // 钱包胶囊
-    ctx.fillStyle = 'rgba(255,255,255,0.2)';
-    rrect(ctx, 18, top, 152, 34, 17);
+    // 严格避开微信右上角胶囊：钱包与签到排布在胶囊左侧安全区内！
+    const topY = this.menuTop;
+    const h = this.menuHeight;
+    const maxRight = this.menuLeft - 10;
+    const walletW = Math.min(138, maxRight - 104);
+    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+    rrect(ctx, 14, topY, Math.max(108, walletW), h, h * 0.5);
     ctx.fill();
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = 'bold 13px sans-serif';
+    ctx.font = 'bold 12px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(`⭐ ${snap.totalStars}  ·  🎵 ${snap.coins}`, 94, top + 17);
+    ctx.fillText(`⭐ ${snap.totalStars} · 🎵 ${snap.coins}`, 14 + Math.max(108, walletW) * 0.5, topY + h * 0.5);
 
-    // 签到按钮
-    const ckX = W - 114;
+    const ckW = 78;
+    const ckX = Math.min(maxRight - ckW, 14 + Math.max(108, walletW) + 8);
     ctx.fillStyle = snap.canCheckinToday ? '#F59E0B' : 'rgba(255,255,255,0.22)';
-    rrect(ctx, ckX, top, 96, 34, 17);
+    rrect(ctx, ckX, topY, ckW, h, h * 0.5);
     ctx.fill();
     ctx.fillStyle = '#FFFFFF';
-    ctx.fillText(snap.canCheckinToday ? '🎁 签到' : `✓ ${snap.checkinStreak}天`, ckX + 48, top + 17);
-    this._addBtn(ckX, top, 96, 34, () => this.engine.claimDailyCheckin());
+    ctx.fillText(snap.canCheckinToday ? '🎁 签到' : `✓ ${snap.checkinStreak}天`, ckX + ckW * 0.5, topY + h * 0.5);
+    this._addBtn(ckX, topY, ckW, h, () => this.engine.claimDailyCheckin());
 
-    // 标题
+    // 标题区
+    const heroY = this.menuBottom + 44;
     ctx.fillStyle = '#FFFFFF';
     ctx.font = 'bold 34px sans-serif';
-    ctx.fillText('箭弦清音', W * 0.5, top + 108);
+    ctx.fillText('箭弦清音', W * 0.5, heroY);
     ctx.fillStyle = 'rgba(255,255,255,0.86)';
-    ctx.font = '14px sans-serif';
-    ctx.fillText(`指尖方向拨弦 · 奏响十二名曲 · v${APP_VERSION}`, W * 0.5, top + 140);
+    ctx.font = '13px sans-serif';
+    ctx.fillText(`指尖方向拨弦 · 奏响十二名曲 · v${APP_VERSION}`, W * 0.5, heroY + 32);
 
     // 主按钮：继续闯关
-    const playY = top + 190;
+    const playY = heroY + 68;
     const classicIdx = this.engine.getSavedLevelIdx('classic');
     const classicSpec = getLevelSpec('classic', classicIdx);
     const tier = formatDifficultyTier(classicSpec.difficulty);
     ctx.fillStyle = '#FFFFFF';
-    rrect(ctx, 28, playY, W - 56, 68, 20);
+    rrect(ctx, 24, playY, W - 48, 66, 20);
     ctx.fill();
     ctx.fillStyle = '#1D4ED8';
     ctx.font = 'bold 20px sans-serif';
-    ctx.fillText(`▶ 继续第 ${classicIdx + 1} 关`, W * 0.5, playY + 26);
+    ctx.fillText(classicIdx === 0 && snap.clearedCount === 0 ? '▶ 开始第 1 关' : `▶ 继续第 ${classicIdx + 1} 关`, W * 0.5, playY + 25);
     ctx.fillStyle = '#64748B';
     ctx.font = '12px sans-serif';
-    ctx.fillText(`解救蓝箭 · ${classicSpec.name} · ${tier.label}`, W * 0.5, playY + 49);
-    this._addBtn(28, playY, W - 56, 68, () => {
-      this.screen = 'play';
-      this.engine.setPaused(false);
-      this.engine.startLevel('classic', classicIdx);
-    });
+    ctx.fillText(`解救蓝箭 · ${classicSpec.name} · ${tier.label}`, W * 0.5, playY + 47);
+    this._addBtn(24, playY, W - 48, 66, () => this._enterPlayMode('classic', classicIdx));
 
-    // 快捷卡片：每日 / 每周 / 机关 / 乐章 / 好友榜
+    // 快捷卡片网格
     const cards = [
-      { label: '📅 每日挑战', sub: snap.dailyCompletedToday ? '今日已破' : '全球同题', mode: 'daily' },
+      { label: '📅 每日挑战', sub: snap.dailyCompletedToday ? '✓ 今日已破' : '全球同题', mode: 'daily' },
       { label: '📆 每周试炼', sub: '首通 +45🎵', mode: 'weekly' },
       { label: '✨ 全图清空', sub: snap.unlocks.modes.clear_all ? '解压连击' : '过2关解锁', mode: 'clear_all' },
       { label: '🧩 机关奇遇', sub: snap.unlocks.modes.twist ? '五大机关' : '过4关解锁', mode: 'twist' },
       { label: '🎼 音律乐章', sub: snap.unlocks.modes.concert ? '真节拍演奏' : '过5关解锁', mode: 'concert' },
-      { label: '🏆 好友排行', sub: '微信好友榜', mode: 'rank' },
+      { label: '💿 唱片收藏馆', sub: '12首名曲/色弱', mode: 'album' },
+      { label: '🏆 微信好友榜', sub: '看看好友进度', mode: 'rank' },
+      { label: '⚡ 限时冲刺', sub: snap.unlocks.modes.rush ? '60秒极速' : '过3关解锁', mode: 'rush' },
     ];
-    const cw = (W - 68) * 0.5;
+    const cw = (W - 60) * 0.5;
     cards.forEach((c, idx) => {
       const col = idx % 2;
       const row = Math.floor(idx / 2);
-      const cx = 28 + col * (cw + 12);
-      const cy = playY + 86 + row * 68;
+      const cx = 24 + col * (cw + 12);
+      const cy = playY + 82 + row * 62;
       ctx.fillStyle = 'rgba(255,255,255,0.16)';
-      rrect(ctx, cx, cy, cw, 58, 16);
+      rrect(ctx, cx, cy, cw, 54, 15);
       ctx.fill();
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = 'bold 15px sans-serif';
-      ctx.fillText(c.label, cx + cw * 0.5, cy + 22);
-      ctx.fillStyle = 'rgba(255,255,255,0.8)';
+      ctx.font = 'bold 14px sans-serif';
+      ctx.fillText(c.label, cx + cw * 0.5, cy + 20);
+      ctx.fillStyle = 'rgba(255,255,255,0.82)';
       ctx.font = '11px sans-serif';
-      ctx.fillText(c.sub, cx + cw * 0.5, cy + 43);
-      this._addBtn(cx, cy, cw, 58, () => {
+      ctx.fillText(c.sub, cx + cw * 0.5, cy + 39);
+      this._addBtn(cx, cy, cw, 54, () => {
         if (c.mode === 'rank') {
           this.modal = { type: 'rank', data: {} };
           if (api.getOpenDataContext) {
-            api.getOpenDataContext().postMessage({ type: 'show_friend_rank' });
+            const odc = api.getOpenDataContext();
+            if (odc.canvas) {
+              odc.canvas.width = 600;
+              odc.canvas.height = 520;
+            }
+            odc.postMessage({ type: 'show_friend_rank' });
           }
+          return;
+        }
+        if (c.mode === 'album') {
+          this.modal = { type: 'album', data: {} };
           return;
         }
         if (c.mode !== 'daily' && c.mode !== 'weekly' && !snap.unlocks.modes[c.mode]) {
           this.toast = { text: `🔒 ${c.label}：${c.sub}`, until: Date.now() + 2000 };
           return;
         }
-        this.screen = 'play';
-        this.engine.setPaused(false);
-        this.engine.startLevel(c.mode, c.mode === 'daily' || c.mode === 'weekly' ? 0 : this.engine.getSavedLevelIdx(c.mode));
+        const targetIdx = c.mode === 'daily' || c.mode === 'weekly' || c.mode === 'rush' ? 0 : this.engine.getSavedLevelIdx(c.mode);
+        this._enterPlayMode(c.mode, targetIdx);
       });
     });
   }
@@ -418,74 +503,143 @@ class ArrowChimeMiniGame {
     ctx.fillStyle = theme.bg;
     ctx.fillRect(0, 0, W, H);
 
-    // 顶部合一状态栏
-    const topH = this.boardTop;
-    const hdrGrad = ctx.createLinearGradient(0, 0, W, topH);
+    // 顶部合一状态栏（第 1 行严格位于微信胶囊左侧；第 2 行展示红心、步数与档位）
+    const hdrGrad = ctx.createLinearGradient(0, 0, W, this.headerHeight);
     hdrGrad.addColorStop(0, '#3B82F6');
     hdrGrad.addColorStop(1, '#1D4ED8');
     ctx.fillStyle = hdrGrad;
-    ctx.fillRect(0, 0, W, topH);
+    ctx.fillRect(0, 0, W, this.headerHeight);
 
-    // 返回首页按钮
-    const by = this.safeTop + 10;
+    const row1Y = this.menuTop;
+    const row1H = this.menuHeight;
+    const mid1Y = row1Y + row1H * 0.5;
+
     ctx.fillStyle = 'rgba(255,255,255,0.22)';
-    rrect(ctx, 14, by, 54, 30, 15);
+    rrect(ctx, 12, row1Y, 52, row1H, row1H * 0.5);
     ctx.fill();
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = 'bold 13px sans-serif';
+    ctx.font = 'bold 12px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('🏠首页', 41, by + 15);
-    this._addBtn(14, by, 54, 30, () => {
+    ctx.fillText('🏠首页', 38, mid1Y);
+    this._addBtn(12, row1Y, 52, row1H, () => {
       this.screen = 'home';
       this.modal = null;
       this.engine.setPaused(true);
     });
 
-    // 关卡与档位
+    // 胶囊左侧快捷图标：主题 / 静音 / 唱片
+    const iconBtns = [
+      { txt: snap.muted ? '🔇' : '🔊', fn: () => this.engine.toggleMute() },
+      { txt: '🎨', fn: () => this.engine.cycleTheme() },
+      { txt: '💿', fn: () => { this.modal = { type: 'album', data: {} }; } },
+    ];
+    let rightCursor = this.menuLeft - 8;
+    iconBtns.forEach((ib) => {
+      rightCursor -= row1H + 4;
+      ctx.fillStyle = 'rgba(255,255,255,0.2)';
+      rrect(ctx, rightCursor, row1Y, row1H, row1H, row1H * 0.5);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '14px sans-serif';
+      ctx.fillText(ib.txt, rightCursor + row1H * 0.5, mid1Y);
+      this._addBtn(rightCursor, row1Y, row1H, row1H, ib.fn);
+    });
+
+    // 标题紧贴首页按钮右侧，限制最大宽度避免撞到图标
     ctx.textAlign = 'left';
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = 'bold 16px sans-serif';
-    const titleStr = snap.isShareChallenge ? '⚔️ 好友同题挑战' : `第 ${snap.spec.num} 关 · ${snap.spec.name}`;
-    ctx.fillText(titleStr, 78, by + 14);
-    ctx.fillStyle = 'rgba(255,255,255,0.88)';
-    ctx.font = '12px sans-serif';
-    ctx.fillText(
-      `${snap.diffTier?.label || '入门 ★'} · 步数 ${snap.moves}/${snap.parMoves} · 🎵${snap.coins}`,
-      78,
-      by + 36
-    );
+    ctx.font = 'bold 15px sans-serif';
+    const titleStr = snap.isShareChallenge ? '⚔️ 好友同题挑战' : `第${snap.spec.num}关 · ${snap.spec.name}`;
+    ctx.fillText(titleStr, 72, mid1Y, Math.max(80, rightCursor - 78));
 
-    // 红心与音乐条
-    const heartStr = '❤️'.repeat(snap.lives) + '🤍'.repeat(Math.max(0, 3 - snap.lives));
+    // 第 2 行：档位 + 步数 + 红心
+    const row2Y = this.menuBottom + 20;
     ctx.textAlign = 'left';
-    ctx.font = '13px sans-serif';
-    ctx.fillText(`${heartStr}   ♪ ${snap.songShortName} (${ENSEMBLE_LABELS[snap.musicTier] || '独奏'})`, 14, by + 68);
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    ctx.font = '12px sans-serif';
+    ctx.fillText(`${snap.diffTier?.label || '入门 ★'} · 步数 ${snap.moves}/${snap.parMoves} · 🎵${snap.coins}`, 14, row2Y);
+
+    ctx.textAlign = 'right';
+    ctx.font = '14px sans-serif';
+    const heartStr = '❤️'.repeat(snap.lives) + '🤍'.repeat(Math.max(0, 3 - snap.lives));
+    ctx.fillText(heartStr, W - 14, row2Y);
+
+    // 音乐律动条 + 共鸣齐飞按钮 + 居中复位
+    const barY = this.headerHeight + 4;
+    const barW = snap.chordReady ? W - 126 : W - 28;
+    ctx.fillStyle = theme.isDark ? '#1E293B' : '#F1F5F9';
+    rrect(ctx, 14, barY, barW, 28, 14);
+    ctx.fill();
+    if (snap.harmonyCharge > 0) {
+      ctx.fillStyle = 'rgba(59, 130, 246, 0.18)';
+      rrect(ctx, 14, barY, Math.max(18, (barW * snap.harmonyCharge) / 100), 28, 14);
+      ctx.fill();
+    }
+    ctx.fillStyle = theme.isDark ? '#F8FAFC' : '#1E293B';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(
+      `♪ ${snap.songShortName} (${snap.phraseProgress?.stepInPhrase || 0}/${snap.phraseProgress?.phraseLength || 8}) · ${ENSEMBLE_LABELS[snap.musicTier] || '清音独奏'}`,
+      24,
+      barY + 14,
+      barW - 20
+    );
+    this._addBtn(14, barY, barW, 28, () => {
+      this.modal = { type: 'album', data: {} };
+    });
+
+    if (snap.chordReady) {
+      const cbX = W - 106;
+      ctx.fillStyle = '#F59E0B';
+      rrect(ctx, cbX, barY, 92, 28, 14);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 12px sans-serif';
+      ctx.fillText('✨ 共鸣齐飞', cbX + 46, barY + 14);
+      this._addBtn(cbX, barY, 92, 28, () => this.engine.triggerChordBurst());
+    }
 
     // 棋盘离屏合成
     ctx.drawImage(this.boardCanvas, 0, this.boardTop, W, this.boardHeight);
 
-    // 底部 5 键触控工具栏（预留底部 Banner 广告安全区！）
+    // 放大或平移时浮现右上角「⌖ 居中」按钮
+    if (snap.isPannedOrZoomed) {
+      const rcX = W - 74;
+      const rcY = this.boardTop + 8;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+      rrect(ctx, rcX, rcY, 62, 26, 13);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('⌖ 居中', rcX + 31, rcY + 13);
+      this._addBtn(rcX, rcY, 62, 26, () => this.engine.resetCamera());
+    }
+
+    // 底部 6 键触控工具栏（位于 Banner 安全区之上）
     const dockY = this.boardTop + this.boardHeight + 6;
     const tools = [
-      { lbl: `💡提示(${snap.isFreeOnboardingHints ? '∞' : snap.remainingHints})`, fn: () => this._onHintTap() },
-      { lbl: snap.showSightlines ? '🔦射线开' : '🔦射线', fn: () => this.engine.toggleSightlines() },
-      { lbl: `🔄反转(${snap.reverseCharges})`, fn: () => this._onReverseTap() },
-      { lbl: `⏪撤回(${snap.undoCharges})`, fn: () => this.engine.undo() },
+      { lbl: `💡${snap.isFreeOnboardingHints ? '∞' : snap.remainingHints}`, fn: () => this._onHintTap() },
+      { lbl: snap.showSightlines ? '🔦开' : '🔦射线', fn: () => this.engine.toggleSightlines() },
+      { lbl: `🔄${snap.reverseCharges}`, fn: () => this._onReverseTap() },
+      { lbl: `⏪${snap.undoCharges}`, fn: () => this.engine.undo() },
+      { lbl: `🔍${snap.zoomPercent}%`, fn: () => this.engine.cycleZoom() },
       { lbl: '↩️重来', fn: () => this.engine.startLevel(this.engine.mode, this.engine.levelIdx) },
     ];
-    const bw = (W - 28 - (tools.length - 1) * 6) / tools.length;
+    const bw = (W - 24 - (tools.length - 1) * 5) / tools.length;
     tools.forEach((tb, idx) => {
-      const bx = 14 + idx * (bw + 6);
+      const bx = 12 + idx * (bw + 5);
       ctx.fillStyle = theme.isDark ? '#1E293B' : '#F1F5F9';
-      rrect(ctx, bx, dockY, bw, 46, 12);
+      rrect(ctx, bx, dockY, bw, 44, 11);
       ctx.fill();
       ctx.fillStyle = theme.isDark ? '#F8FAFC' : '#1E293B';
       ctx.font = 'bold 11px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(tb.lbl, bx + bw * 0.5, dockY + 23);
-      this._addBtn(bx, dockY, bw, 46, tb.fn);
+      ctx.fillText(tb.lbl, bx + bw * 0.5, dockY + 22);
+      this._addBtn(bx, dockY, bw, 44, tb.fn);
     });
   }
 
@@ -515,8 +669,8 @@ class ArrowChimeMiniGame {
     ctx.fillStyle = 'rgba(15, 23, 42, 0.56)';
     ctx.fillRect(0, 0, W, H);
 
-    const mw = Math.min(330, W - 36);
-    const mh = this.modal.type === 'rank' ? 380 : 300;
+    const mw = Math.min(336, W - 32);
+    const mh = this.modal.type === 'rank' || this.modal.type === 'album' ? 420 : 326;
     const mx = (W - mw) * 0.5;
     const my = (H - mh) * 0.5;
 
@@ -527,7 +681,9 @@ class ArrowChimeMiniGame {
     if (this.modal.type === 'rank') {
       if (api.getOpenDataContext) {
         const shared = api.getOpenDataContext().canvas;
-        if (shared) ctx.drawImage(shared, mx + 10, my + 10, mw - 20, mh - 70);
+        if (shared && shared.width > 0 && shared.height > 0) {
+          ctx.drawImage(shared, mx + 10, my + 10, mw - 20, mh - 70);
+        }
       }
       ctx.fillStyle = '#2563EB';
       rrect(ctx, mx + 24, my + mh - 52, mw - 48, 40, 14);
@@ -543,77 +699,159 @@ class ArrowChimeMiniGame {
       return;
     }
 
+    if (this.modal.type === 'album') {
+      ctx.fillStyle = '#1E293B';
+      ctx.font = 'bold 18px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`💿 唱片馆（🎵 ${snap.coins}）`, mx + 20, my + 28);
+
+      // 色弱模式快捷开关
+      const cbX = mx + mw - 118;
+      ctx.fillStyle = snap.settings?.colorblindMode ? '#0284C7' : '#E2E8F0';
+      rrect(ctx, cbX, my + 14, 100, 28, 14);
+      ctx.fill();
+      ctx.fillStyle = snap.settings?.colorblindMode ? '#FFFFFF' : '#334155';
+      ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(snap.settings?.colorblindMode ? '👁️ 色弱:开' : '👁️ 色弱:关', cbX + 50, my + 28);
+      this._addBtn(cbX, my + 14, 100, 28, () => {
+        this.engine.setColorblindMode(!snap.settings?.colorblindMode);
+      });
+
+      // 展示 8 首精选唱片（支持解锁/切歌）
+      const visibleSongs = SONGS.slice(0, 8);
+      visibleSongs.forEach((song, idx) => {
+        const sy = my + 54 + idx * 38;
+        const unlocked = this.engine.isSongUnlocked(song.id);
+        const active = snap.songId === song.id;
+        const rule = SONG_UNLOCK_RULES[song.id] || { coins: 40 };
+        ctx.fillStyle = active ? '#EFF6FF' : '#F8FAFC';
+        rrect(ctx, mx + 16, sy, mw - 32, 32, 10);
+        ctx.fill();
+        ctx.fillStyle = active ? '#1D4ED8' : '#1E293B';
+        ctx.font = 'bold 12px sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(`${unlocked ? '💿' : '🔒'} ${song.name}`, mx + 26, sy + 16, mw - 120);
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle = unlocked ? '#2563EB' : '#D97706';
+        ctx.fillText(active ? '演奏中' : unlocked ? '选用' : `🎵${rule.coins}`, mx + mw - 26, sy + 16);
+        this._addBtn(mx + 16, sy, mw - 32, 32, () => {
+          if (!unlocked) {
+            const res = this.engine.unlockSong(song.id);
+            if (!res.ok) return;
+          }
+          this.engine.selectSong(song.id);
+          this.audio.playSongPreview(song);
+        });
+      });
+
+      ctx.fillStyle = '#2563EB';
+      rrect(ctx, mx + 24, my + mh - 50, mw - 48, 38, 14);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = 'bold 14px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('完成返回', W * 0.5, my + mh - 31);
+      this._addBtn(mx + 24, my + mh - 50, mw - 48, 38, () => {
+        this.modal = null;
+      });
+      return;
+    }
+
     const d = this.modal.data || {};
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
     if (this.modal.type === 'victory') {
       ctx.fillStyle = '#F59E0B';
-      ctx.font = 'bold 30px sans-serif';
-      ctx.fillText('★'.repeat(d.stars || 3) + '☆'.repeat(3 - (d.stars || 3)), W * 0.5, my + 42);
+      ctx.font = 'bold 28px sans-serif';
+      ctx.fillText('★'.repeat(d.stars || 3) + '☆'.repeat(3 - (d.stars || 3)), W * 0.5, my + 36);
       ctx.fillStyle = '#1E293B';
-      ctx.font = 'bold 21px sans-serif';
-      ctx.fillText(d.isBonusClearSummary ? '全图完美清场！' : '通关成功！', W * 0.5, my + 82);
+      ctx.font = 'bold 20px sans-serif';
+      ctx.fillText(d.isBonusClearSummary ? '全图完美清场！' : '通关成功！', W * 0.5, my + 72);
       ctx.fillStyle = '#D97706';
-      ctx.font = 'bold 14px sans-serif';
-      ctx.fillText(`+${d.coinsEarned || 0} 🎵 音符币 · ${d.moves}步 / 最优${d.parMoves}步`, W * 0.5, my + 114);
+      ctx.font = 'bold 13px sans-serif';
+      ctx.fillText(`+${d.coinsEarned || 0} 🎵 音符币 · ${d.moves}步 / 最优${d.parMoves}步`, W * 0.5, my + 102);
       ctx.fillStyle = '#64748B';
       ctx.font = '12px sans-serif';
-      ctx.fillText(d.starHint || '', W * 0.5, my + 142, mw - 28);
+      ctx.fillText(d.starHint || '', W * 0.5, my + 128, mw - 28);
 
-      // 主按钮：下一关（此时按频控展示插屏，绝不遮挡胜利界面！）
+      // 主按钮：下一关（此时按频控展示插屏，绝不遮挡通关弹窗）
       ctx.fillStyle = '#2563EB';
-      rrect(ctx, mx + 22, my + 170, mw - 44, 46, 14);
+      rrect(ctx, mx + 22, my + 152, mw - 44, 46, 14);
       ctx.fill();
       ctx.fillStyle = '#FFFFFF';
       ctx.font = 'bold 16px sans-serif';
-      ctx.fillText(d.nextLabel || '下一关 →', W * 0.5, my + 193);
-      this._addBtn(mx + 22, my + 170, mw - 44, 46, () => {
+      ctx.fillText(d.nextLabel || '下一关 →', W * 0.5, my + 175);
+      this._addBtn(mx + 22, my + 152, mw - 44, 46, () => {
+        this.audio.stopRecital();
         const curMode = this.engine.mode;
         const isChallenge = Boolean(this.engine.state.isShareChallenge);
         this.modal = null;
         this.adManager.maybeShowInterstitial(curMode, this.engine.save.stats?.totalLevelsCleared || 0);
-        if (isChallenge) this.engine.startLevel('classic', this.engine.getMaxUnlockedIdx('classic'));
-        else this.engine.startLevel(curMode, this.engine.levelIdx + 1);
+        if (isChallenge) this._enterPlayMode('classic', this.engine.getMaxUnlockedIdx('classic'));
+        else this._enterPlayMode(curMode, this.engine.levelIdx + 1);
       });
 
-      // 次按钮行：双倍音符币 / 分享动态战绩卡
+      // 中行：双倍领币 / 战绩分享
       const half = (mw - 54) * 0.5;
       ctx.fillStyle = '#FEF3C7';
-      rrect(ctx, mx + 22, my + 228, half, 40, 12);
+      rrect(ctx, mx + 22, my + 208, half, 40, 12);
       ctx.fill();
       ctx.fillStyle = '#B45309';
       ctx.font = 'bold 13px sans-serif';
-      ctx.fillText('📺 双倍领币', mx + 22 + half * 0.5, my + 248);
-      this._addBtn(mx + 22, my + 228, half, 40, () => {
+      ctx.fillText('📺 双倍领币', mx + 22 + half * 0.5, my + 228);
+      this._addBtn(mx + 22, my + 208, half, 40, () => {
         this.adManager.showRewardedVideo().then((r) => {
           if (r.rewarded) this.engine.claimDoubleVictoryCoins();
         });
       });
 
       ctx.fillStyle = '#EFF6FF';
-      rrect(ctx, mx + 32 + half, my + 228, half, 40, 12);
+      rrect(ctx, mx + 32 + half, my + 208, half, 40, 12);
       ctx.fill();
       ctx.fillStyle = '#1D4ED8';
-      ctx.fillText('🖼️ 战绩分享', mx + 32 + half * 1.5, my + 248);
-      this._addBtn(mx + 32 + half, my + 228, half, 40, () => {
+      ctx.fillText('🖼️ 战绩分享', mx + 32 + half * 1.5, my + 228);
+      this._addBtn(mx + 32 + half, my + 208, half, 40, () => {
         api.shareAppMessage && api.shareAppMessage(this._buildDynamicSharePayload(d));
+      });
+
+      // 底行：回放 / 清场 / 重玩
+      const subBtns = [
+        { lbl: '🎧 回放', fn: () => d.recital && this.audio.playRecital(d.recital) },
+        ...(d.remaining > 0 && !d.isAllCleared && !d.isBonusClearSummary
+          ? [{ lbl: '✨ 清场', fn: () => { this.modal = null; this.engine.continueBonusClearing(); } }]
+          : []),
+        { lbl: '↻ 重玩', fn: () => { this.modal = null; this._enterPlayMode(this.engine.mode, this.engine.levelIdx); } },
+      ];
+      const sw = (mw - 44 - (subBtns.length - 1) * 8) / subBtns.length;
+      subBtns.forEach((sb, idx) => {
+        const sx = mx + 22 + idx * (sw + 8);
+        ctx.fillStyle = '#F1F5F9';
+        rrect(ctx, sx, my + 260, sw, 38, 12);
+        ctx.fill();
+        ctx.fillStyle = '#334155';
+        ctx.font = 'bold 12px sans-serif';
+        ctx.fillText(sb.lbl, sx + sw * 0.5, my + 279);
+        this._addBtn(sx, my + 260, sw, 38, sb.fn);
       });
     } else if (this.modal.type === 'gameover') {
       ctx.fillStyle = '#EF4444';
       ctx.font = 'bold 22px sans-serif';
-      ctx.fillText('💔 红心耗尽', W * 0.5, my + 60);
+      ctx.fillText('💔 红心耗尽', W * 0.5, my + 62);
       ctx.fillStyle = '#64748B';
       ctx.font = '13px sans-serif';
-      ctx.fillText('观看赞助视频可立即续命 +1 ❤️ 保留进度', W * 0.5, my + 104);
+      ctx.fillText('观看赞助短片即可续命 +1 ❤️ 并保留当前棋盘', W * 0.5, my + 106);
 
       ctx.fillStyle = '#2563EB';
-      rrect(ctx, mx + 24, my + 148, mw - 48, 46, 14);
+      rrect(ctx, mx + 24, my + 150, mw - 48, 46, 14);
       ctx.fill();
       ctx.fillStyle = '#FFFFFF';
       ctx.font = 'bold 15px sans-serif';
-      ctx.fillText('❤️ 续命复活 (+1心)', W * 0.5, my + 171);
-      this._addBtn(mx + 24, my + 148, mw - 48, 46, () => {
+      ctx.fillText('❤️ 续命复活 (+1心)', W * 0.5, my + 173);
+      this._addBtn(mx + 24, my + 150, mw - 48, 46, () => {
         this.adManager.showRewardedVideo().then((r) => {
           if (r.rewarded) {
             this.modal = null;
@@ -623,13 +861,13 @@ class ArrowChimeMiniGame {
       });
 
       ctx.fillStyle = '#F1F5F9';
-      rrect(ctx, mx + 24, my + 208, mw - 48, 42, 14);
+      rrect(ctx, mx + 24, my + 210, mw - 48, 42, 14);
       ctx.fill();
       ctx.fillStyle = '#334155';
-      ctx.fillText('重新挑战本关', W * 0.5, my + 229);
-      this._addBtn(mx + 24, my + 208, mw - 48, 42, () => {
+      ctx.fillText('重新挑战本关', W * 0.5, my + 231);
+      this._addBtn(mx + 24, my + 210, mw - 48, 42, () => {
         this.modal = null;
-        this.engine.startLevel(this.engine.mode, this.engine.levelIdx);
+        this._enterPlayMode(this.engine.mode, this.engine.levelIdx);
       });
     }
   }

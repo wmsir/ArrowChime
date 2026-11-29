@@ -26,7 +26,7 @@
         <text class="meta-badge">{{levelMetaText}}</text>
         <text class="meta-right">{{statsMetaText}}</text>
       </view>
-      <view class="banner-title">{{hud.modeInfo.banner}}</view>
+      <view class="banner-title">{{hud.isShareChallenge ? '⚔️ 好友同题挑战' : hud.modeInfo.banner}}</view>
     </view>
 
     <!-- 棋盘舞台 -->
@@ -70,7 +70,7 @@
       <view class="tool-dock">
         <view class="tool-btn" bindtap="onHint">
           <text class="tool-ico">💡</text>
-          <text class="tool-lbl">提示</text>
+          <text class="tool-lbl">提示 {{hud.isFreeOnboardingHints ? '∞' : hud.remainingHints}}</text>
         </view>
         <view class="tool-btn {{hud.showSightlines ? 'active' : ''}}" bindtap="onSightlines">
           <text class="tool-ico">🔦</text>
@@ -122,8 +122,8 @@
         <text wx:for="{{[0,1,2]}}" wx:key="*this" class="star {{index < victoryData.stars ? 'lit' : ''}}">★</text>
       </view>
       <view class="star-reason">{{victoryData.starHint}}</view>
-      <view class="modal-title">{{victoryData.isAllCleared ? '全图完美清空！' : '蓝箭成功逃脱！'}}</view>
-      <view class="modal-sub">演奏曲目《{{victoryData.songName}}》 · 编号 {{victoryData.fingerprint}}</view>
+      <view class="modal-title">{{victoryData.isBonusClearSummary ? '全图完美清场！' : victoryData.isAllCleared ? '全图完美清空！' : '蓝箭成功逃脱！'}}</view>
+      <view class="modal-sub">演奏曲目《{{victoryData.songName}}》 · +{{victoryData.coinsEarned || 0}} 🎵 音符币</view>
       <view class="stat-grid">
         <view class="stat-cell"><text class="stat-val">{{victoryData.moves}}</text><text class="stat-key">本次步数</text></view>
         <view class="stat-cell"><text class="stat-val">{{victoryData.parMoves}}</text><text class="stat-key">最优步数</text></view>
@@ -132,8 +132,9 @@
       </view>
       <view class="modal-actions">
         <view class="btn-primary" bindtap="onVictoryNext">{{victoryData.nextLabel}}</view>
+        <view wx:if="{{victoryData.canDoubleCoins}}" class="btn-secondary" bindtap="onDoubleCoins">📺 双倍领取音符币 (+{{victoryData.coinsEarned}}🎵)</view>
         <view class="btn-recital" bindtap="onPlayRecital">🎧 回放本局演奏</view>
-        <view wx:if="{{!victoryData.isAllCleared && victoryData.remaining > 0}}" class="btn-secondary" bindtap="onKeepClearing">继续拨弦清空剩余 {{victoryData.remaining}} 箭 🎵</view>
+        <view wx:if="{{!victoryData.isAllCleared && !victoryData.isBonusClearSummary && victoryData.remaining > 0}}" class="btn-secondary" bindtap="onKeepClearing">继续自由拨弦清空剩余 {{victoryData.remaining}} 箭 🎵</view>
         <button class="btn-secondary share-full" open-type="share">分享本关给微信好友同题挑战</button>
         <view class="btn-ghost" bindtap="onVictoryReplay">重玩本关</view>
       </view>
@@ -163,7 +164,7 @@
     <view class="modal-box">
       <view class="modal-emoji">{{gameOverData.cause === 'timeout' ? '⏰' : '💔'}}</view>
       <view class="modal-title">{{gameOverData.cause === 'timeout' ? '限时结束' : '红心耗尽'}}</view>
-      <view class="modal-sub">{{gameOverData.cause === 'timeout' ? '本局连闯 ' + gameOverData.rushStage + ' 关，总分 ' + gameOverData.rushScore : '提示：先观察前方无阻挡的箭头再点击，也可按住滑动安全拨弦！'}}</view>
+      <view class="modal-sub">{{gameOverData.cause === 'timeout' ? '本局连闯 ' + gameOverData.rushStage + ' 关，总分 ' + gameOverData.rushScore : '提示：先观察前方无遮挡的箭头再点击，或顺着箭头方向滑动拨弦！'}}</view>
       <view class="modal-actions">
         <view wx:if="{{gameOverData.canRevive}}" class="btn-primary" bindtap="onRevive">续命复活 (+1 ❤️)</view>
         <view class="btn-secondary" bindtap="onRestart">重新挑战本关</view>
@@ -175,7 +176,7 @@
   <view wx:if="{{showMusicModal}}" class="modal-backdrop" bindtap="onCloseModals">
     <view class="modal-box sheet-box" catchtap="noop">
       <view class="modal-head">
-        <text class="modal-title">🎵 箭弦乐坊（10 首名曲）</text>
+        <text class="modal-title">🎵 箭弦乐坊（12 首名曲）</text>
         <view class="close-btn" bindtap="onCloseModals">✕</view>
       </view>
       <scroll-view scroll-y class="modal-scroll">
