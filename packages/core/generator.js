@@ -335,13 +335,72 @@ function growCandidatePath(board, startCell, rng, archetype, maxLen) {
     return path;
   }
 
-  // 'corridor' or 'bend': straight-biased architectural walk (avoids jagged staircases!)
+  // 'contour': hug silhouette outer rim for ultra-crisp, iconic shape boundaries!
+  if (archetype === 'contour') {
+    const isEdgeCell = (x, y) => {
+      for (const [dx, dy] of DIRS) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || nx >= board.width || ny < 0 || ny >= board.height) return true;
+        if (board.maskGrid[ny * board.width + nx] === 0) return true;
+      }
+      return false;
+    };
+
+    let cx = sx;
+    let cy = sy;
+    let prevDir = null;
+    let straightStreak = 0;
+
+    while (path.length < maxLen) {
+      const cands = [];
+      for (const d of DIRS) {
+        const nx = cx + d[0];
+        const ny = cy + d[1];
+        if (!isFree(nx, ny)) continue;
+        const edge = isEdgeCell(nx, ny) ? 1 : 0;
+        const isStraight = prevDir && d[0] === prevDir[0] && d[1] === prevDir[1] ? 1 : 0;
+        const openAhead = isFree(nx + d[0], ny + d[1]) ? 1 : 0;
+        cands.push({ d, nx, ny, edge, isStraight, openAhead });
+      }
+      if (cands.length === 0) break;
+
+      cands.sort((a, b) => {
+        if (b.edge !== a.edge) return b.edge - a.edge;
+        if (straightStreak < 2 && b.isStraight !== a.isStraight) return b.isStraight - a.isStraight;
+        if (b.openAhead !== a.openAhead) return b.openAhead - a.openAhead;
+        if (b.isStraight !== a.isStraight) return b.isStraight - a.isStraight;
+        if (a.d[0] !== b.d[0]) return a.d[0] - b.d[0];
+        return a.d[1] - b.d[1];
+      });
+
+      const pick = cands[0];
+      if (!pick.edge && path.length >= 4 && rng() < 0.65) break;
+
+      if (prevDir && pick.d[0] === prevDir[0] && pick.d[1] === prevDir[1]) {
+        straightStreak++;
+      } else {
+        straightStreak = 1;
+        prevDir = pick.d;
+      }
+      cx = pick.nx;
+      cy = pick.ny;
+      path.push([cx, cy]);
+      used.add(cy * board.width + cx);
+    }
+    return path;
+  }
+
+  // 'corridor' or 'bend': straight-biased architectural walk with anti-staircase guard!
   let cx = sx;
   let cy = sy;
   let prevDir = null;
+  let lastTurnDir = null;
   let straightStreak = 0;
-  const straightBias = archetype === 'corridor' ? 0.88 : 0.74;
+  let turnCount = 0;
+  const straightBias = archetype === 'corridor' ? 0.9 : 0.78;
   const minRunBeforeTurn = archetype === 'corridor' ? 3 : 2;
+  const maxTurns = archetype === 'corridor' ? 2 : 3;
 
   while (path.length < maxLen) {
     const candidates = [];
@@ -358,25 +417,45 @@ function growCandidatePath(board, startCell, rng, archetype, maxLen) {
     const straightCand = candidates.find((c) => c.isStraight);
     const turnCands = candidates.filter((c) => !c.isStraight);
 
-    if (straightCand && (straightStreak < minRunBeforeTurn || rng() < straightBias || turnCands.length === 0)) {
+    if (
+      straightCand &&
+      (straightStreak < minRunBeforeTurn || turnCount >= maxTurns || rng() < straightBias || turnCands.length === 0)
+    ) {
       pick = straightCand;
-    } else if (turnCands.length > 0) {
-      // Prefer turns that have more open forward space (with deterministic tie-breaker)
+    } else if (turnCands.length > 0 && (turnCount < maxTurns || !straightCand)) {
+      // Avoid ugly zig-zag staircases: require >= 2 free cells ahead after a turn, prefer consistent curving!
       turnCands.sort((a, b) => {
-        const sa = isFree(a.nx + a.d[0], a.ny + a.d[1]) ? 1 : 0;
-        const sb = isFree(b.nx + b.d[0], b.ny + b.d[1]) ? 1 : 0;
-        if (sb !== sa) return sb - sa;
+        const runA =
+          (isFree(a.nx + a.d[0], a.ny + a.d[1]) ? 1 : 0) +
+          (isFree(a.nx + a.d[0] * 2, a.ny + a.d[1] * 2) ? 1 : 0);
+        const runB =
+          (isFree(b.nx + b.d[0], b.ny + b.d[1]) ? 1 : 0) +
+          (isFree(b.nx + b.d[0] * 2, b.ny + b.d[1] * 2) ? 1 : 0);
+        if (runB !== runA) return runB - runA;
+        // Penalize reversing back into a jagged staircase if we just turned
+        const zigA = lastTurnDir && a.d[0] === -lastTurnDir[0] && a.d[1] === -lastTurnDir[1] ? 1 : 0;
+        const zigB = lastTurnDir && b.d[0] === -lastTurnDir[0] && b.d[1] === -lastTurnDir[1] ? 1 : 0;
+        if (zigA !== zigB) return zigA - zigB;
         if (a.d[0] !== b.d[0]) return a.d[0] - b.d[0];
         return a.d[1] - b.d[1];
       });
-      pick = rng() < 0.7 ? turnCands[0] : turnCands[Math.floor(rng() * turnCands.length)];
+      // Stop cleanly instead of making a dead-end 1-cell stub turn when already >= 4 cells
+      const bestTurn = turnCands[0];
+      if (path.length >= 4 && !isFree(bestTurn.nx + bestTurn.d[0], bestTurn.ny + bestTurn.d[1])) {
+        break;
+      }
+      pick = rng() < 0.78 ? bestTurn : turnCands[Math.floor(rng() * turnCands.length)];
     } else {
-      pick = candidates[0];
+      pick = straightCand || candidates[0];
     }
 
     if (prevDir && pick.d[0] === prevDir[0] && pick.d[1] === prevDir[1]) {
       straightStreak++;
     } else {
+      if (prevDir) {
+        lastTurnDir = prevDir;
+        turnCount++;
+      }
       straightStreak = 1;
       prevDir = pick.d;
     }
@@ -479,46 +558,56 @@ function scoreOrientation(check, blueDepsSet, blueRayCellSet, candidateCells, rn
 }
 
 /**
- * Fill remaining tiny 2-4 cell pockets cleanly so the silhouette outline reads super crisp.
+ * Fill remaining small pockets cleanly (edge dead-ends first, preferring 3-6 cell L-hooks/straights
+ * over tiny 2-cell stubs) so the silhouette outline reads super crisp and architectural.
  */
 function fillSmallPockets(board, rng) {
-  let improved = true;
-  let guard = 0;
-  while (improved && guard < 120) {
-    improved = false;
-    guard++;
-    const free = board.getFreeCells();
-    if (free.length < 2) break;
-
-    // Shuffle free cells deterministically
-    for (let i = free.length - 1; i > 0; i--) {
-      const j = Math.floor(rng() * (i + 1));
-      [free[i], free[j]] = [free[j], free[i]];
+  const freeDeg = (x, y) => {
+    let d = 0;
+    for (const [dx, dy] of DIRS) {
+      if (board.inMaskAndFree(x + dx, y + dy)) d++;
     }
+    return d;
+  };
 
-    for (const cell of free) {
-      if (!board.inMaskAndFree(cell[0], cell[1])) continue;
-      // Try growing a short 2..5 cell bend from this free cell
-      const path = growCandidatePath(board, cell, rng, 'bend', 2 + Math.floor(rng() * 4));
-      if (path.length < 2) continue;
+  // Pass A: Prefer crisp 3-6 cell fills starting from degree-1/2 pocket tips; Pass B: tidy final 2-cell accents
+  for (const minLen of [3, 2]) {
+    let improved = true;
+    let guard = 0;
+    while (improved && guard < 110) {
+      improved = false;
+      guard++;
+      const free = board.getFreeCells();
+      if (free.length < minLen) break;
 
-      const fwd = board.testCandidate(path);
-      const revPath = path.slice().reverse();
-      const rev = board.testCandidate(revPath);
+      // Sort by lowest free neighbor degree first so dead-end corners merge into smooth longer paths!
+      shuffleInPlace(free, rng);
+      free.sort((a, b) => freeDeg(a[0], a[1]) - freeDeg(b[0], b[1]));
 
-      if (fwd.valid && rev.valid) {
-        const useFwd = fwd.inSet.size >= rev.inSet.size ? rng() < 0.7 : rng() < 0.3;
-        board.addArrow(useFwd ? path : revPath, 'normal', useFwd ? fwd : rev);
-        improved = true;
-        break;
-      } else if (fwd.valid) {
-        board.addArrow(path, 'normal', fwd);
-        improved = true;
-        break;
-      } else if (rev.valid) {
-        board.addArrow(revPath, 'normal', rev);
-        improved = true;
-        break;
+      for (const cell of free) {
+        if (!board.inMaskAndFree(cell[0], cell[1])) continue;
+        const maxLen = minLen === 3 ? 4 + Math.floor(rng() * 4) : 2 + Math.floor(rng() * 3);
+        const path = growCandidatePath(board, cell, rng, 'bend', maxLen);
+        if (path.length < minLen) continue;
+
+        const fwd = board.testCandidate(path);
+        const revPath = path.slice().reverse();
+        const rev = board.testCandidate(revPath);
+
+        if (fwd.valid && rev.valid) {
+          const useFwd = fwd.inSet.size >= rev.inSet.size ? rng() < 0.7 : rng() < 0.3;
+          board.addArrow(useFwd ? path : revPath, 'normal', useFwd ? fwd : rev);
+          improved = true;
+          break;
+        } else if (fwd.valid) {
+          board.addArrow(path, 'normal', fwd);
+          improved = true;
+          break;
+        } else if (rev.valid) {
+          board.addArrow(revPath, 'normal', rev);
+          improved = true;
+          break;
+        }
       }
     }
   }
@@ -814,6 +903,52 @@ export function generateShapePuzzle(shape, options = {}) {
       }
     }
 
+    // Phase 1.5: Contour-framing pass — hug the outer silhouette edge with 3-5 sleek arrows so shapes read unmistakably crisp!
+    const edgeFree = board.getFreeCells().filter(([x, y]) => {
+      for (const [dx, dy] of DIRS) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || nx >= width || ny < 0 || ny >= height || maskGrid[ny * width + nx] === 0) {
+          return true;
+        }
+      }
+      return false;
+    });
+    shuffleInPlace(edgeFree, rng);
+    let contourPlaced = 0;
+    for (const start of edgeFree) {
+      if (contourPlaced >= 5) break;
+      if (!board.inMaskAndFree(start[0], start[1])) continue;
+      const path = growCandidatePath(board, start, rng, 'contour', Math.min(targetMaxLen, 6 + Math.floor(rng() * 6)));
+      if (path.length < 4) continue;
+      const fwd = board.testCandidate(path);
+      const revPath = path.slice().reverse();
+      const rev = board.testCandidate(revPath);
+      let chosenPath = null;
+      let chosenCheck = null;
+      if (fwd.valid && rev.valid) {
+        const sf = scoreOrientation(fwd, blueDeps, blueRaySet, path, rng);
+        const sr = scoreOrientation(rev, blueDeps, blueRaySet, revPath, rng);
+        chosenPath = sf >= sr ? path : revPath;
+        chosenCheck = sf >= sr ? fwd : rev;
+      } else if (fwd.valid) {
+        chosenPath = path;
+        chosenCheck = fwd;
+      } else if (rev.valid) {
+        chosenPath = revPath;
+        chosenCheck = rev;
+      }
+      if (chosenPath) {
+        const added = board.addArrow(chosenPath, 'normal', chosenCheck);
+        if (added) {
+          contourPlaced++;
+          if (Array.from(chosenCheck.outSet).some((id) => blueDeps.has(id))) {
+            blueDeps.add(added.id);
+          }
+        }
+      }
+    }
+
     // Phase 2: Main dense packing pass (spirals, U-bends, sweeping corridors, L-bends)
     let failures = 0;
     const uBendCut = Math.min(0.68, spiralRate + 0.34);
@@ -821,7 +956,7 @@ export function generateShapePuzzle(shape, options = {}) {
 
     while (failures < 65) {
       const free = board.getFreeCells();
-      if (free.length < 2) break;
+      if (free.length < 3) break;
 
       const start = free[Math.floor(rng() * free.length)];
       const r = rng();
@@ -839,7 +974,7 @@ export function generateShapePuzzle(shape, options = {}) {
       }
 
       const path = growCandidatePath(board, start, rng, arch, maxLen);
-      if (path.length < 2) {
+      if (path.length < 3) {
         failures++;
         continue;
       }
@@ -895,16 +1030,19 @@ export function generateShapePuzzle(shape, options = {}) {
     if (!report.allClearable) continue;
 
     let filledCells = 0;
-    let bendsCount = 0;
+    let gracefulCount = 0;
+    let stubCount = 0;
     for (const a of finalArrows) {
       filledCells += a.cells.length;
-      if (a.cells.length >= 5) bendsCount++;
+      if (a.cells.length >= 4 && a.cells.length <= 16) gracefulCount++;
+      if (a.cells.length <= 2) stubCount++;
     }
     const coverage = filledCells / cellCount;
     const blueQuality = hasBlue
       ? Math.min(report.minMovesToFreeBlue, minBlueMoves + 8) * 3 + report.blueDepth * 6
       : 0;
-    const quality = coverage * 100 + blueQuality + bendsCount * 1.2;
+    // 美学综合评分：高剪影饱满度 + 流畅舒展中长箭 + 抑制零碎 2 格短箭！
+    const quality = coverage * 125 + blueQuality + gracefulCount * 1.4 - stubCount * 3.0;
 
     if (quality > bestScore) {
       bestScore = quality;
@@ -919,7 +1057,7 @@ export function generateShapePuzzle(shape, options = {}) {
       };
     }
 
-    if (coverage >= 0.92 && (!hasBlue || report.minMovesToFreeBlue >= minBlueMoves)) {
+    if (coverage >= 0.94 && stubCount <= 3 && (!hasBlue || report.minMovesToFreeBlue >= minBlueMoves)) {
       break;
     }
   }

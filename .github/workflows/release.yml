@@ -52,7 +52,9 @@ jobs:
           npm install --no-audit --no-fund
           npx cap add android
           npx cap sync android
-      - name: Apply custom launcher icons & portrait lock
+      - name: Apply custom launcher icons, portrait lock & monotonic versionCode
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || '' }}
         run: |
           for dir in apps/mobile-app/android/app/src/main/res/mipmap-*; do
             if [ -d "$dir" ] && [[ "$dir" != *"anydpi"* ]]; then
@@ -63,6 +65,18 @@ jobs:
           done
           node -e '
             const fs = require("fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const ver = (process.env.TAG || "").replace(/^v/, "") || pkg.version;
+            const m = /^(\d+)\.(\d+)\.(\d+)/.exec(ver) || ["", "1", "0", "0"];
+            const versionCode = Number(m[1]) * 10000 + Number(m[2]) * 100 + Number(m[3]);
+            console.log(`Injecting Android versionName=${ver}, versionCode=${versionCode}`);
+
+            const gradlePath = "apps/mobile-app/android/app/build.gradle";
+            let gradle = fs.readFileSync(gradlePath, "utf8");
+            gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${versionCode}`);
+            gradle = gradle.replace(/versionName\s+"[^"]+"/, `versionName "${ver}"`);
+            fs.writeFileSync(gradlePath, gradle);
+
             const bgPath = "apps/mobile-app/android/app/src/main/res/values/ic_launcher_background.xml";
             if (fs.existsSync(bgPath)) {
               fs.writeFileSync(bgPath, "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n  <color name=\"ic_launcher_background\">#619AF4</color>\n</resources>\n");
@@ -79,32 +93,52 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon
-      - name: Align & Sign Installable Release APK
+      - name: Align & Sign Installable Release APK (Persistent Keystore for Overwrite Upgrade)
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.0.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || '' }}
+          KS_B64: ${{ secrets.ARROWCHIME_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ARROWCHIME_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ARROWCHIME_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ARROWCHIME_KEY_PASSWORD }}
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           BUILD_TOOLS="$(ls -d "$SDK_ROOT/build-tools/"* | sort -V | tail -n 1)"
-          echo "Using build-tools: $BUILD_TOOLS"
-          keytool -genkeypair -v \
-            -keystore arrowchime-release.keystore \
-            -alias arrowchime \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass arrowchime123 -keypass arrowchime123 \
-            -dname "CN=ArrowChime, OU=Mobile, O=ArrowChime, L=Shanghai, S=Shanghai, C=CN"
+          PKG_VER="$(node -p "require('./package.json').version")"
+          REL_TAG="${TAG:-v${PKG_VER}}"
+          echo "Using build-tools: $BUILD_TOOLS, release tag: $REL_TAG"
+
+          if [ -n "$KS_B64" ]; then
+            echo "Using persistent Release Keystore from GitHub Secrets (overwrite-install compatible!)"
+            echo "$KS_B64" | base64 -d > arrowchime-release.keystore
+            SIGN_ALIAS="${KEY_ALIAS:-arrowchime}"
+            SIGN_KS_PASS="$KS_PASS"
+            SIGN_KEY_PASS="${KEY_PASS:-$KS_PASS}"
+          else
+            echo "::warning::ARROWCHIME_KEYSTORE_BASE64 secret not set! Generating temporary keystore (configure persistent keystore per docs/AD_GUIDE.md for Android overwrite-install compatibility)."
+            SIGN_ALIAS="arrowchime"
+            SIGN_KS_PASS="arrowchime123"
+            SIGN_KEY_PASS="arrowchime123"
+            keytool -genkeypair -v \
+              -keystore arrowchime-release.keystore \
+              -alias "$SIGN_ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$SIGN_KS_PASS" -keypass "$SIGN_KEY_PASS" \
+              -dname "CN=ArrowChime, OU=Mobile, O=ArrowChime, L=Shanghai, S=Shanghai, C=CN"
+          fi
+
           UNSIGNED_APK="apps/mobile-app/android/app/build/outputs/apk/release/app-release-unsigned.apk"
           mkdir -p release-artifacts
           "$BUILD_TOOLS/zipalign" -v -p 4 "$UNSIGNED_APK" "release-artifacts/aligned.apk"
           "$BUILD_TOOLS/apksigner" sign \
             --ks arrowchime-release.keystore \
-            --ks-key-alias arrowchime \
-            --ks-pass pass:arrowchime123 \
-            --key-pass pass:arrowchime123 \
-            --out "release-artifacts/ArrowChime-Android-${TAG}.apk" \
+            --ks-key-alias "$SIGN_ALIAS" \
+            --ks-pass "pass:${SIGN_KS_PASS}" \
+            --key-pass "pass:${SIGN_KEY_PASS}" \
+            --out "release-artifacts/ArrowChime-Android-${REL_TAG}.apk" \
             "release-artifacts/aligned.apk"
-          "$BUILD_TOOLS/apksigner" verify --verbose "release-artifacts/ArrowChime-Android-${TAG}.apk"
-          rm -f release-artifacts/aligned.apk
-          ls -lh "release-artifacts/ArrowChime-Android-${TAG}.apk"
+          "$BUILD_TOOLS/apksigner" verify --verbose "release-artifacts/ArrowChime-Android-${REL_TAG}.apk"
+          rm -f release-artifacts/aligned.apk arrowchime-release.keystore
+          ls -lh "release-artifacts/ArrowChime-Android-${REL_TAG}.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
@@ -130,12 +164,20 @@ jobs:
           npm install --no-audit --no-fund
           npx cap add ios
           npx cap sync ios
-      - name: Apply AppIcon 1024x1024 & iOS Info.plist
+      - name: Apply AppIcon 1024x1024 & iOS Info.plist (with monotonic CFBundleVersion)
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || '' }}
         run: |
           ICON_DIR="apps/mobile-app/ios/App/App/Assets.xcassets/AppIcon.appiconset"
           cp apps/mobile-web/icons/icon-1024.png "$ICON_DIR/AppIcon-512@2x.png"
+          PKG_VER="$(node -p "require('./package.json').version")"
+          VER="${TAG#v}"
+          VER="${VER:-$PKG_VER}"
+          BUILD_NUM="$(node -e "const m=/^(\d+)\.(\d+)\.(\d+)/.exec('${VER}');console.log(Number(m[1])*10000+Number(m[2])*100+Number(m[3]))")"
           PLIST="apps/mobile-app/ios/App/App/Info.plist"
           /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName 箭弦清音" "$PLIST" || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string 箭弦清音" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VER}" "$PLIST" || /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string ${VER}" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD_NUM}" "$PLIST" || /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string ${BUILD_NUM}" "$PLIST"
       - name: Build unsigned arm64 iOS Release .app & package .ipa
         env:
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.0.0' }}

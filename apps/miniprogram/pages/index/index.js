@@ -14,6 +14,8 @@ import {
 } from '../../core/levels.js';
 import { ENSEMBLE_LABELS, SONGS } from '../../core/melodies.js';
 import { SHAPES } from '../../core/shapes.js';
+import { APP_VERSION } from '../../core/version.js';
+import { MiniProgramAdManager } from '../../utils/mp-ad.js';
 import { MiniProgramAudioEngine } from '../../utils/mp-audio.js';
 
 const STORAGE_KEY = 'arrowchime_mp_save_v1';
@@ -61,6 +63,11 @@ Page({
     toastText: '',
     hasCampaign: true,
     nextBtnText: '🔒 下一关',
+    appVersion: APP_VERSION,
+    adBannerUnitId: '',
+    adBannerVisible: false,
+    adVictoryCustomUnitId: '',
+    adPrompt: null,
     victoryData: null,
     victoryTimeText: '0.0秒',
     gameOverData: null,
@@ -88,6 +95,16 @@ Page({
     this._initLevelIdx = Math.max(0, (parseInt(query.level || '1', 10) || 1) - 1);
 
     this.audio = new MiniProgramAudioEngine();
+    this.adManager = new MiniProgramAdManager();
+    this.adManager.init();
+    const bannerUnitId = this.adManager.getBannerUnitId();
+    const customUnitId = this.adManager.getVictoryCustomUnitId();
+    this.setData({
+      adBannerUnitId: bannerUnitId,
+      adBannerVisible: Boolean(bannerUnitId),
+      adVictoryCustomUnitId: customUnitId,
+    });
+    this._pendingAdReward = null;
     this.touchState = {
       dragging: false,
       strumming: false,
@@ -130,11 +147,13 @@ Page({
       ui: {
         onHud: (snap) => this._applyHud(snap),
         onToast: (msg, ms) => this._showToast(msg, ms),
-        onVictory: (data) =>
+        onVictory: (data) => {
           this.setData({
             victoryData: data,
             victoryTimeText: `${data.elapsedSec.toFixed(1)}秒`,
-          }),
+          });
+          this.adManager?.maybeShowInterstitial(data.mode);
+        },
         onGameOver: (data) => this.setData({ gameOverData: data }),
       },
     });
@@ -342,8 +361,38 @@ Page({
   },
   onHint() { this.engine.triggerHint(); },
   onSightlines() { this.engine.toggleSightlines(); },
-  onReverse() { this.engine.toggleReverseMode(); },
-  onUndo() { this.engine.undo(); },
+  onReverse() {
+    if (this.engine.state.reverseCharges <= 0 && this.engine.state.toolMode !== 'reverse') {
+      if (this.adManager?.hasRewardedAd()) {
+        this._openAdPrompt({
+          scene: 'refill_reverse',
+          icon: '🔄',
+          title: '清音礼遇 · 补充安全反转',
+          desc: '观看一段简短赞助视频，即可免费获赠 +1 次安全反转机会，助你轻松破局！',
+          rewardTag: '赠 +1 次 🔄 安全反转',
+        });
+        return;
+      }
+      this._showToast('本关反转次数已用完');
+      return;
+    }
+    this.engine.toggleReverseMode();
+  },
+  onUndo() {
+    if (this.engine.state.undoCharges <= 0 && this.engine.state.undoStack.length > 0) {
+      if (this.adManager?.hasRewardedAd()) {
+        this._openAdPrompt({
+          scene: 'refill_undo',
+          icon: '⏪',
+          title: '清音礼遇 · 补充战术撤回',
+          desc: '观看一段简短赞助视频，即可免费获赠 +1 次撤回步数！',
+          rewardTag: '赠 +1 次 ⏪ 战术撤回',
+        });
+        return;
+      }
+    }
+    this.engine.undo();
+  },
   onChordBurst() { this.engine.triggerChordBurst(); },
   onRecenter() { this.engine.resetCamera(); },
   onZoom() { this.engine.cycleZoom(); },
@@ -384,8 +433,51 @@ Page({
     this.engine.startLevel(this.engine.mode, this.engine.levelIdx);
   },
   onRevive() {
+    if (this.adManager?.hasRewardedAd()) {
+      this._openAdPrompt({
+        scene: 'revive',
+        icon: '❤️',
+        title: '心弦续命 · 免费复活',
+        desc: '观看一段简短赞助视频，立即恢复 +1 颗红心并保留当前全部棋盘进度！',
+        rewardTag: '恢复 +1 ❤️ 续命通关',
+      });
+      return;
+    }
     this.setData({ gameOverData: null });
     this.engine.revive();
+  },
+  _openAdPrompt(cfg) {
+    this._pendingAdReward = cfg.scene;
+    this.engine.setPaused(true);
+    this.setData({ adPrompt: cfg });
+  },
+  onCancelAdPrompt() {
+    this._pendingAdReward = null;
+    this.setData({ adPrompt: null });
+    this.engine.setPaused(false);
+  },
+  onConfirmAdPrompt() {
+    const scene = this._pendingAdReward;
+    this._pendingAdReward = null;
+    this.setData({ adPrompt: null });
+    this.adManager.showRewardedVideo().then((res) => {
+      this.engine.setPaused(false);
+      if (!res.rewarded) {
+        this._showToast('完整观看后即可领取礼遇奖励哦');
+        return;
+      }
+      if (scene === 'revive') {
+        this.setData({ gameOverData: null });
+        this.engine.revive();
+      } else if (scene === 'refill_reverse') {
+        this.engine.grantExtraReverse(1);
+      } else if (scene === 'refill_undo') {
+        this.engine.grantExtraUndo(1);
+      }
+    });
+  },
+  onBannerError() {
+    this.setData({ adBannerVisible: false });
   },
   onOpenMusic() { this.setData({ showMusicModal: true }); },
   onSelectSong(e) {

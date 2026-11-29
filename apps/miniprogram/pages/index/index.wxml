@@ -98,7 +98,7 @@
     <!-- 底栏 + 微信好友同题分享 -->
     <view class="card-footer">
       <view class="brand-info">
-        <text class="brand-title">箭弦清音 · 指尖音律解谜</text>
+        <text class="brand-title">箭弦清音 · v{{appVersion}}</text>
         <text class="brand-sub">剩余 {{hud.remainingArrows}} 箭 · 编号 {{hud.fingerprint}} · 已过 {{hud.clearedCount}} 关</text>
       </view>
       <view class="level-nav">
@@ -107,6 +107,12 @@
         <view class="nav-chip primary {{hasCampaign && !hud.canGoNext ? 'locked' : ''}}" bindtap="onNextLevel">{{nextBtnText}}</view>
       </view>
     </view>
+  </view>
+
+  <!-- 底部安全隔离广告展位（未配置 adUnitId 或加载失败时自动零高度收起，绝不误触操作区！） -->
+  <view wx:if="{{adBannerVisible && adBannerUnitId}}" class="ad-slot-bar">
+    <text class="ad-slot-tag">赞助推荐</text>
+    <ad unit-id="{{adBannerUnitId}}" ad-theme="{{hud.themeId === 'blueprint' ? 'black' : 'white'}}" binderror="onBannerError"></ad>
   </view>
 
   <!-- 胜利弹窗 -->
@@ -130,6 +136,24 @@
         <view wx:if="{{!victoryData.isAllCleared && victoryData.remaining > 0}}" class="btn-secondary" bindtap="onKeepClearing">继续拨弦清空剩余 {{victoryData.remaining}} 箭 🎵</view>
         <button class="btn-secondary share-full" open-type="share">分享本关给微信好友同题挑战</button>
         <view class="btn-ghost" bindtap="onVictoryReplay">重玩本关</view>
+      </view>
+      <!-- 可选原生模板广告承托区（自动匹配浅/深色主题，未填 customUnitId 时零占位） -->
+      <view wx:if="{{adVictoryCustomUnitId}}" class="victory-ad-wrap">
+        <ad-custom unit-id="{{adVictoryCustomUnitId}}" ad-theme="{{hud.themeId === 'blueprint' ? 'black' : 'white'}}"></ad-custom>
+      </view>
+    </view>
+  </view>
+
+  <!-- ✨ 自定义画纸风格「清音礼遇」激励前导弹窗（完全贴合 5 套主题，绝不诱导误触） -->
+  <view wx:if="{{adPrompt}}" class="modal-backdrop" bindtap="onCancelAdPrompt">
+    <view class="modal-box ad-prompt-box" catchtap="noop">
+      <view class="ad-prompt-badge">{{adPrompt.rewardTag}}</view>
+      <view class="modal-emoji">{{adPrompt.icon}}</view>
+      <view class="modal-title">{{adPrompt.title}}</view>
+      <view class="modal-sub">{{adPrompt.desc}}</view>
+      <view class="modal-actions">
+        <view class="btn-primary" bindtap="onConfirmAdPrompt">🎬 观看赞助短片免费领取</view>
+        <view class="btn-ghost" bindtap="onCancelAdPrompt">暂不需要</view>
       </view>
     </view>
   </view>

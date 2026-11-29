@@ -1,4 +1,4 @@
-const CACHE_NAME = 'arrowchime-v2.1.0';
+const CACHE_NAME = 'arrowchime-v2.1.1';
 const ASSETS = [
   './',
   './index.html',
@@ -16,6 +16,7 @@ const ASSETS = [
   './core/melodies.js',
   './core/canvas-renderer.js',
   './core/engine.js',
+  './core/version.js',
 ];
 
 self.addEventListener('install', (e) => {

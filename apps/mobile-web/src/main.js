@@ -16,6 +16,7 @@ import {
 } from '../core/levels.js';
 import { ENSEMBLE_LABELS, SONGS } from '../core/melodies.js';
 import { SHAPES } from '../core/shapes.js';
+import { APP_VERSION } from '../core/version.js';
 import { WebAudioMusicEngine } from './audio-web.js';
 
 const STORAGE_KEY = 'arrowchime_mobile_save_v1';
@@ -160,6 +161,7 @@ class MobileApp {
       btnRecenter: $('btnRecenter'),
       subBanner: $('subBanner'),
       toastMsg: $('toastMsg'),
+      brandTitle: $('brandTitle'),
       progressFooter: $('progressFooter'),
 
       btnHint: $('btnHint'),
@@ -403,6 +405,7 @@ class MobileApp {
     this.dom.zoomLabel.textContent = `${snap.zoomPercent}%`;
 
     // 底栏
+    this.dom.brandTitle.textContent = `箭弦清音 · v${APP_VERSION}`;
     this.dom.progressFooter.textContent = `剩余 ${snap.remainingArrows} 箭 · 编号 ${snap.fingerprint} · 已过 ${snap.clearedCount} 关`;
     const hasCampaign = getCampaignLength(snap.mode) > 0;
     this.dom.btnPrevLevel.classList.toggle('hidden', !hasCampaign);

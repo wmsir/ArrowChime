@@ -1457,6 +1457,20 @@ export class ArrowChimeEngine {
     this.ui.onToast?.('❤️ 已续命复活（+1 颗红心）！祝你一举通关！');
   }
 
+  grantExtraReverse(count = 1) {
+    if (this.state.status !== 'playing') return;
+    this.state.reverseCharges += count;
+    this.emitHud();
+    this.ui.onToast?.(`🔄 已获赠 +${count} 次安全反转道具！`);
+  }
+
+  grantExtraUndo(count = 1) {
+    if (this.state.status !== 'playing') return;
+    this.state.undoCharges += count;
+    this.emitHud();
+    this.ui.onToast?.(`⏪ 已获赠 +${count} 次战术撤回道具！`);
+  }
+
   // === 特效生成 ===
   spawnRing(gx, gy, color, maxRad = 1.1, lineWidth = 2.4) {
     this.state.effects.push({ type: 'ring', gx, gy, color, maxRad, lineWidth, age: 0, life: 0.44 });

@@ -1,12 +1,12 @@
 /**
- * 跨端通用 Canvas 2D 渲染引擎 v2.0（同时兼容浏览器 HTML5 Canvas 与微信小程序 Canvas 2D！）
+ * 跨端通用 Canvas 2D 渲染引擎 v2.2（极致箭阵美学版 · 兼容浏览器 HTML5 Canvas 与微信小程序 Canvas 2D）
  * 特性：
- *  - 5 大精致画纸主题（原版纯白 / 暖纸墨韵 / 深夜蓝图 / 江南青瓷 / 暮樱晚霞）
- *  - 极淡剪影底纹点阵（全图清空过程中依然赏心悦目）
- *  - 开局箭阵丝滑展开入场动画 + 弧长参数化折线切片抽离
- *  - 五大机关矢量徽章（金钥/锁门/冰封/炸弹/双子 + 全新 🔔 铃音箭）
- *  - 反转模式悬停实时方向预览、拨弦扫箭发光丝带、弦光尾迹、高对比度浮字描边
- *  - 音律乐章柔和节拍脉冲光环 + 疾速连点声波涟漪与音符粒子
+ *  - 5 大精致画纸主题 × 3 阶雅致墨色浓淡层次（相邻箭阵丝毫不混杂、极富东方画意）
+ *  - 柔光剪影水墨底衬 + 极淡点阵（全图清空过程中轮廓始终优雅清晰）
+ *  - 动态圆角拐弯 (`arcTo`) + 燕尾流线型雕塑箭头 + 蓝箭尾饰 + 柔纸微投影
+ *  - 智能直段徽章锚点（五大机关徽章自动避开拐角与箭头，居中镶嵌于最长直段！）
+ *  - 智能分色射线预览（绿线直出可飞 / 灰线精准止于首个阻挡格）
+ *  - 丝滑相机缩放聚焦插值、拨弦发光丝带、弦光尾迹与高对比度描边浮字
  */
 
 import { buildOccupancyGrid, checkArrowEscape, findFirstBlocker, getDirection, getHead, getRayCells } from './solver.js';
@@ -17,11 +17,14 @@ export const THEMES = {
     name: '原版纯白',
     isDark: false,
     bg: '#FFFFFF',
-    dot: 'rgba(15, 23, 42, 0.055)',
-    normal: '#2B303A',
-    normalHover: '#111827',
-    blue: '#2D85F5',
-    blueGlow: 'rgba(45, 133, 245, 0.24)',
+    maskTint: 'rgba(59, 130, 246, 0.036)',
+    dot: 'rgba(15, 23, 42, 0.06)',
+    shadow: 'rgba(15, 23, 42, 0.085)',
+    normal: '#262E3D',
+    normalPalette: ['#1E293B', '#2B364A', '#3B485E'],
+    normalHover: '#0F172A',
+    blue: '#2563EB',
+    blueGlow: 'rgba(37, 99, 235, 0.28)',
     blockedFlash: '#EF4444',
     blockerFlash: '#F97316',
     hintGlow: '#10B981',
@@ -34,7 +37,7 @@ export const THEMES = {
     twin: '#7C3AED',
     twinTether: 'rgba(124, 58, 237, 0.34)',
     chime: '#CA8A04',
-    chimeGlow: 'rgba(234, 179, 8, 0.36)',
+    chimeGlow: 'rgba(234, 179, 8, 0.38)',
     badgeBg: '#FFFFFF',
     strumColor: 'rgba(45, 133, 245, 0.55)',
   },
@@ -43,11 +46,14 @@ export const THEMES = {
     name: '暖纸墨韵',
     isDark: false,
     bg: '#FAF6EE',
-    dot: 'rgba(68, 64, 60, 0.07)',
+    maskTint: 'rgba(120, 113, 108, 0.045)',
+    dot: 'rgba(68, 64, 60, 0.075)',
+    shadow: 'rgba(41, 37, 36, 0.09)',
     normal: '#292524',
+    normalPalette: ['#231F1E', '#352E2A', '#4A403A'],
     normalHover: '#0C0A09',
     blue: '#2563EB',
-    blueGlow: 'rgba(37, 99, 235, 0.22)',
+    blueGlow: 'rgba(37, 99, 235, 0.24)',
     blockedFlash: '#DC2626',
     blockerFlash: '#EA580C',
     hintGlow: '#059669',
@@ -69,11 +75,14 @@ export const THEMES = {
     name: '江南青瓷',
     isDark: false,
     bg: '#F2F9F6',
-    dot: 'rgba(15, 118, 110, 0.08)',
+    maskTint: 'rgba(13, 148, 136, 0.048)',
+    dot: 'rgba(15, 118, 110, 0.085)',
+    shadow: 'rgba(15, 76, 70, 0.085)',
     normal: '#1E3A3A',
+    normalPalette: ['#153838', '#224948', '#2F5C5A'],
     normalHover: '#0F2929',
     blue: '#0284C7',
-    blueGlow: 'rgba(2, 132, 199, 0.26)',
+    blueGlow: 'rgba(2, 132, 199, 0.28)',
     blockedFlash: '#E11D48',
     blockerFlash: '#EA580C',
     hintGlow: '#059669',
@@ -86,7 +95,7 @@ export const THEMES = {
     twin: '#7C3AED',
     twinTether: 'rgba(124, 58, 237, 0.32)',
     chime: '#D97706',
-    chimeGlow: 'rgba(245, 158, 11, 0.36)',
+    chimeGlow: 'rgba(245, 158, 11, 0.38)',
     badgeBg: '#F2F9F6',
     strumColor: 'rgba(13, 148, 136, 0.55)',
   },
@@ -95,11 +104,14 @@ export const THEMES = {
     name: '暮樱晚霞',
     isDark: false,
     bg: '#FFF6F8',
-    dot: 'rgba(190, 24, 93, 0.07)',
+    maskTint: 'rgba(219, 39, 119, 0.04)',
+    dot: 'rgba(190, 24, 93, 0.075)',
+    shadow: 'rgba(88, 28, 65, 0.08)',
     normal: '#3B2838',
+    normalPalette: ['#331E30', '#482B42', '#5C3955'],
     normalHover: '#1F111E',
     blue: '#2563EB',
-    blueGlow: 'rgba(37, 99, 235, 0.24)',
+    blueGlow: 'rgba(37, 99, 235, 0.26)',
     blockedFlash: '#E11D48',
     blockerFlash: '#F97316',
     hintGlow: '#059669',
@@ -121,11 +133,14 @@ export const THEMES = {
     name: '深夜蓝图',
     isDark: true,
     bg: '#0F172A',
+    maskTint: 'rgba(56, 189, 248, 0.055)',
     dot: 'rgba(148, 163, 184, 0.14)',
+    shadow: 'rgba(0, 0, 0, 0.35)',
     normal: '#E2E8F0',
+    normalPalette: ['#F1F5F9', '#CBD5E1', '#B6C6DC'],
     normalHover: '#FFFFFF',
     blue: '#38BDF8',
-    blueGlow: 'rgba(56, 189, 248, 0.38)',
+    blueGlow: 'rgba(56, 189, 248, 0.42)',
     blockedFlash: '#FB7185',
     blockerFlash: '#FB923C',
     hintGlow: '#34D399',
@@ -185,6 +200,69 @@ export function sliceArrowTrack(cells, dx, dy, uStart, uEnd) {
 
   pts.push(sampleArrowTrack(cells, dx, dy, uEnd));
   return pts;
+}
+
+/** 精简共线中间节点，让圆角 `arcTo` 仅作用于真正 90° 拐角且长直段丝滑笔直 */
+function simplifyCollinear(pts) {
+  if (pts.length <= 2) return pts;
+  const out = [pts[0]];
+  for (let i = 1; i < pts.length - 1; i++) {
+    const a = out[out.length - 1];
+    const b = pts[i];
+    const c = pts[i + 1];
+    const cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+    if (Math.abs(cross) > 1e-4) {
+      out.push(b);
+    }
+  }
+  const last = pts[pts.length - 1];
+  const prev = out[out.length - 1];
+  if (Math.hypot(last[0] - prev[0], last[1] - prev[1]) > 1e-4) {
+    out.push(last);
+  }
+  return out;
+}
+
+/** 计算机关徽章在箭身上的最佳直段锚点参数 s（自动避开 90° 拐角与箭头尖端！） */
+function findBestBadgeOffset(cells) {
+  const L = cells.length - 1;
+  if (L <= 1) return L * 0.38;
+
+  // 合并成若干直段 [startIdx, endIdx]
+  let bestStart = 0;
+  let bestEnd = 1;
+  let bestScore = -1;
+  let segStart = 0;
+  let prevDx = Math.sign(cells[1][0] - cells[0][0]);
+  let prevDy = Math.sign(cells[1][1] - cells[0][1]);
+
+  const evalSeg = (s, e) => {
+    const len = e - s;
+    // 稍微避开最末段头部半格，优先长直段中点
+    const effectiveEnd = e === L ? Math.max(s + 0.35, e - 0.55) : e;
+    const effectiveLen = effectiveEnd - s;
+    const mid = (s + effectiveEnd) * 0.5;
+    const centerBias = 1 - Math.abs(mid / L - 0.45) * 0.35;
+    const score = effectiveLen * centerBias + (len >= 2 ? 0.6 : 0);
+    if (score > bestScore) {
+      bestScore = score;
+      bestStart = s;
+      bestEnd = effectiveEnd;
+    }
+  };
+
+  for (let i = 1; i < L; i++) {
+    const dx = Math.sign(cells[i + 1][0] - cells[i][0]);
+    const dy = Math.sign(cells[i + 1][1] - cells[i][1]);
+    if (dx !== prevDx || dy !== prevDy) {
+      evalSeg(segStart, i);
+      segStart = i;
+      prevDx = dx;
+      prevDy = dy;
+    }
+  }
+  evalSeg(segStart, L);
+  return (bestStart + bestEnd) * 0.5;
 }
 
 function distToSegment(px, py, ax, ay, bx, by) {
@@ -253,7 +331,7 @@ export class BoardRenderer {
   setViewport(cssWidth, cssHeight, dpr = 1, boardW = 19, boardH = 17) {
     this.dpr = Math.min(dpr || 1, 2.5);
     this.cssWidth = Math.max(240, Math.floor(cssWidth));
-    this.cssHeight = Math.max(240, Math.floor(cssHeight));
+    this.cssHeight = Math.max(210, Math.floor(cssHeight));
     if (this.canvas) {
       this.canvas.width = Math.floor(this.cssWidth * this.dpr);
       this.canvas.height = Math.floor(this.cssHeight * this.dpr);
@@ -299,7 +377,6 @@ export class BoardRenderer {
     ];
   }
 
-  /** 传入相对 Canvas 左上角的逻辑坐标进行宽松线段命中判定 */
   hitTestLocal(localX, localY, arrows, tolerance = 0.5) {
     const [gx, gy] = this.screenToGrid(localX, localY);
     let bestArrow = null;
@@ -331,7 +408,6 @@ export class BoardRenderer {
     if (!ctx) return;
     const theme = this.theme;
 
-    // 丝滑相机缩放/聚焦插值（仅用于按钮缩放/居中/提示聚焦；手势拖拽与捏合保持 1:1 零延迟）
     if (this.targetZoom != null) {
       const k = Math.min(1, dt * 14);
       this.zoom += (this.targetZoom - this.zoom) * k;
@@ -396,25 +472,14 @@ export class BoardRenderer {
       ctx.translate(ox, oy);
     }
 
-    // 全主题极淡剪影点阵底纹（清空过程中始终保留优雅剪影感！）
+    // 柔光剪影水墨底衬 + 极淡格点（勾勒出高级画作般的剪影轮廓！）
     if (state.maskGrid) {
-      ctx.fillStyle = theme.dot;
-      const dotR = theme.isDark ? 1.2 : 1.15;
-      for (let y = 0; y < state.height; y++) {
-        for (let x = 0; x < state.width; x++) {
-          if (state.maskGrid[y * state.width + x]) {
-            const [px, py] = this.gridToScreen(x, y);
-            ctx.beginPath();
-            ctx.arc(px, py, dotR, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
-      }
+      this._drawSilhouetteBackdrop(ctx, state.maskGrid, state.width, state.height, theme);
     }
 
     const activeArrows = state.arrows.filter((a) => a.state !== 'gone');
 
-    // 1. 射线预览 & 提示引导线
+    // 1. 智能分色射线预览 & 提示引导线
     if (state.showSightlines) {
       this._drawAllSightlines(ctx, activeArrows, state.width, state.height, theme);
     }
@@ -428,7 +493,7 @@ export class BoardRenderer {
     // 2. 双子 / 钥匙连接线
     this._drawSpecialLinks(ctx, activeArrows, state.hoveredId, nowSec, theme);
 
-    // 3. 按层级绘制箭头（含优雅开局展开动效）
+    // 3. 按层级绘制雕塑圆角箭头
     const drawOrder = activeArrows.slice().sort((a, b) => {
       const rank = (x) => {
         if (x.state === 'exiting') return 5;
@@ -445,14 +510,53 @@ export class BoardRenderer {
       this._drawArrow(ctx, arrow, state, nowSec, theme);
     }
 
-    // 4. 拨弦扫箭发光丝带（Swipe-to-Strum）
+    // 4. 拨弦扫箭发光丝带
     if (state.strumTrail && state.strumTrail.length >= 2) {
       this._drawStrumTrail(ctx, state.strumTrail, theme);
     }
 
-    // 5. 特效层（撞击火花、光环、开锁光球、彩色音符、彩带、高对比度浮字）
+    // 5. 特效层
     this._drawEffects(ctx, state.effects, theme);
 
+    ctx.restore();
+  }
+
+  _drawSilhouetteBackdrop(ctx, maskGrid, width, height, theme) {
+    const cs = this.cellSize;
+    const pad = cs * 0.08;
+    const cellW = cs + pad * 2;
+    const rad = Math.min(6, cs * 0.24);
+
+    // 柔和剪影底衬块
+    ctx.save();
+    ctx.fillStyle = theme.maskTint || 'rgba(59, 130, 246, 0.035)';
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        if (!maskGrid[y * width + x]) continue;
+        const rx = this.originX + x * cs - pad;
+        const ry = this.originY + y * cs - pad;
+        ctx.beginPath();
+        if (typeof ctx.roundRect === 'function') {
+          ctx.roundRect(rx, ry, cellW, cellW, rad);
+        } else {
+          ctx.rect(rx, ry, cellW, cellW);
+        }
+        ctx.fill();
+      }
+    }
+
+    // 精致网格微点
+    ctx.fillStyle = theme.dot;
+    const dotR = Math.max(0.95, Math.min(1.45, cs * 0.055));
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        if (!maskGrid[y * width + x]) continue;
+        const [px, py] = this.gridToScreen(x, y);
+        ctx.beginPath();
+        ctx.arc(px, py, dotR, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
     ctx.restore();
   }
 
@@ -494,7 +598,6 @@ export class BoardRenderer {
 
       const [sx, sy] = this.gridToScreen(hx + dx * 0.4, hy + dy * 0.4);
       if (check.ok) {
-        // 畅通可飞箭头：翠绿清透射线直通棋盘外，一眼分辨最优突破口！
         const ray = getRayCells(a, width, height);
         const [ex, ey] = this.gridToScreen(hx + dx * (ray.length + 0.9), hy + dy * (ray.length + 0.9));
         ctx.strokeStyle = theme.isDark ? 'rgba(52, 211, 153, 0.48)' : 'rgba(16, 185, 129, 0.42)';
@@ -504,7 +607,6 @@ export class BoardRenderer {
         ctx.lineTo(ex, ey);
         ctx.stroke();
       } else if (blocker.blocked && blocker.hitCell) {
-        // 受阻箭头：射线精准止于首个阻挡点并标示微弱截断点，告别全屏乱线！
         const stopDist = Math.max(0.42, blocker.gap + 0.72);
         const [ex, ey] = this.gridToScreen(hx + dx * stopDist, hy + dy * stopDist);
         ctx.strokeStyle = theme.isDark ? 'rgba(148, 163, 184, 0.24)' : 'rgba(100, 116, 139, 0.22)';
@@ -535,8 +637,8 @@ export class BoardRenderer {
 
     ctx.save();
     ctx.strokeStyle = theme.hintGlow;
-    ctx.globalAlpha = 0.45 + Math.sin(nowSec * 6) * 0.18;
-    ctx.lineWidth = Math.max(2, this.cellSize * 0.11);
+    ctx.globalAlpha = 0.48 + Math.sin(nowSec * 6) * 0.18;
+    ctx.lineWidth = Math.max(2.2, this.cellSize * 0.115);
     ctx.setLineDash([this.cellSize * 0.25, this.cellSize * 0.2]);
     ctx.lineDashOffset = -nowSec * this.cellSize * 2.2;
     ctx.beginPath();
@@ -590,7 +692,9 @@ export class BoardRenderer {
     const isHint = arrow.id === state.hintArrowId;
     const isReverseMode = state.toolMode === 'reverse';
 
-    let color = theme.normal;
+    // 3 阶雅致墨色浓淡层次，让相邻折线与嵌套螺旋极易分辨、赏心悦目
+    const palette = theme.normalPalette || [theme.normal];
+    let color = palette[arrow.id % palette.length];
     let glowColor = null;
     let glowBlur = 0;
     let widthMul = 1;
@@ -598,12 +702,12 @@ export class BoardRenderer {
     if (arrow.kind === 'blue') {
       color = theme.blue;
       glowColor = theme.blueGlow;
-      glowBlur = 8;
+      glowBlur = 10;
       widthMul = 1.24;
     } else if (arrow.kind === 'key') {
       color = theme.key;
-      glowColor = 'rgba(245, 158, 11, 0.25)';
-      glowBlur = 6;
+      glowColor = 'rgba(245, 158, 11, 0.28)';
+      glowBlur = 7;
       widthMul = 1.12;
     } else if (arrow.kind === 'lock' && !arrow.keyUnlocked) {
       color = theme.lock;
@@ -615,8 +719,8 @@ export class BoardRenderer {
       color = theme.bomb;
       widthMul = 1.14;
       if ((arrow.bombFuse || 9) <= 3) {
-        glowColor = 'rgba(239, 68, 68, 0.45)';
-        glowBlur = 7 + Math.sin(nowSec * 12) * 3;
+        glowColor = 'rgba(239, 68, 68, 0.48)';
+        glowBlur = 8 + Math.sin(nowSec * 12) * 3;
       }
     } else if (arrow.kind === 'twin') {
       color = theme.twin;
@@ -624,31 +728,31 @@ export class BoardRenderer {
     } else if (arrow.kind === 'chime') {
       color = theme.chime;
       glowColor = theme.chimeGlow;
-      glowBlur = 7 + Math.sin(nowSec * 5) * 2.5;
+      glowBlur = 8 + Math.sin(nowSec * 5) * 2.5;
       widthMul = 1.16;
     }
 
     if (arrow.flashTimer > 0) {
       color = arrow.flashColor || theme.blockedFlash;
-      glowColor = 'rgba(239, 68, 68, 0.45)';
-      glowBlur = 9;
+      glowColor = 'rgba(239, 68, 68, 0.48)';
+      glowBlur = 10;
       widthMul = 1.26;
     } else if (isHint) {
       color = arrow.kind === 'blue' ? theme.blue : theme.hintGlow;
-      glowColor = 'rgba(16, 185, 129, 0.55)';
-      glowBlur = 10 + Math.sin(nowSec * 7) * 4;
-      widthMul = 1.32;
+      glowColor = 'rgba(16, 185, 129, 0.58)';
+      glowBlur = 11 + Math.sin(nowSec * 7) * 4;
+      widthMul = 1.3;
     } else if (isHovered && arrow.state === 'idle') {
       if (isReverseMode) {
         color = '#8B5CF6';
-        glowColor = 'rgba(139, 92, 246, 0.42)';
-        glowBlur = 8;
-        widthMul = 1.28;
+        glowColor = 'rgba(139, 92, 246, 0.44)';
+        glowBlur = 9;
+        widthMul = 1.26;
       } else {
         if (arrow.kind === 'normal') color = theme.normalHover;
-        glowColor = arrow.kind === 'blue' ? 'rgba(45, 133, 245, 0.4)' : 'rgba(59, 130, 246, 0.22)';
-        glowBlur = 6;
-        widthMul = Math.max(widthMul, 1.18);
+        glowColor = arrow.kind === 'blue' ? 'rgba(45, 133, 245, 0.42)' : 'rgba(59, 130, 246, 0.24)';
+        glowBlur = 7;
+        widthMul = Math.max(widthMul, 1.16);
       }
     }
 
@@ -660,7 +764,8 @@ export class BoardRenderer {
     const L = cells.length - 1;
     const [dx, dy] = getDirection(arrow);
     const u = arrow.slideOffset || 0;
-    const baseStroke = Math.max(1.9, Math.min(3.5, this.cellSize * 0.145));
+    // 更饱满舒展的矢量缎带线宽（随棋盘密度自适应）
+    const baseStroke = Math.max(2.2, Math.min(4.4, this.cellSize * 0.18));
     const { color, glowColor, glowBlur, widthMul, isHovered, isReverseMode } = this._resolveArrowStyle(
       arrow,
       state,
@@ -669,7 +774,6 @@ export class BoardRenderer {
     );
     const strokeW = baseStroke * widthMul;
 
-    // 轻盈开局渐显入场（不阻挡任何点击）
     let alpha = 1;
     if (state.enterAge != null && state.enterAge < 0.34 && arrow.state === 'idle') {
       const delay = (arrow.id % 12) * 0.012;
@@ -679,7 +783,7 @@ export class BoardRenderer {
       alpha = Math.max(0, 1 - (arrow.exitProgress - 0.72) / 0.28);
     }
 
-    const tipInset = 0.17;
+    const tipInset = 0.18;
     const lineEnd = Math.max(u + 0.05, u + L - tipInset);
     const pts = sliceArrowTrack(cells, dx, dy, u, lineEnd);
     const [headGx, headGy] = sampleArrowTrack(cells, dx, dy, u + L);
@@ -689,47 +793,68 @@ export class BoardRenderer {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    // 飞出弦光尾迹（Exiting sonic trail）
+    // 飞出弦光尾迹
     if (arrow.state === 'exiting' && u > 0.25) {
-      const trailStart = Math.max(0, u - 2.6);
+      const trailStart = Math.max(0, u - 2.8);
       const trailPts = sliceArrowTrack(cells, dx, dy, trailStart, u + 0.2);
       ctx.save();
       ctx.strokeStyle = arrow.exitTrailColor || color;
-      ctx.globalAlpha = alpha * 0.32;
+      ctx.globalAlpha = alpha * 0.34;
       ctx.lineWidth = strokeW * 1.9;
-      this._traceScreenPath(ctx, trailPts);
+      this._traceRoundedScreenPath(ctx, trailPts);
       ctx.stroke();
       ctx.restore();
     }
 
+    // 冰封晶体外壳
     if (arrow.kind === 'ice' && (arrow.iceCount || 0) > 0) {
       ctx.save();
       ctx.strokeStyle = theme.iceShell;
-      ctx.lineWidth = strokeW * 3.1;
-      this._traceScreenPath(ctx, pts);
+      ctx.lineWidth = strokeW * 2.85;
+      this._traceRoundedScreenPath(ctx, pts);
       ctx.stroke();
       ctx.restore();
     }
 
+    // 柔纸微投影或特效光晕
     if (glowColor && glowBlur > 0) {
       ctx.shadowColor = glowColor;
       ctx.shadowBlur = glowBlur;
+      ctx.shadowOffsetY = 0;
+    } else if (theme.shadow) {
+      ctx.shadowColor = theme.shadow;
+      ctx.shadowBlur = 3;
+      ctx.shadowOffsetY = 1.2;
     }
 
     ctx.strokeStyle = color;
     ctx.lineWidth = strokeW;
     if (arrow.kind === 'lock' && !arrow.keyUnlocked) {
-      ctx.setLineDash([this.cellSize * 0.26, this.cellSize * 0.14]);
+      ctx.setLineDash([this.cellSize * 0.26, this.cellSize * 0.15]);
     }
-    this._traceScreenPath(ctx, pts);
+    this._traceRoundedScreenPath(ctx, pts);
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // 锋利三角形箭头
+    // 蓝色主箭尾端精致圆珠点饰（一眼识别视觉主角！）
+    if (arrow.kind === 'blue' && pts.length >= 2) {
+      const [tx, ty] = this.gridToScreen(pts[0][0], pts[0][1]);
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(tx, ty, strokeW * 0.68, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = theme.badgeBg;
+      ctx.beginPath();
+      ctx.arc(tx, ty, strokeW * 0.26, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 燕尾流线雕塑箭头（比生硬三角更有锐气与高级感）
     const [hx, hy] = this.gridToScreen(headGx, headGy);
-    const tipLen = this.cellSize * (arrow.kind === 'blue' ? 0.34 : 0.3);
-    const backLen = this.cellSize * (arrow.kind === 'blue' ? 0.22 : 0.2);
-    const wingHalf = this.cellSize * (arrow.kind === 'blue' ? 0.23 : 0.2);
+    const tipLen = this.cellSize * (arrow.kind === 'blue' ? 0.38 : 0.33);
+    const backLen = this.cellSize * (arrow.kind === 'blue' ? 0.24 : 0.22);
+    const notchLen = backLen * 0.56;
+    const wingHalf = this.cellSize * (arrow.kind === 'blue' ? 0.26 : 0.225);
     const px = -dy;
     const py = dx;
 
@@ -737,11 +862,12 @@ export class BoardRenderer {
     ctx.beginPath();
     ctx.moveTo(hx + dx * tipLen, hy + dy * tipLen);
     ctx.lineTo(hx - dx * backLen + px * wingHalf, hy - dy * backLen + py * wingHalf);
+    ctx.lineTo(hx - dx * notchLen, hy - dy * notchLen);
     ctx.lineTo(hx - dx * backLen - px * wingHalf, hy - dy * backLen - py * wingHalf);
     ctx.closePath();
     ctx.fill();
 
-    // 反转模式下悬停实时预览尾部反转方向！
+    // 反转模式下悬停实时预览尾部反转方向
     if (isReverseMode && isHovered && arrow.state === 'idle' && cells.length >= 2) {
       const [t0x, t0y] = cells[0];
       const [t1x, t1y] = cells[1];
@@ -751,11 +877,13 @@ export class BoardRenderer {
       const rpx = -rdy;
       const rpy = rdx;
       ctx.save();
-      ctx.globalAlpha = 0.72;
+      ctx.shadowBlur = 0;
+      ctx.globalAlpha = 0.78;
       ctx.fillStyle = '#A855F7';
       ctx.beginPath();
-      ctx.moveTo(tx + rdx * tipLen * 1.05, ty + rdy * tipLen * 1.05);
+      ctx.moveTo(tx + rdx * tipLen * 1.04, ty + rdy * tipLen * 1.04);
       ctx.lineTo(tx - rdx * backLen + rpx * wingHalf, ty - rdy * backLen + rpy * wingHalf);
+      ctx.lineTo(tx - rdx * notchLen, ty - rdy * notchLen);
       ctx.lineTo(tx - rdx * backLen - rpx * wingHalf, ty - rdy * backLen - rpy * wingHalf);
       ctx.closePath();
       ctx.fill();
@@ -763,6 +891,7 @@ export class BoardRenderer {
     }
 
     ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
 
     if (arrow.state !== 'exiting') {
       this._drawSpecialBadge(ctx, arrow, u, L, dx, dy, color, theme);
@@ -771,13 +900,35 @@ export class BoardRenderer {
     ctx.restore();
   }
 
-  _traceScreenPath(ctx, gridPts) {
+  /** 动态圆角折线路径（所有 90° 拐角自适应弧度过渡，如建筑线条般丝滑舒展！） */
+  _traceRoundedScreenPath(ctx, gridPts) {
+    const clean = simplifyCollinear(gridPts);
+    const n = clean.length;
     ctx.beginPath();
-    for (let i = 0; i < gridPts.length; i++) {
-      const [sx, sy] = this.gridToScreen(gridPts[i][0], gridPts[i][1]);
-      if (i === 0) ctx.moveTo(sx, sy);
-      else ctx.lineTo(sx, sy);
+    if (n === 0) return;
+
+    const screenPts = clean.map((p) => this.gridToScreen(p[0], p[1]));
+    ctx.moveTo(screenPts[0][0], screenPts[0][1]);
+    if (n === 2) {
+      ctx.lineTo(screenPts[1][0], screenPts[1][1]);
+      return;
     }
+
+    const maxRad = this.cellSize * 0.3;
+    for (let i = 1; i < n - 1; i++) {
+      const [ax, ay] = screenPts[i - 1];
+      const [bx, by] = screenPts[i];
+      const [cx, cy] = screenPts[i + 1];
+      const len1 = Math.hypot(bx - ax, by - ay);
+      const len2 = Math.hypot(cx - bx, cy - by);
+      const r = Math.min(maxRad, len1 * 0.44, len2 * 0.44);
+      if (r > 0.8) {
+        ctx.arcTo(bx, by, cx, cy, r);
+      } else {
+        ctx.lineTo(bx, by);
+      }
+    }
+    ctx.lineTo(screenPts[n - 1][0], screenPts[n - 1][1]);
   }
 
   _drawSpecialBadge(ctx, arrow, u, L, dx, dy, color, theme) {
@@ -789,28 +940,33 @@ export class BoardRenderer {
     const isChime = arrow.kind === 'chime';
     if (!isIce && !isLock && !isKey && !isBomb && !isTwin && !isChime) return;
 
-    const midS = u + L * 0.42;
-    const [mgx, mgy] = sampleArrowTrack(arrow.cells, dx, dy, midS);
+    // 缓存最长直段锚点，确保机关徽章端正镶嵌于直段中心，绝不压在丑陋的拐角上！
+    if (arrow._badgeAnchor == null || arrow._badgeAnchorLen !== arrow.cells.length) {
+      arrow._badgeAnchor = findBestBadgeOffset(arrow.cells);
+      arrow._badgeAnchorLen = arrow.cells.length;
+    }
+    const anchorS = u + arrow._badgeAnchor;
+    const [mgx, mgy] = sampleArrowTrack(arrow.cells, dx, dy, anchorS);
     const [bx, by] = this.gridToScreen(mgx, mgy);
-    const r = Math.max(6.2, Math.min(10.5, this.cellSize * 0.37));
+    const r = Math.max(6.4, Math.min(10.8, this.cellSize * 0.37));
 
     ctx.save();
     if (isTwin) {
       ctx.fillStyle = theme.badgeBg;
       ctx.strokeStyle = color;
-      ctx.lineWidth = 1.8;
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(bx, by - r * 0.85);
-      ctx.lineTo(bx + r * 0.85, by);
-      ctx.lineTo(bx, by + r * 0.85);
-      ctx.lineTo(bx - r * 0.85, by);
+      ctx.moveTo(bx, by - r * 0.88);
+      ctx.lineTo(bx + r * 0.88, by);
+      ctx.lineTo(bx, by + r * 0.88);
+      ctx.lineTo(bx - r * 0.88, by);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
 
       ctx.fillStyle = color;
       ctx.beginPath();
-      ctx.arc(bx, by, r * 0.28, 0, Math.PI * 2);
+      ctx.arc(bx, by, r * 0.3, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
       return;
@@ -826,7 +982,7 @@ export class BoardRenderer {
             ? '#F59E0B'
             : '#92400E';
     ctx.strokeStyle = theme.badgeBg;
-    ctx.lineWidth = 1.8;
+    ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.arc(bx, by, r, 0, Math.PI * 2);
     ctx.fill();
@@ -932,7 +1088,6 @@ export class BoardRenderer {
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.globalAlpha = t < 0.65 ? 0.98 : (1 - t) / 0.35;
-        // 高对比度背景描边，彻底修复深色主题与重叠箭阵下浮字难以辨认的问题
         ctx.lineJoin = 'round';
         ctx.lineWidth = 4;
         ctx.strokeStyle = theme.isDark ? 'rgba(15, 23, 42, 0.92)' : 'rgba(255, 255, 255, 0.92)';

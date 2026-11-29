@@ -11,6 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { APP_VERSION, APP_VERSION_CODE } from '../packages/core/version.js';
 import { ACHIEVEMENTS, ArrowChimeEngine, computeConsecutiveStreak } from '../packages/core/engine.js';
 import { ALL_SHAPE_IDS, buildLevel, getLevelSpec } from '../packages/core/levels.js';
 import { generateShapePuzzle } from '../packages/core/generator.js';
@@ -29,7 +30,15 @@ function assert(cond, msg) {
   }
 }
 
-// 1. Sync integrity
+// 1. Sync & version consistency integrity
+const rootPkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+const mobilePkg = JSON.parse(fs.readFileSync(path.join(root, 'apps/mobile-app/package.json'), 'utf8'));
+const swText = fs.readFileSync(path.join(root, 'apps/mobile-web/sw.js'), 'utf8');
+assert(rootPkg.version === APP_VERSION, `Version mismatch: package.json=${rootPkg.version} vs version.js=${APP_VERSION}`);
+assert(mobilePkg.version === APP_VERSION, `Version mismatch: mobile-app/package.json=${mobilePkg.version} vs ${APP_VERSION}`);
+assert(swText.includes(`arrowchime-v${APP_VERSION}`), `Service Worker cache version out of sync with ${APP_VERSION}`);
+assert(Number.isInteger(APP_VERSION_CODE) && APP_VERSION_CODE >= 10000, `Invalid APP_VERSION_CODE ${APP_VERSION_CODE}`);
+
 const coreDir = path.join(root, 'packages', 'core');
 const coreFiles = fs.readdirSync(coreDir).filter((f) => f.endsWith('.js'));
 for (const target of ['apps/mobile-web/core', 'apps/miniprogram/core']) {
@@ -287,6 +296,7 @@ for (const mpRel of [
   'apps/miniprogram/app.js',
   'apps/miniprogram/app.wxss',
   'apps/miniprogram/utils/mp-audio.js',
+  'apps/miniprogram/utils/mp-ad.js',
   'apps/miniprogram/pages/index/index.wxml',
   'apps/miniprogram/pages/index/index.wxss',
   'apps/miniprogram/pages/index/index.js',
