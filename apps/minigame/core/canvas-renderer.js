@@ -569,7 +569,8 @@ export class BoardRenderer {
     const cellW = cs + pad * 2;
     const rad = Math.min(6, cs * 0.24);
 
-    // 柔和剪影底衬块
+    // 柔和剪影底衬块（纯 moveTo + arcTo 实现，100% 兼容旧版 Chromium / 微信小游戏开发者工具！）
+    const r = Math.max(0, Math.min(rad, cellW * 0.5));
     ctx.save();
     ctx.fillStyle = theme.maskTint || 'rgba(59, 130, 246, 0.035)';
     for (let y = 0; y < height; y++) {
@@ -578,8 +579,13 @@ export class BoardRenderer {
         const rx = this.originX + x * cs - pad;
         const ry = this.originY + y * cs - pad;
         ctx.beginPath();
-        if (typeof ctx.roundRect === 'function') {
-          ctx.roundRect(rx, ry, cellW, cellW, rad);
+        if (r > 0.5) {
+          ctx.moveTo(rx + r, ry);
+          ctx.arcTo(rx + cellW, ry, rx + cellW, ry + cellW, r);
+          ctx.arcTo(rx + cellW, ry + cellW, rx, ry + cellW, r);
+          ctx.arcTo(rx, ry + cellW, rx, ry, r);
+          ctx.arcTo(rx, ry, rx + cellW, ry, r);
+          ctx.closePath();
         } else {
           ctx.rect(rx, ry, cellW, cellW);
         }
