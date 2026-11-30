@@ -25,7 +25,7 @@
     }
   },
   "compileType": "game",
-  "libVersion": "3.5.0",
+  "libVersion": "3.7.0",
   "appid": "wx8ba158a547bca23e",
   "projectname": "ArrowChimeMiniGame",
   "condition": {

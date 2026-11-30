@@ -379,6 +379,7 @@ for (const mpRel of [
   'apps/minigame/game.js',
   'apps/minigame/utils/mg-audio.js',
   'apps/minigame/utils/mg-ad.js',
+  'apps/minigame/utils/mg-social.js',
   'apps/minigame/openDataContext/index.js',
   'apps/minigame/assets/share-cover.jpg',
   'apps/minigame/upload-materials/01-微信小游戏后台逐项填写清单.md',
@@ -429,6 +430,19 @@ assert(
   !/[\uFE0E\uFE0F\u200D]/.test(odcSrc) && !/\?\./.test(odcSrc) && !/=>/.test(odcSrc),
   'apps/minigame/openDataContext/index.js must be pure ES5 (no ?., =>, or U+FE0F) for maximum WeChat subcontext compatibility'
 );
+const mgSocialSrc = fs.readFileSync(path.join(root, 'apps/minigame/utils/mg-social.js'), 'utf8');
+assert(
+  mgSocialSrc.includes('createGameClubButton') &&
+    mgSocialSrc.includes('createPageManager') &&
+    mgSocialSrc.includes('RECOMMEND_OPENLINK') &&
+    mgSocialSrc.includes('requestSubscribeSystemMessage') &&
+    mgSocialSrc.includes('SYS_MSG_TYPE_RANK') &&
+    mgSocialSrc.includes('showShareImageMenu') &&
+    !/[\uFE0E\uFE0F\u200D]/.test(mgSocialSrc),
+  'apps/minigame/utils/mg-social.js must integrate all 4 official WeChat social capabilities with zero U+FE0F'
+);
+const shareCardSrc = fs.readFileSync(path.join(root, 'packages/core/share-card.js'), 'utf8');
+assert(shareCardSrc.includes('export function drawSharePoster'), 'packages/core/share-card.js must export drawSharePoster');
 for (const coreMod of fs.readdirSync(path.join(root, 'packages/core')).filter((f) => f.endsWith('.js'))) {
   const src = fs.readFileSync(path.join(root, 'packages/core', coreMod), 'utf8');
   assert(
