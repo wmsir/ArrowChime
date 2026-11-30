@@ -13,7 +13,7 @@
  */
 
 import { AnalyticsTracker } from './analytics.js';
-import { BoardRenderer, sampleArrowTrack, THEMES } from './canvas-renderer.js';
+import { ARROW_SKINS, BoardRenderer, sampleArrowTrack, THEMES } from './canvas-renderer.js';
 import {
   buildLevel,
   CAMPAIGN_LEVEL_COUNT,
@@ -36,14 +36,102 @@ import {
   validateReverseMove,
 } from './solver.js';
 
-export const THEME_ORDER = ['classic', 'paper', 'jade', 'sakura', 'blueprint'];
-export const THEME_UNLOCK_COSTS = { classic: 0, paper: 0, jade: 40, sakura: 50, blueprint: 65 };
+export const THEME_ORDER = ['classic', 'paper', 'jade', 'sakura', 'blueprint', 'amber', 'bamboo', 'starry'];
+export const THEME_UNLOCK_COSTS = {
+  classic: 0,
+  paper: 0,
+  jade: 60,
+  sakura: 80,
+  blueprint: 100,
+  amber: 140,
+  bamboo: 180,
+  starry: 240,
+};
+/** 整百章节里程碑自动解锁画纸（也可提前用音符币收藏） */
+export const THEME_MILESTONE_LEVELS = {
+  amber: 100,
+  bamboo: 200,
+  starry: 400,
+};
+export const ARROW_SKIN_CATALOG = [
+  { id: 'classic', name: '经典素墨', icon: '➔', desc: '雅致三阶浓淡墨韵，经典百搭', coins: 0, milestoneLevel: 0 },
+  { id: 'gold', name: '鎏金镶边', icon: '✦', desc: '箭锋鎏金描边与金色飞光尾迹（过100关免费解锁）', coins: 120, milestoneLevel: 100 },
+  { id: 'neon', name: '霓虹流光', icon: '⚡', desc: '冰蓝霓虹流光箭羽与清脆尾痕（过200关免费解锁）', coins: 180, milestoneLevel: 200 },
+  { id: 'jade_blade', name: '青韵玉锋', icon: '◆', desc: '翠玉锋芒与温润青瓷尾珠（过300关免费解锁）', coins: 240, milestoneLevel: 300 },
+  { id: 'starlight', name: '星尘羽箭', icon: '★', desc: '紫金星尘箭锋与梦幻星光尾迹（过500关免费解锁）', coins: 320, milestoneLevel: 500 },
+];
 export const ZOOM_STEPS = [1, 1.35, 1.75];
 export const CAMPAIGN_MODES = ['classic', 'clear_all', 'twist', 'concert'];
 export const FREE_DAILY_HINTS = 5;
 export const HINT_PACK_COST = 15;
+export const REVERSE_PACK_COST = 20;
+export const UNDO_PACK_COST = 15;
+export const COIN_REVIVE_COST = 25;
 export const STREAK_REPAIR_COST = 30;
+export const MAX_DAILY_REPLAY_COINS = 24;
+export const MAX_WEEKLY_STREAK_REPAIRS = 1;
 export const DAILY_CHECKIN_REWARDS = [20, 25, 30, 40, 50, 60, 100];
+
+/** 首次遇见特殊机关时的说明卡内容（跨端统一） */
+export const MECHANIC_INTRO_CARDS = {
+  keys: {
+    id: 'keys',
+    icon: '🔑',
+    title: '新机关 · 金钥与锁门',
+    summary: '带锁头的棕色箭头暂时无法移动，先放飞对应的金色钥匙箭即可远程解锁！',
+    tip: '点击或悬停锁门箭时，对应钥匙箭会同步高亮提示。',
+  },
+  ice: {
+    id: 'ice',
+    icon: '❄',
+    title: '新机关 · 冰封融化',
+    summary: '覆盖冰晶与数字的蓝色箭头需先破冰：每放飞任意 1 支箭，数字减 1，归零后即可自由放飞！',
+    tip: '如果同时遇到铃音箭，放飞铃音箭可一次性让全体冰封 -2。',
+  },
+  bombs: {
+    id: 'bombs',
+    icon: '💣',
+    title: '新机关 · 定时引信炸弹',
+    summary: '红色炸弹箭带有引信倒计时：每放飞 1 支其他箭，引信减 1；归零将会引爆并扣除 1 颗红心！',
+    tip: '优先为炸弹箭清出通道并尽早放飞，或用铃音箭为炸弹补充 +2 引信。',
+  },
+  twins: {
+    id: 'twins',
+    icon: '🔗',
+    title: '新机关 · 双子连动',
+    summary: '虚线相连的两支紫色双子箭必须同步起飞：只有双方前方都完全无遮挡时，点击任一支即可双箭齐飞！',
+    tip: '如果其中一支前方仍有阻挡，另一支会弹回并扣心，请先确认两侧通道。',
+  },
+  chimes: {
+    id: 'chimes',
+    icon: '🔔',
+    title: '新机关 · 铃音共鸣箭',
+    summary: '金色铃音箭是你的强力助手机关：放飞后释放治愈声波，全体冰封 -2、炸弹引信 +2，并大幅充能共鸣！',
+    tip: '遇到冰封或紧急炸弹局时，优先放飞铃音箭往往能瞬间扭转战局。',
+  },
+  pitches: {
+    id: 'pitches',
+    icon: '🎼',
+    title: '新机关 · 音高音阶箭',
+    summary: '标有数字 1 / 2 / 3 的青色音高箭按顺序放飞可奏出华彩音阶，首通额外获赠 +5 音符币并快速充能！',
+    tip: '乱序放飞不会扣心，按 1→2→3 顺序放飞即可领取连奏奖励。',
+  },
+};
+
+/** 规范化启动/分享参数签名（用于小游戏 onShow 防切后台重复开局） */
+export function buildLaunchQueryKey(opts) {
+  const q = (opts && opts.query) || {};
+  const fields = ['mode', 'level', 'fm', 'fs', 'shape', 'diff', 'obj', 'twist', 'seed'];
+  const parts = [];
+  for (const k of fields) {
+    if (q[k] !== undefined && q[k] !== null && String(q[k]) !== '') {
+      parts.push(`${k}=${String(q[k])}`);
+    }
+  }
+  if (parts.length === 0) return '';
+  if (opts && opts.shareTicket) parts.push(`st=${String(opts.shareTicket)}`);
+  return parts.join('&');
+}
 
 export const NEWCOMER_GOALS = [
   { id: 'goal_clear_1', icon: '🌱', title: '完成第 1 关', reward: 20, check: (s) => (s.stats.totalLevelsCleared || 0) >= 1 },
@@ -81,6 +169,7 @@ export const ACHIEVEMENTS = [
 const DEFAULT_SAVE = {
   completed: {},
   theme: 'classic',
+  arrowSkin: 'classic',
   bestRush: 0,
   songMode: 'auto',
   muted: false,
@@ -88,6 +177,8 @@ const DEFAULT_SAVE = {
   unlockedSongs: ['canon', 'jasmine', 'twinkle', 'ode'],
   unlockedTimbres: ['auto', 'harp'],
   unlockedThemes: ['classic', 'paper'],
+  unlockedSkins: ['classic'],
+  seenMechanics: [],
   claimedChests: [],
   claimedGoals: [],
   checkin: {
@@ -97,6 +188,15 @@ const DEFAULT_SAVE = {
   dailyHints: {
     date: '',
     remaining: FREE_DAILY_HINTS,
+  },
+  dailyReplayCoins: {
+    date: '',
+    earned: 0,
+  },
+  streakRepairs: {},
+  clockGuard: {
+    maxTs: 0,
+    maxDateKey: '',
   },
   settings: {
     volume: 0.9,
@@ -171,7 +271,7 @@ export function computeConsecutiveStreak(dates, todayKey = getTodayKey()) {
   return streak;
 }
 
-function mergeSave(raw) {
+function mergeSave(raw, nowTs = Date.now()) {
   const base = raw && typeof raw === 'object' ? raw : {};
   const completed = { ...(base.completed || {}) };
   const unlockedLevelByMode = { ...DEFAULT_SAVE.unlockedLevelByMode };
@@ -191,10 +291,33 @@ function mergeSave(raw) {
   const dailyCompletedDates = Array.isArray(base.stats?.dailyCompletedDates)
     ? base.stats.dailyCompletedDates.slice()
     : [];
-  const today = getTodayKey();
-  const savedHints = base.dailyHints && base.dailyHints.date === today
-    ? { date: today, remaining: Math.max(0, Number(base.dailyHints.remaining) || 0) }
-    : { date: today, remaining: FREE_DAILY_HINTS };
+  const today = getTodayKey(new Date(nowTs));
+  const prevMaxTs = Number(base.clockGuard?.maxTs) || 0;
+  const prevMaxDate = typeof base.clockGuard?.maxDateKey === 'string' ? base.clockGuard.maxDateKey : '';
+  const rolledBack = (prevMaxTs > 0 && nowTs < prevMaxTs - 60000) || (prevMaxDate && today < prevMaxDate);
+  const clockGuard = {
+    maxTs: Math.max(prevMaxTs, nowTs),
+    maxDateKey: prevMaxDate && prevMaxDate > today ? prevMaxDate : today,
+  };
+
+  let savedHints;
+  if (base.dailyHints && typeof base.dailyHints.date === 'string' && base.dailyHints.date) {
+    if (!rolledBack && today > base.dailyHints.date) {
+      savedHints = { date: today, remaining: FREE_DAILY_HINTS };
+    } else {
+      savedHints = {
+        date: base.dailyHints.date,
+        remaining: Math.max(0, Number(base.dailyHints.remaining) || 0),
+      };
+    }
+  } else {
+    savedHints = { date: today, remaining: FREE_DAILY_HINTS };
+  }
+
+  const dailyReplayCoins =
+    base.dailyReplayCoins && base.dailyReplayCoins.date === today
+      ? { date: today, earned: Math.max(0, Number(base.dailyReplayCoins.earned) || 0) }
+      : { date: today, earned: 0 };
 
   const unlockedSongs = Array.from(
     new Set([...DEFAULT_SAVE.unlockedSongs, ...(Array.isArray(base.unlockedSongs) ? base.unlockedSongs : [])])
@@ -206,14 +329,22 @@ function mergeSave(raw) {
     new Set([...DEFAULT_SAVE.unlockedThemes, ...(Array.isArray(base.unlockedThemes) ? base.unlockedThemes : [])])
   );
   if (base.theme && !unlockedThemes.includes(base.theme)) unlockedThemes.push(base.theme);
+  const unlockedSkins = Array.from(
+    new Set([...DEFAULT_SAVE.unlockedSkins, ...(Array.isArray(base.unlockedSkins) ? base.unlockedSkins : [])])
+  );
+  const arrowSkin = base.arrowSkin && ARROW_SKINS[base.arrowSkin] ? base.arrowSkin : 'classic';
+  if (!unlockedSkins.includes(arrowSkin)) unlockedSkins.push(arrowSkin);
 
   return {
     ...DEFAULT_SAVE,
     ...base,
+    arrowSkin,
     coins: Number.isFinite(Number(base.coins)) ? Math.max(0, Math.floor(Number(base.coins))) : DEFAULT_SAVE.coins,
     unlockedSongs,
     unlockedTimbres,
     unlockedThemes,
+    unlockedSkins,
+    seenMechanics: Array.isArray(base.seenMechanics) ? base.seenMechanics.slice() : [],
     claimedChests: Array.isArray(base.claimedChests) ? base.claimedChests.slice() : [],
     claimedGoals: Array.isArray(base.claimedGoals) ? base.claimedGoals.slice() : [],
     checkin: {
@@ -221,6 +352,9 @@ function mergeSave(raw) {
       ...(base.checkin || {}),
     },
     dailyHints: savedHints,
+    dailyReplayCoins,
+    streakRepairs: base.streakRepairs && typeof base.streakRepairs === 'object' ? { ...base.streakRepairs } : {},
+    clockGuard,
     settings: {
       ...DEFAULT_SAVE.settings,
       ...(base.settings || {}),
@@ -262,11 +396,14 @@ export class ArrowChimeEngine {
     this.analytics = new AnalyticsTracker({
       platform: adapters.platform || 'web',
       handler: adapters.analyticsHandler || null,
+      endpoint: adapters.analyticsEndpoint || '',
     });
 
-    this.save = mergeSave(this.storage.load());
+    this._nowProvider = typeof adapters.now === 'function' ? adapters.now : () => Date.now();
+    this.save = mergeSave(this.storage.load(), this._getNowTs());
     this.themeIdx = Math.max(0, THEME_ORDER.indexOf(this.save.theme || 'classic'));
     this.renderer.setTheme(THEME_ORDER[this.themeIdx]);
+    this.renderer.setArrowSkin?.(this.save.arrowSkin || 'classic');
     this.renderer.setColorblindMode?.(Boolean(this.save.settings.colorblindMode));
     this.melody.setSongMode(this.save.songMode || 'auto');
     this.melody.setTimbreOverride(this.save.settings.timbreOverride || 'auto');
@@ -392,18 +529,59 @@ export class ArrowChimeEngine {
     }
   }
 
+  _getNowTs() {
+    return Number(this._nowProvider()) || Date.now();
+  }
+
+  _getTodayKey() {
+    return getTodayKey(new Date(this._getNowTs()));
+  }
+
+  _getWeekKey() {
+    return getWeekKey(new Date(this._getNowTs()));
+  }
+
+  /** 检测系统时钟是否异常回退（防止改手机日期反复领签到/刷新每日提示） */
+  isClockRolledBack() {
+    const nowTs = this._getNowTs();
+    const today = this._getTodayKey();
+    const guard = this.save.clockGuard || { maxTs: 0, maxDateKey: '' };
+    if (guard.maxTs > 0 && nowTs < guard.maxTs - 60000) return true;
+    if (guard.maxDateKey && today < guard.maxDateKey) return true;
+    return false;
+  }
+
+  _touchClockGuard() {
+    const nowTs = this._getNowTs();
+    const today = this._getTodayKey();
+    if (!this.save.clockGuard) this.save.clockGuard = { maxTs: nowTs, maxDateKey: today };
+    if (nowTs > (this.save.clockGuard.maxTs || 0)) this.save.clockGuard.maxTs = nowTs;
+    if (!this.save.clockGuard.maxDateKey || today > this.save.clockGuard.maxDateKey) {
+      this.save.clockGuard.maxDateKey = today;
+    }
+  }
+
+  /** 仅统计主线战役模式的累计星数（排除自定义工坊 / 每日 / 每周，杜绝刷星！） */
   getTotalStars() {
     let sum = 0;
-    for (const rec of Object.values(this.save.completed || {})) {
+    for (const [key, rec] of Object.entries(this.save.completed || {})) {
+      const modePrefix = key.split(':')[0];
+      if (!isCampaignMode(modePrefix)) continue;
       sum += Number(rec?.stars) || 0;
     }
     return sum;
   }
 
   getClearedCampaignCount() {
-    return Object.keys(this.save.completed || {}).filter(
-      (k) => !k.startsWith('daily:') && !k.startsWith('weekly:') && !k.startsWith('custom:')
-    ).length;
+    return Object.keys(this.save.completed || {}).filter((k) => isCampaignMode(k.split(':')[0])).length;
+  }
+
+  getMaxCampaignFrontier() {
+    let maxLvl = 0;
+    for (const m of CAMPAIGN_MODES) {
+      maxLvl = Math.max(maxLvl, this.getMaxUnlockedIdx(m));
+    }
+    return maxLvl;
   }
 
   /** 渐进式模式与工具解锁状态（避免新手首屏信息过载；老玩家或开启「全模式预览」则全开） */
@@ -427,14 +605,20 @@ export class ArrowChimeEngine {
         sightlines: all || clears >= 2 || this.levelIdx >= 3,
         undo: all || clears >= 2 || this.levelIdx >= 3,
         reverse: all || clears >= 3 || this.levelIdx >= 5,
-        zoom: all || clears >= 1 || this.renderer.cellSize < 18,
+        zoom: all || clears >= 1 || (this.renderer.cellSize > 0 && this.renderer.cellSize < 18),
       },
     };
   }
 
   _refreshDailyHints() {
-    const today = getTodayKey();
-    if (!this.save.dailyHints || this.save.dailyHints.date !== today) {
+    const today = this._getTodayKey();
+    if (this.isClockRolledBack()) {
+      return this.save.dailyHints ? Math.max(0, Number(this.save.dailyHints.remaining) || 0) : 0;
+    }
+    this._touchClockGuard();
+    if (!this.save.dailyHints || !this.save.dailyHints.date) {
+      this.save.dailyHints = { date: today, remaining: FREE_DAILY_HINTS };
+    } else if (today > this.save.dailyHints.date) {
       this.save.dailyHints = { date: today, remaining: FREE_DAILY_HINTS };
     }
     return this.save.dailyHints.remaining;
@@ -507,12 +691,18 @@ export class ArrowChimeEngine {
 
   isThemeUnlocked(themeId) {
     if (this.save.unlockedThemes?.includes(themeId)) return true;
-    return (THEME_UNLOCK_COSTS[themeId] || 0) === 0;
+    if ((THEME_UNLOCK_COSTS[themeId] || 0) === 0) return true;
+    const milestone = THEME_MILESTONE_LEVELS[themeId];
+    if (milestone && this.getMaxCampaignFrontier() >= milestone) {
+      if (!this.save.unlockedThemes.includes(themeId)) this.save.unlockedThemes.push(themeId);
+      return true;
+    }
+    return false;
   }
 
   unlockTheme(themeId) {
     if (this.isThemeUnlocked(themeId)) return { ok: true, already: true };
-    const cost = THEME_UNLOCK_COSTS[themeId] || 40;
+    const cost = THEME_UNLOCK_COSTS[themeId] || 60;
     if (this.save.coins < cost) {
       this.ui.onToast?.(`🎵 音符币不足（需 ${cost}），闯关即可快速攒满！`);
       return { ok: false, reason: 'insufficient_coins', cost };
@@ -525,17 +715,62 @@ export class ArrowChimeEngine {
     return { ok: true };
   }
 
-  /** 每日签到领音符币（7 天循环递增） */
+  isSkinUnlocked(skinId) {
+    if (this.save.unlockedSkins?.includes(skinId)) return true;
+    const item = ARROW_SKIN_CATALOG.find((s) => s.id === skinId);
+    if (!item || item.coins === 0) return true;
+    if (item.milestoneLevel > 0 && this.getMaxCampaignFrontier() >= item.milestoneLevel) {
+      if (!this.save.unlockedSkins.includes(skinId)) this.save.unlockedSkins.push(skinId);
+      return true;
+    }
+    return false;
+  }
+
+  unlockSkin(skinId) {
+    if (this.isSkinUnlocked(skinId)) return { ok: true, already: true };
+    const item = ARROW_SKIN_CATALOG.find((s) => s.id === skinId);
+    const cost = item ? item.coins : 120;
+    if (this.save.coins < cost) {
+      this.ui.onToast?.(`🎵 音符币不足（需 ${cost}），闯关或达成章节里程碑即可解锁！`);
+      return { ok: false, reason: 'insufficient_coins', cost };
+    }
+    this.save.coins -= cost;
+    this.save.unlockedSkins.push(skinId);
+    this.analytics.track('unlock_item', { kind: 'skin', id: skinId, cost }, this.save);
+    this.selectSkin(skinId);
+    this.ui.onToast?.(`✦ 已解锁并装备箭头外观【${item?.name || skinId}】！`, 2200);
+    return { ok: true };
+  }
+
+  selectSkin(skinId) {
+    if (!ARROW_SKINS[skinId] || !this.isSkinUnlocked(skinId)) return false;
+    this.save.arrowSkin = skinId;
+    this.renderer.setArrowSkin?.(skinId);
+    this.persistSave();
+    this.emitHud();
+    return true;
+  }
+
+  /** 每日签到领音符币（7 天循环递增 + 防系统时间回退） */
   canClaimDailyCheckin() {
-    return this.save.checkin?.lastDate !== getTodayKey();
+    if (this.isClockRolledBack()) return false;
+    const today = this._getTodayKey();
+    const lastDate = this.save.checkin?.lastDate || '';
+    if (lastDate && today <= lastDate) return false;
+    return true;
   }
 
   claimDailyCheckin() {
-    const today = getTodayKey();
-    if (this.save.checkin?.lastDate === today) {
+    if (this.isClockRolledBack()) {
+      this.ui.onToast?.('⏰ 检测到系统时间异常回退，请恢复自动校准时间后再签到', 2600);
+      return { ok: false, reason: 'clock_rollback' };
+    }
+    const today = this._getTodayKey();
+    const prevDate = this.save.checkin?.lastDate || '';
+    if (prevDate && today <= prevDate) {
       return { ok: false, reason: 'already_claimed' };
     }
-    const prevDate = this.save.checkin?.lastDate || '';
+    this._touchClockGuard();
     let streak = Number(this.save.checkin?.streak) || 0;
     if (prevDate) {
       const [y, m, d] = prevDate.split('-').map(Number);
@@ -589,18 +824,38 @@ export class ArrowChimeEngine {
     return { ok: true, reward: rewardCoins };
   }
 
-  /** 每日挑战断签补签（补回昨日打卡记录，可用音符币或激励视频） */
+  /** 每日挑战断签补签：仅在「前天打了、昨天断了」且本周补签未超限（每周限 1 次）时开放！ */
+  getWeeklyStreakRepairsUsed() {
+    const wk = this._getWeekKey();
+    return Number(this.save.streakRepairs?.[wk]) || 0;
+  }
+
   canRepairYesterdayStreak() {
-    const today = getTodayKey();
+    if (this.isClockRolledBack()) return false;
+    if (this.getWeeklyStreakRepairsUsed() >= MAX_WEEKLY_STREAK_REPAIRS) return false;
+    const today = this._getTodayKey();
     const [ty, tm, td] = today.split('-').map(Number);
-    const yest = new Date(Date.UTC(ty, tm - 1, td) - 86400000);
-    const yestKey = `${yest.getUTCFullYear()}-${String(yest.getUTCMonth() + 1).padStart(2, '0')}-${String(yest.getUTCDate()).padStart(2, '0')}`;
+    const todayMs = Date.UTC(ty, tm - 1, td);
+    const fmt = (ms) => {
+      const dt = new Date(ms);
+      return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+    };
+    const yestKey = fmt(todayMs - 86400000);
+    const dayBeforeKey = fmt(todayMs - 2 * 86400000);
     const dates = this.save.stats?.dailyCompletedDates || [];
-    return !dates.includes(yestKey);
+    return !dates.includes(yestKey) && dates.includes(dayBeforeKey);
   }
 
   repairDailyStreak(useCoins = true) {
-    if (!this.canRepairYesterdayStreak()) return { ok: false, reason: 'not_needed' };
+    if (this.isClockRolledBack()) {
+      this.ui.onToast?.('⏰ 检测到系统时间异常回退，暂不可补签');
+      return { ok: false, reason: 'clock_rollback' };
+    }
+    if (this.getWeeklyStreakRepairsUsed() >= MAX_WEEKLY_STREAK_REPAIRS) {
+      this.ui.onToast?.('📅 本周补签次数已用完（每周限补签 1 次）');
+      return { ok: false, reason: 'weekly_limit' };
+    }
+    if (!this.canRepairYesterdayStreak()) return { ok: false, reason: 'not_eligible' };
     if (useCoins) {
       if (this.save.coins < STREAK_REPAIR_COST) {
         this.ui.onToast?.(`🎵 音符币不足（补签需 ${STREAK_REPAIR_COST} 音符币）`);
@@ -608,16 +863,75 @@ export class ArrowChimeEngine {
       }
       this.save.coins -= STREAK_REPAIR_COST;
     }
-    const today = getTodayKey();
+    this._touchClockGuard();
+    const today = this._getTodayKey();
+    const wk = this._getWeekKey();
     const [ty, tm, td] = today.split('-').map(Number);
     const yest = new Date(Date.UTC(ty, tm - 1, td) - 86400000);
     const yestKey = `${yest.getUTCFullYear()}-${String(yest.getUTCMonth() + 1).padStart(2, '0')}-${String(yest.getUTCDate()).padStart(2, '0')}`;
     this.save.stats.dailyCompletedDates.push(yestKey);
     this.save.stats.dailyStreak = computeConsecutiveStreak(this.save.stats.dailyCompletedDates, today);
+    if (!this.save.streakRepairs) this.save.streakRepairs = {};
+    this.save.streakRepairs[wk] = (Number(this.save.streakRepairs[wk]) || 0) + 1;
     this.persistSave();
     this.emitHud();
     this.ui.onToast?.(`📅 补签成功！当前每日连签已恢复至 ${this.save.stats.dailyStreak} 天`, 2400);
     return { ok: true, streak: this.save.stats.dailyStreak };
+  }
+
+  /** 记录中途退出关卡事件（仅当本局已实际操作或游玩 ≥3 秒且尚未结算时上报，便于定位流失关） */
+  abandonCurrentLevel(reason = 'quit') {
+    const s = this.state;
+    if (!s || !s.spec || s.status !== 'playing' || s.victorySettled) return false;
+    if ((s.moves || 0) <= 0 && (s.elapsedSec || 0) < 3) return false;
+    this.analytics.track(
+      'level_quit',
+      {
+        mode: this.mode,
+        levelNum: s.spec.num || 1,
+        levelKey: `${this.mode}:${s.spec.id}`,
+        moves: s.moves || 0,
+        remainingArrows: this.getActiveArrows().length,
+        lives: s.lives,
+        elapsedSec: Number((s.elapsedSec || 0).toFixed(1)),
+        reason,
+      },
+      this.save
+    );
+    this.persistSave();
+    return true;
+  }
+
+  /** 跨端统一：计算点击「下一关」时的目标模式与参数 */
+  resolveNextLevelTarget() {
+    const s = this.state;
+    if (s.isShareChallenge) {
+      return { mode: 'classic', arg: this.getMaxUnlockedIdx('classic'), options: {} };
+    }
+    if (this.mode === 'daily' || this.mode === 'weekly') {
+      return { mode: 'classic', arg: this.getSavedLevelIdx('classic'), options: { clampToUnlocked: true } };
+    }
+    if (this.mode === 'custom') {
+      const nextSeed = Math.floor(1000 + Math.random() * 98999);
+      return { mode: 'custom', arg: { ...(this.customSpec || {}), seed: nextSeed }, options: {} };
+    }
+    if (this.mode === 'rush') {
+      return { mode: 'rush', arg: 0, options: {} };
+    }
+    return { mode: this.mode, arg: this.levelIdx + 1, options: {} };
+  }
+
+  /** 跨端统一：重开当前关（自动保留好友同题挑战态或自定义种子） */
+  restartCurrentLevel(reason = 'restart') {
+    this.abandonCurrentLevel(reason);
+    if (this.mode === 'custom') {
+      return this.startLevel('custom', this.customSpec, { skipAbandon: true });
+    }
+    return this.startLevel(this.mode, this.mode === 'rush' ? 0 : this.levelIdx, {
+      skipAbandon: true,
+      isShareChallenge: Boolean(this.state.isShareChallenge),
+      challengeMeta: this.state.challengeMeta,
+    });
   }
 
   startLevel(mode, idxOrSpec = 0, options = {}) {
@@ -637,6 +951,10 @@ export class ArrowChimeEngine {
           return false;
         }
       }
+    }
+
+    if (!options.skipAbandon && !options.continueRush) {
+      this.abandonCurrentLevel('switch_level');
     }
 
     this.sessionId++;
@@ -660,9 +978,9 @@ export class ArrowChimeEngine {
 
     const arg =
       mode === 'daily'
-        ? getTodayKey()
+        ? this._getTodayKey()
         : mode === 'weekly'
-          ? getWeekKey()
+          ? this._getWeekKey()
           : mode === 'rush'
             ? this.rushStage
             : mode === 'custom'
@@ -755,6 +1073,15 @@ export class ArrowChimeEngine {
     );
     this.emitHud();
 
+    // 首次遇见新机关时弹出清晰说明卡（每个机关生涯仅自动展示 1 次，不打扰老玩家！）
+    if (!options.suppressMechanicIntro) {
+      const introCard = this._detectFirstEncounterMechanic(runtimeArrows);
+      if (introCard) {
+        this.state.pendingMechanicIntro = introCard;
+        this.ui.onMechanicIntro?.(introCard);
+      }
+    }
+
     if (isShareChallenge) {
       const fm = options.challengeMeta?.friendMoves;
       this.ui.onToast?.(
@@ -768,6 +1095,27 @@ export class ArrowChimeEngine {
       }
     }
     return true;
+  }
+
+  _detectFirstEncounterMechanic(arrows) {
+    if (!Array.isArray(this.save.seenMechanics)) this.save.seenMechanics = [];
+    const seen = new Set(this.save.seenMechanics);
+    const checks = [
+      ['keys', (a) => a.kind === 'key' || a.kind === 'lock'],
+      ['ice', (a) => a.kind === 'ice'],
+      ['bombs', (a) => a.kind === 'bomb'],
+      ['twins', (a) => a.kind === 'twin'],
+      ['chimes', (a) => a.kind === 'chime'],
+      ['pitches', (a) => a.kind === 'pitch'],
+    ];
+    for (const [mechId, pred] of checks) {
+      if (!seen.has(mechId) && arrows.some(pred)) {
+        this.save.seenMechanics.push(mechId);
+        this.persistSave();
+        return MECHANIC_INTRO_CARDS[mechId] || null;
+      }
+    }
+    return null;
   }
 
   getActiveArrows() {
@@ -787,8 +1135,8 @@ export class ArrowChimeEngine {
     const song = this.melody.getCurrentSong();
     const remaining = this.getActiveArrows().length;
     const clearedCount = this.getClearedCampaignCount();
-    const todayKey = getTodayKey();
-    const weekKey = getWeekKey();
+    const todayKey = this._getTodayKey();
+    const weekKey = this._getWeekKey();
     const dailyRec = this.save.completed[`daily:daily-${todayKey}`] || null;
     const weeklyRec = this.save.completed[`weekly:weekly-${weekKey}`] || null;
     const diffTier = s.spec?.diffTier || formatDifficultyTier(s.spec?.difficulty || 1.0);
@@ -808,9 +1156,12 @@ export class ArrowChimeEngine {
       weeklyCompletedThisWeek: Boolean(weeklyRec),
       weeklyRecord: weeklyRec,
       canRepairStreak: this.canRepairYesterdayStreak(),
+      streakRepairsLeft: Math.max(0, MAX_WEEKLY_STREAK_REPAIRS - this.getWeeklyStreakRepairsUsed()),
+      clockRolledBack: this.isClockRolledBack(),
       canCheckinToday: this.canClaimDailyCheckin(),
       checkinStreak: this.save.checkin?.streak || 0,
       coins: this.save.coins || 0,
+      arrowSkin: this.save.arrowSkin || 'classic',
       totalStars: this.getTotalStars(),
       remainingHints: this.getRemainingHints(),
       isFreeOnboardingHints: this.mode === 'classic' && this.levelIdx < 5,
@@ -1137,17 +1488,28 @@ export class ArrowChimeEngine {
         this.save.stats.bombsDefused++;
         if (this.save.stats.bombsDefused >= 10) this._unlockAchievement('bomb_defuser');
       }
-      // 🎼 音高箭：按 1→2→3 顺序放飞触发音阶连奏奖励！
+      // 🎼 音高箭：按 1→2→3 顺序放飞触发音阶连奏奖励（仅非工坊/非分享首通发币，防重复刷币！）
       if (a.kind === 'pitch') {
         const [phx, phy] = getHead(a);
+        const curKey = s.spec ? `${this.mode}:${s.spec.id}` : '';
+        const canPitchCoin =
+          this.mode !== 'custom' &&
+          !s.isShareChallenge &&
+          !this.save.completed[curKey] &&
+          !a._pitchCoinGranted;
         if (a.pitchOrder === s.nextPitchOrder) {
           s.nextPitchOrder++;
           s.harmonyCharge = Math.min(100, s.harmonyCharge + 20);
-          s.pitchBonusEarned = (s.pitchBonusEarned || 0) + 5;
-          this.save.coins += 5;
           this.save.stats.pitchCombos = (this.save.stats.pitchCombos || 0) + 1;
           this.spawnRing(phx, phy, '#06B6D4', 1.8, 2.6);
-          this.spawnFloatText(phx, phy - 0.35, `🎼 音阶 ${a.pitchOrder} · +5🎵`, '#0284C7');
+          if (canPitchCoin) {
+            a._pitchCoinGranted = true;
+            s.pitchBonusEarned = (s.pitchBonusEarned || 0) + 5;
+            this.save.coins += 5;
+            this.spawnFloatText(phx, phy - 0.35, `🎼 音阶 ${a.pitchOrder} · +5🎵`, '#0284C7');
+          } else {
+            this.spawnFloatText(phx, phy - 0.35, `🎼 音阶 ${a.pitchOrder} · 共鸣+20%`, '#0284C7');
+          }
         } else {
           this.spawnFloatText(phx, phy - 0.35, `♪ 音高 ${a.pitchOrder}`, '#0EA5E9');
         }
@@ -1573,13 +1935,20 @@ export class ArrowChimeEngine {
     const isAllCleared = reason === 'all_cleared';
     const recital = this.melody.getRecitalData();
 
-    // P0-7 防重复结算修复：「继续清场」完成后绝不再次累加通关数、满星数或刷成就，只发一次追加音符奖励！
+    // P0-7 防重复结算修复：「继续清场」完成后绝不再次累加通关数、满星数或刷成就；
+    // 且追加音符币每关生涯最多发 1 次（工坊关与好友分享关不发币，彻底杜绝刷币！）
+    const curKeyForBonus = s.spec ? `${this.mode}:${s.spec.id}` : '';
+    const isNonRewardMode = this.mode === 'custom' || Boolean(s.isShareChallenge);
     if (s.victorySettled) {
       let bonusCoins = 0;
-      if (!s.bonusRewardClaimed) {
+      const existingRec = curKeyForBonus ? this.save.completed[curKeyForBonus] : null;
+      if (!isNonRewardMode && !s.bonusRewardClaimed && !existingRec?.bonusCleared) {
         s.bonusRewardClaimed = true;
         bonusCoins = 15;
         this.save.coins += bonusCoins;
+        if (existingRec) {
+          existingRec.bonusCleared = true;
+        }
         this.persistSave();
       }
       this._lastVictoryCoins = bonusCoins;
@@ -1592,7 +1961,10 @@ export class ArrowChimeEngine {
           isBonusClearSummary: true,
           isNewRecord: false,
           stars: 3,
-          starHint: `✨ 全图完美清场！追加奖励 +${bonusCoins} 🎵 音符币`,
+          starHint:
+            bonusCoins > 0
+              ? `✨ 全图完美清场！追加奖励 +${bonusCoins} 🎵 音符币`
+              : '✨ 全图完美清场！（本关清场音符币已领取过或为非奖励模式）',
           coinsEarned: bonusCoins,
           canDoubleCoins: false,
           concertGrade: null,
@@ -1629,6 +2001,8 @@ export class ArrowChimeEngine {
 
     s.victorySettled = true;
 
+    // P1-8 新手前 5 关满血即三星，第 6 关起引入最优步数评级
+    const isBeginnerStarGrace = this.mode === 'classic' && this.levelIdx < 5;
     let stars = 3;
     let starHint = '❤ 满血完美通关';
     if (s.lives === 2) {
@@ -1637,22 +2011,24 @@ export class ArrowChimeEngine {
     } else if (s.lives <= 1) {
       stars = 1;
       starHint = '剩余 1 颗红心（减少误触可得 ★★★）';
-    } else if (reason === 'blue_freed' && s.moves > s.parMoves * 2.2) {
+    } else if (!isBeginnerStarGrace && reason === 'blue_freed' && s.moves > s.parMoves * 2.2) {
       stars = 2;
       starHint = `满血但步数偏多（≤ ${Math.floor(s.parMoves * 2.2)} 步可得 ★★★）`;
     } else if (reason === 'blue_freed' && s.moves <= s.parMoves) {
       starHint = '❤ 满血 + 🎯 最优步数 · 完美 ★★★！';
+    } else if (isBeginnerStarGrace) {
+      starHint = '❤ 新手期满血完美通关 · ★★★！';
     }
 
-    // 音律乐章精准节拍评级（按 PERFECT / GOOD 真实命中率评定）
+    // 音律乐章精准节拍评级（按 PERFECT / GOOD 真实命中率评定，提高门槛杜绝乱点拿 S！）
     let concertGrade = null;
     if (this.mode === 'concert') {
       const totalN = Math.max(1, s.arrows.length);
-      const acc = ((s.perfectCount || 0) + (s.goodCount || 0) * 0.65) / totalN;
-      if (s.lives === 3 && acc >= 0.62) concertGrade = 'SSS';
-      else if (s.lives === 3 && acc >= 0.45) concertGrade = 'SS';
-      else if (s.lives >= 2 && acc >= 0.28) concertGrade = 'S';
-      else if (s.lives >= 2) concertGrade = 'A';
+      const acc = ((s.perfectCount || 0) + (s.goodCount || 0) * 0.6) / totalN;
+      if (s.lives === 3 && acc >= 0.8) concertGrade = 'SSS';
+      else if (s.lives === 3 && acc >= 0.68) concertGrade = 'SS';
+      else if (s.lives >= 2 && acc >= 0.55) concertGrade = 'S';
+      else if (s.lives >= 2 && acc >= 0.4) concertGrade = 'A';
       else concertGrade = 'B';
       if (['SSS', 'SS', 'S'].includes(concertGrade)) {
         this._unlockAchievement('concert_s');
@@ -1665,44 +2041,71 @@ export class ArrowChimeEngine {
     const prev = this.save.completed[key];
     const isFirstClear = !prev;
 
-    this.save.stats.totalLevelsCleared++;
-    this._unlockAchievement('first_clear');
-    if (stars === 3) {
-      this.save.stats.perfectThreeStars++;
-      if (this.save.stats.perfectThreeStars >= 5) this._unlockAchievement('perfect_5');
-    }
-    if (this.mode === 'daily') {
-      const today = getTodayKey();
-      if (!this.save.stats.dailyCompletedDates.includes(today)) {
-        this.save.stats.dailyCompletedDates.push(today);
-      }
-      this.save.stats.dailyStreak = computeConsecutiveStreak(this.save.stats.dailyCompletedDates, today);
-      if (this.save.stats.dailyCompletedDates.length >= 3) this._unlockAchievement('daily_3');
-    } else if (this.mode === 'weekly') {
-      const wk = getWeekKey();
-      if (!this.save.stats.weeklyCompletedKeys.includes(wk)) {
-        this.save.stats.weeklyCompletedKeys.push(wk);
-      }
-    }
-
-    // 发放音符币奖励（元进度核心循环）
-    let coinsEarned = 8 + stars * 4 + (isFirstClear ? 10 : 0);
-    if (this.mode === 'weekly' && isFirstClear) coinsEarned += 25;
-    if (concertGrade === 'SSS') coinsEarned += 15;
-    else if (concertGrade === 'SS') coinsEarned += 10;
-    else if (concertGrade === 'S') coinsEarned += 5;
-    this.save.coins += coinsEarned;
-    this._lastVictoryCoins = coinsEarned;
-    this._doubleCoinsClaimed = false;
-
     const improved =
       !prev ||
       stars > prev.stars ||
       (stars === prev.stars && s.moves < prev.moves) ||
       (stars === prev.stars && s.moves === prev.moves && s.elapsedSec < prev.time);
     const isNewRecord = Boolean(prev && improved);
+
+    if (!isNonRewardMode) {
+      this.save.stats.totalLevelsCleared++;
+      this._unlockAchievement('first_clear');
+      if (stars === 3) {
+        this.save.stats.perfectThreeStars++;
+        if (this.save.stats.perfectThreeStars >= 5) this._unlockAchievement('perfect_5');
+      }
+      if (this.mode === 'daily') {
+        const today = this._getTodayKey();
+        if (!this.save.stats.dailyCompletedDates.includes(today)) {
+          this.save.stats.dailyCompletedDates.push(today);
+        }
+        this.save.stats.dailyStreak = computeConsecutiveStreak(this.save.stats.dailyCompletedDates, today);
+        if (this.save.stats.dailyCompletedDates.length >= 3) this._unlockAchievement('daily_3');
+      } else if (this.mode === 'weekly') {
+        const wk = this._getWeekKey();
+        if (!this.save.stats.weeklyCompletedKeys.includes(wk)) {
+          this.save.stats.weeklyCompletedKeys.push(wk);
+        }
+      }
+    }
+
+    // P0-1 音符币防刷经济规则：
+    //  - 好友分享挑战关与自定义工坊关不发币
+    //  - 首通全额发币；重玩仅在提星（每增 1 星 +6 币）或破纪录（+4 币）时发币，且受每日重玩发币上限（24 币/天）约束！
+    let coinsEarned = 0;
+    if (!isNonRewardMode) {
+      if (isFirstClear) {
+        coinsEarned = 8 + stars * 4 + 10;
+        if (this.mode === 'weekly') coinsEarned += 25;
+        if (concertGrade === 'SSS') coinsEarned += 15;
+        else if (concertGrade === 'SS') coinsEarned += 10;
+        else if (concertGrade === 'S') coinsEarned += 5;
+      } else if (!this.isClockRolledBack()) {
+        const starGain = Math.max(0, stars - (prev?.stars || 0));
+        const rawReplay = starGain > 0 ? starGain * 6 : isNewRecord ? 4 : 0;
+        if (rawReplay > 0) {
+          const today = this._getTodayKey();
+          if (!this.save.dailyReplayCoins || this.save.dailyReplayCoins.date !== today) {
+            this.save.dailyReplayCoins = { date: today, earned: 0 };
+          }
+          const remainCap = Math.max(0, MAX_DAILY_REPLAY_COINS - (this.save.dailyReplayCoins.earned || 0));
+          coinsEarned = Math.min(rawReplay, remainCap);
+          this.save.dailyReplayCoins.earned += coinsEarned;
+        }
+      }
+    }
+    this.save.coins += coinsEarned;
+    this._lastVictoryCoins = coinsEarned;
+    this._doubleCoinsClaimed = false;
+
     if (improved && !s.isShareChallenge) {
-      this.save.completed[key] = { stars, moves: s.moves, time: Number(s.elapsedSec.toFixed(1)) };
+      this.save.completed[key] = {
+        stars,
+        moves: s.moves,
+        time: Number(s.elapsedSec.toFixed(1)),
+        bonusCleared: Boolean(prev?.bonusCleared),
+      };
     }
 
     // 通关当前关后立即解锁下一关（好友分享挑战关不篡改玩家自身主线进度！）
@@ -1711,7 +2114,7 @@ export class ArrowChimeEngine {
       if (nextIdx > this.getMaxUnlockedIdx(this.mode)) {
         this.save.unlockedLevelByMode[this.mode] = nextIdx;
       }
-      // 整百主题章节达成自动发章节大宝箱！
+      // 整百主题章节达成自动发章节大宝箱 + 同步解锁章节画纸与箭头皮肤！
       if (s.spec.num % 100 === 0) {
         const realm = REALMS[Math.floor((s.spec.num - 1) / 100)];
         const chestId = `realm:${this.mode}:${realm?.id ?? 0}`;
@@ -1724,8 +2127,10 @@ export class ArrowChimeEngine {
       }
     }
 
-    // 同步按总星数自动解锁唱片册曲目
+    // 同步按主线星数与章节进度自动解锁曲目、里程碑画纸与箭头皮肤
     for (const song of SONGS) this.isSongUnlocked(song.id);
+    for (const tid of THEME_ORDER) this.isThemeUnlocked(tid);
+    for (const sk of ARROW_SKIN_CATALOG) this.isSkinUnlocked(sk.id);
 
     this.analytics.track(
       'level_clear',
@@ -1737,6 +2142,8 @@ export class ArrowChimeEngine {
         moves: s.moves,
         parMoves: s.parMoves,
         elapsedSec: Number(s.elapsedSec.toFixed(1)),
+        coinsEarned,
+        isFirstClear,
         isShareChallenge: Boolean(s.isShareChallenge),
       },
       this.save
@@ -1768,7 +2175,7 @@ export class ArrowChimeEngine {
         stars,
         starHint: pkText || starHint,
         coinsEarned,
-        canDoubleCoins: coinsEarned > 0,
+        canDoubleCoins: coinsEarned > 0 && !isNonRewardMode,
         concertGrade,
         concertScore: s.concertScore,
         perfectCount: s.perfectCount || 0,
@@ -1802,12 +2209,17 @@ export class ArrowChimeEngine {
     }, 440);
   }
 
-  claimDoubleVictoryCoins() {
+  claimDoubleVictoryCoins(options = {}) {
     if (this._doubleCoinsClaimed || this._lastVictoryCoins <= 0) return 0;
+    const source = options.source || 'ad';
     this._doubleCoinsClaimed = true;
     const bonus = this._lastVictoryCoins;
     this.save.coins += bonus;
-    this.analytics.track('ad_reward', { scene: 'double_victory', bonus }, this.save);
+    if (source === 'ad') {
+      this.analytics.track('ad_reward', { scene: 'double_victory', bonus }, this.save);
+    } else if (source === 'fallback') {
+      this.analytics.track('ad_fallback', { scene: 'double_victory', bonus }, this.save);
+    }
     this.persistSave();
     this.emitHud();
     this.ui.onToast?.(`✨ 已双倍领取！再获 +${bonus} 🎵 音符币！`, 2200);
@@ -1871,16 +2283,64 @@ export class ArrowChimeEngine {
     this.save.coins -= HINT_PACK_COST;
     this._refreshDailyHints();
     this.save.dailyHints.remaining += count;
+    this.analytics.track('coin_spend', { scene: 'buy_hints', cost: HINT_PACK_COST, count }, this.save);
     this.persistSave();
     this.emitHud();
     this.ui.onToast?.(`💡 已兑换 +${count} 次智能提示！`, 2000);
     return true;
   }
 
-  grantExtraHints(count = 3) {
+  buyReverseWithCoins(count = 1) {
+    if (this.state.status !== 'playing') return false;
+    if (this.save.coins < REVERSE_PACK_COST) {
+      this.ui.onToast?.(`🎵 音符币不足（补充反转需 ${REVERSE_PACK_COST}，当前 ${this.save.coins}）`);
+      return false;
+    }
+    this.save.coins -= REVERSE_PACK_COST;
+    this.state.reverseCharges += count;
+    this.analytics.track('coin_spend', { scene: 'buy_reverse', cost: REVERSE_PACK_COST, count }, this.save);
+    this.persistSave();
+    this.emitHud();
+    this.ui.onToast?.(`🔄 已用 ${REVERSE_PACK_COST} 音符币补充 +${count} 次安全反转！`, 2000);
+    return true;
+  }
+
+  buyUndoWithCoins(count = 1) {
+    if (this.state.status !== 'playing') return false;
+    if (this.save.coins < UNDO_PACK_COST) {
+      this.ui.onToast?.(`🎵 音符币不足（补充撤回需 ${UNDO_PACK_COST}，当前 ${this.save.coins}）`);
+      return false;
+    }
+    this.save.coins -= UNDO_PACK_COST;
+    this.state.undoCharges += count;
+    this.analytics.track('coin_spend', { scene: 'buy_undo', cost: UNDO_PACK_COST, count }, this.save);
+    this.persistSave();
+    this.emitHud();
+    this.ui.onToast?.(`⏪ 已用 ${UNDO_PACK_COST} 音符币补充 +${count} 次战术撤回！`, 2000);
+    return true;
+  }
+
+  reviveWithCoins() {
+    if (this.reviveUsed || this.state.status !== 'gameover') return false;
+    if (this.save.coins < COIN_REVIVE_COST) {
+      this.ui.onToast?.(`🎵 音符币不足（续命需 ${COIN_REVIVE_COST}，当前 ${this.save.coins}）`);
+      return false;
+    }
+    this.save.coins -= COIN_REVIVE_COST;
+    this.analytics.track('coin_spend', { scene: 'revive', cost: COIN_REVIVE_COST }, this.save);
+    this.revive({ source: 'coins' });
+    return true;
+  }
+
+  grantExtraHints(count = 3, options = {}) {
+    const source = options.source || 'ad';
     this._refreshDailyHints();
     this.save.dailyHints.remaining += count;
-    this.analytics.track('ad_reward', { scene: 'refill_hints', count }, this.save);
+    if (source === 'ad') {
+      this.analytics.track('ad_reward', { scene: 'refill_hints', count }, this.save);
+    } else if (source === 'fallback') {
+      this.analytics.track('ad_fallback', { scene: 'refill_hints', count }, this.save);
+    }
     this.persistSave();
     this.emitHud();
     this.ui.onToast?.(`💡 已获赠 +${count} 次智能提示！`, 2000);
@@ -1991,13 +2451,14 @@ export class ArrowChimeEngine {
       this.save = mergeSave(parsed);
       this.themeIdx = Math.max(0, THEME_ORDER.indexOf(this.save.theme || 'classic'));
       this.renderer.setTheme(THEME_ORDER[this.themeIdx]);
+      this.renderer.setArrowSkin?.(this.save.arrowSkin || 'classic');
       this.renderer.setColorblindMode?.(Boolean(this.save.settings.colorblindMode));
       this.melody.setSongMode(this.save.songMode || 'auto');
       this.melody.setTimbreOverride(this.save.settings.timbreOverride || 'auto');
       this.audio.setVolume?.(this.save.settings.volume);
       this.audio.setMuted?.(Boolean(this.save.muted));
       this.persistSave();
-      this.startLevel(this.mode, this.getSavedLevelIdx(this.mode), { clampToUnlocked: true });
+      this.startLevel(this.mode, this.getSavedLevelIdx(this.mode), { clampToUnlocked: true, skipAbandon: true });
       return true;
     } catch {
       return false;
@@ -2008,13 +2469,14 @@ export class ArrowChimeEngine {
     this.save = mergeSave({});
     this.themeIdx = 0;
     this.renderer.setTheme('classic');
+    this.renderer.setArrowSkin?.('classic');
     this.renderer.setColorblindMode?.(false);
     this.melody.setSongMode('auto');
     this.melody.setTimbreOverride('auto');
     this.audio.setVolume?.(this.save.settings.volume);
     this.audio.setMuted?.(false);
     this.persistSave();
-    this.startLevel('classic', 0);
+    this.startLevel('classic', 0, { skipAbandon: true });
   }
 
   cycleTheme() {
@@ -2076,24 +2538,45 @@ export class ArrowChimeEngine {
     this.ui.onToast?.('✨ 继续拨弦扫箭抽离剩余箭头，冲击 100% 完美全清！');
   }
 
-  revive() {
+  revive(options = {}) {
+    const source = options.source || 'ad';
     this.reviveUsed = true;
     this.state.lives = 1;
     this.state.status = 'playing';
+    if (source === 'ad') {
+      this.analytics.track('ad_reward', { scene: 'revive' }, this.save);
+    } else if (source === 'fallback') {
+      this.analytics.track('ad_fallback', { scene: 'revive' }, this.save);
+    }
+    this.persistSave();
     this.emitHud();
     this.ui.onToast?.('❤ 已续命复活（+1 颗红心）！祝你一举通关！');
   }
 
-  grantExtraReverse(count = 1) {
+  grantExtraReverse(count = 1, options = {}) {
     if (this.state.status !== 'playing') return;
+    const source = options.source || 'ad';
     this.state.reverseCharges += count;
+    if (source === 'ad') {
+      this.analytics.track('ad_reward', { scene: 'refill_reverse', count }, this.save);
+    } else if (source === 'fallback') {
+      this.analytics.track('ad_fallback', { scene: 'refill_reverse', count }, this.save);
+    }
+    this.persistSave();
     this.emitHud();
     this.ui.onToast?.(`🔄 已获赠 +${count} 次安全反转道具！`);
   }
 
-  grantExtraUndo(count = 1) {
+  grantExtraUndo(count = 1, options = {}) {
     if (this.state.status !== 'playing') return;
+    const source = options.source || 'ad';
     this.state.undoCharges += count;
+    if (source === 'ad') {
+      this.analytics.track('ad_reward', { scene: 'refill_undo', count }, this.save);
+    } else if (source === 'fallback') {
+      this.analytics.track('ad_fallback', { scene: 'refill_undo', count }, this.save);
+    }
+    this.persistSave();
     this.emitHud();
     this.ui.onToast?.(`⏪ 已获赠 +${count} 次战术撤回道具！`);
   }

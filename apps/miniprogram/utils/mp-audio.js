@@ -188,11 +188,11 @@ export class MiniProgramAudioEngine {
     const ctx = this._ensureCtx();
     if (!ctx) return;
     const now = ctx.currentTime;
-    if (beatInBar === 0 && Array.isArray(chordMidi) && chordMidi.length > 0) {
+    const isDownbeat = beatInBar === 0;
+    this._playOsc(ctx, isDownbeat ? 880 : 640, now, 'piano', isDownbeat ? 0.085 : 0.048, 0.055);
+    if (isDownbeat && Array.isArray(chordMidi) && chordMidi.length > 0) {
       const bassHz = 440 * Math.pow(2, (chordMidi[0] - 69) / 12);
-      this._playOsc(ctx, bassHz, now, timbre === 'pipa' ? 'guzheng' : 'harp', 0.055, 0.58);
-    } else {
-      this._playOsc(ctx, 220, now, 'harp', 0.022, 0.08);
+      this._playOsc(ctx, bassHz, now, timbre === 'pipa' ? 'guzheng' : 'harp', 0.085, 0.58);
     }
   }
 

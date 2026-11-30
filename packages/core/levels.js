@@ -298,21 +298,27 @@ function computeTwistConfig(mode, num, chapter, pos, difficulty, wave) {
     return { keys: 1, ice: 2, bombs: 1, twins: 1, chimes: 1 };
   }
 
-  // 机关奇遇模式（twist）：第 1 关起即带机关，第 5 关解锁全新 🔔 铃音箭！
-  if (num <= 10) {
-    const t1 = [
-      { keys: 1 },
-      { ice: 2 },
-      { bombs: 1 },
-      { twins: 1 },
-      { ice: 2, chimes: 1 },
-      { ice: 2, chimes: 1 },
-      { keys: 1, chimes: 1 },
-      { twins: 1 },
-      { bombs: 1, ice: 1, chimes: 1 },
-      { keys: 1, ice: 2, chimes: 1 },
+  // 机关奇遇模式（twist）：循序渐进分阶段引入 5 大机关（每种先练 2-3 关再引新机关，避免新手信息过载！）
+  // L1-2: 金钥锁门 | L3-5: 冰封融化 | L6-8: 定时炸弹 | L9-11: 双子连动 | L12-15: 铃音共鸣
+  if (num <= 15) {
+    const tIntro = [
+      { keys: 1 }, // L1: 金钥入门
+      { keys: 1 }, // L2: 金钥进阶
+      { ice: 1 }, // L3: 冰封入门
+      { ice: 2 }, // L4: 冰封进阶
+      { keys: 1, ice: 1 }, // L5: 金钥 + 冰封合练
+      { bombs: 1 }, // L6: 定时炸弹入门
+      { bombs: 1, ice: 1 }, // L7: 炸弹 + 冰封
+      { bombs: 1, keys: 1 }, // L8: 炸弹 + 金钥
+      { twins: 1 }, // L9: 双子连动入门
+      { twins: 1, ice: 1 }, // L10: 双子 + 冰封
+      { twins: 1, keys: 1 }, // L11: 双子 + 金钥
+      { ice: 2, chimes: 1 }, // L12: 铃音共鸣入门（全体冰-2）
+      { bombs: 1, chimes: 1 }, // L13: 铃音救弹（引信+2）
+      { keys: 1, ice: 2, chimes: 1 }, // L14: 三机关协同
+      { keys: 1, ice: 2, bombs: 1, chimes: 1 }, // L15: 阶末小考
     ];
-    return t1[pos];
+    return tIntro[num - 1];
   }
   if (num <= 30) {
     if (pos === 9) return { keys: 1, ice: 2, bombs: 1, twins: 1, chimes: 1 };
@@ -484,9 +490,9 @@ export function getLevelSpec(mode, levelIndex) {
   } else if (mode === 'classic' && num <= 20) {
     minBlueMoves = Math.round(7 + (num - 10) * 0.4);
     maxBlueMoves = Math.round(12 + (num - 10) * 0.6);
-  } else if (mode === 'twist' && num <= 10) {
-    minBlueMoves = Math.round(5 + pos * 0.5);
-    maxBlueMoves = Math.round(9 + pos * 0.7);
+  } else if (mode === 'twist' && num <= 15) {
+    minBlueMoves = Math.round(5 + (num - 1) * 0.42);
+    maxBlueMoves = Math.round(9 + (num - 1) * 0.65);
   } else {
     minBlueMoves = Math.round(6 + normD * 18 + (wave.isBoss ? 2 : 0));
     maxBlueMoves = Math.round(minBlueMoves + 12 + normD * 10);
@@ -842,16 +848,20 @@ export function prewarmLevel(mode, levelIndex) {
   } catch {}
 }
 
-export function getTodayKey() {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
+/** 统一采用东八区（UTC+8）自然日作为全球同题基准，避免跨时区出现「同日不同题」 */
+const GLOBAL_TZ_OFFSET_MS = 8 * 3600000;
+
+export function getTodayKey(date = new Date()) {
+  const shifted = new Date(date.getTime() + GLOBAL_TZ_OFFSET_MS);
+  const y = shifted.getUTCFullYear();
+  const m = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(shifted.getUTCDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
 }
 
 export function getWeekKey(date = new Date()) {
-  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const shifted = new Date(date.getTime() + GLOBAL_TZ_OFFSET_MS);
+  const d = new Date(Date.UTC(shifted.getUTCFullYear(), shifted.getUTCMonth(), shifted.getUTCDate()));
   const dayNum = d.getUTCDay() || 7;
   d.setUTCDate(d.getUTCDate() + 4 - dayNum);
   const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));

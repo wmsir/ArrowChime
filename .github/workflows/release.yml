@@ -29,7 +29,7 @@ jobs:
           npm run verify
 
   build-android:
-    name: Build Signed Android APK
+    name: Build Signed Android APK & AAB
     needs: verify
     runs-on: ubuntu-latest
     steps:
@@ -88,12 +88,12 @@ jobs:
               fs.writeFileSync(p, xml);
             }
           '
-      - name: Build Android Release APK
+      - name: Build Android Release APK & AAB (Google Play Ready)
         working-directory: apps/mobile-app/android
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon
-      - name: Align & Sign Installable Release APK (Persistent Keystore for Overwrite Upgrade)
+          ./gradlew assembleRelease bundleRelease --no-daemon
+      - name: Align & Sign Installable Release APK & AAB (Persistent Keystore for Overwrite Upgrade)
         env:
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || '' }}
           KS_B64: ${{ secrets.ARROWCHIME_KEYSTORE_BASE64 }}
@@ -127,6 +127,7 @@ jobs:
           fi
 
           UNSIGNED_APK="apps/mobile-app/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          UNSIGNED_AAB="apps/mobile-app/android/app/build/outputs/bundle/release/app-release.aab"
           mkdir -p release-artifacts
           "$BUILD_TOOLS/zipalign" -v -p 4 "$UNSIGNED_APK" "release-artifacts/aligned.apk"
           "$BUILD_TOOLS/apksigner" sign \
@@ -137,12 +138,25 @@ jobs:
             --out "release-artifacts/ArrowChime-Android-${REL_TAG}.apk" \
             "release-artifacts/aligned.apk"
           "$BUILD_TOOLS/apksigner" verify --verbose "release-artifacts/ArrowChime-Android-${REL_TAG}.apk"
+
+          if [ -f "$UNSIGNED_AAB" ]; then
+            cp "$UNSIGNED_AAB" "release-artifacts/ArrowChime-Android-${REL_TAG}.aab"
+            jarsigner -verbose -sigalg SHA256withRSA -digestalg SHA-256 \
+              -keystore arrowchime-release.keystore \
+              -storepass "$SIGN_KS_PASS" \
+              -keypass "$SIGN_KEY_PASS" \
+              "release-artifacts/ArrowChime-Android-${REL_TAG}.aab" "$SIGN_ALIAS"
+            jarsigner -verify "release-artifacts/ArrowChime-Android-${REL_TAG}.aab"
+          fi
+
           rm -f release-artifacts/aligned.apk arrowchime-release.keystore
-          ls -lh "release-artifacts/ArrowChime-Android-${REL_TAG}.apk"
+          ls -lh release-artifacts/
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
-          path: release-artifacts/*.apk
+          path: |
+            release-artifacts/*.apk
+            release-artifacts/*.aab
 
   build-ios:
     name: Build iOS IPA (arm64)
@@ -265,7 +279,7 @@ jobs:
 
           ### 📲 手机下载与安装说明
 
-          - **🤖 安卓手机（直接安装）**：下载附件中的 **`ArrowChime-Android-*.apk`**（已签名 Release 包），手机直接安装即可离线畅玩。
+          - **🤖 安卓手机（直接安装 & Google Play）**：下载 **`ArrowChime-Android-*.apk`**（已签名 Release 包，手机直接安装覆盖升级）；另有 **`ArrowChime-Android-*.aab`** 可直接提交 Google Play 商店。
           - **🍎 iPhone / iPad（两种方式）**：
             1. **免签即玩（推荐）**：用 Safari 打开在线手游版 [https://wmsir.github.io/ArrowChime/](https://wmsir.github.io/ArrowChime/) → 点击底部分享按钮 → **「添加到主屏幕」**，即可获得全屏离线独立 App 体验！
             2. **原生安装包**：下载附件中的 **`ArrowChime-iOS-*.ipa`**（arm64 Release 包），使用 AltStore / Sideloadly / 爱思助手 / TrollStore 或个人 Apple ID 签名后安装。
@@ -275,7 +289,7 @@ jobs:
 
           ### ✨ 本版亮点（全端版本号与微信小游戏同步）
           - **微信小游戏官方开放能力全接入（零后端）**：完整集成纯 ES5 零白屏微信好友排行榜（带 `scope.WxFriendInteraction` 授权与兜底）、官方游戏圈原生入口、官方朋友推荐/体验评价组件、好友超越系统订阅提醒与 `750×1050` 竖版战绩海报分享。
-          - **方向拨弦扫箭 × 12 首名曲 × 6 种乐器音色**：顺箭头方向划屏如拨古筝般连扫成曲；内置 12 首零版权古典与传统名曲（卡农、茉莉花、致爱丽丝、小星星、欢乐颂、算法即兴、春江花月夜、绿袖子、天鹅湖、土耳其进行曲、月光奏鸣曲、彩云追月）与 6 种合成乐器音色，蓄满能量释放 **✨ 共鸣齐飞**，通关可一键 **🎧 回放本局演奏**！
+          - **方向拨弦扫箭 × 12 首名曲 × 6 种乐器音色 × 8 套画纸 × 5 套箭肤**：顺箭头方向划屏如拨古筝般连扫成曲；内置 12 首零版权古典与传统名曲（卡农、茉莉花、致爱丽丝、小星星、欢乐颂、算法即兴、春江花月夜、绿袖子、天鹅湖、土耳其进行曲、金蛇狂舞、彩云追月）与 6 种合成乐器音色，蓄满能量释放 **✨ 共鸣齐飞**，通关可一键 **🎧 回放本局演奏**！
           - **合规上架就绪**：严格遵循微信小游戏官方规范（CADPA `8+` 由微信启动页统一展示，首页内置标准《健康游戏忠告》），并随包附带分类好的「场景 / 玩法 / 系统功能」提审截图与文案模板。
           - **1000 关 + 无尽神域 + 七大模式**：覆盖解救蓝箭、全图清空、机关奇遇（五大机关）、音律乐章（真节拍）、每日同题、每周试炼与 60 秒限时冲刺，全端同关 6 位编号 100% 一致。
           EOF

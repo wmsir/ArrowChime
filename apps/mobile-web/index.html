@@ -42,7 +42,10 @@
 
       <div class="home-quick-grid">
         <button class="home-quick-card" id="btnHomeDaily" type="button">
-          <span class="hq-ico">📅</span>
+          <span class="live-cal-badge" id="homeDailyCal" aria-hidden="true">
+            <em id="homeDailyMonth">11月</em>
+            <strong id="homeDailyDay">30</strong>
+          </span>
           <strong class="hq-title">每日挑战</strong>
           <small class="hq-meta" id="homeDailyMeta">今日全球同题</small>
         </button>
@@ -317,7 +320,7 @@
       <h2 class="modal-title" id="gameOverTitle">红心耗尽</h2>
       <p class="modal-sub" id="gameOverSub">别灰心，观察前方没有阻挡的箭头再点击！</p>
       <div class="modal-actions">
-        <button class="btn-primary" id="btnRevive">续命复活 (+1 ❤️)</button>
+        <button class="btn-primary" id="btnRevive">🎵 25 币续命复活 (+1 ❤️)</button>
         <button class="btn-secondary" id="btnRetry">重新挑战本关</button>
       </div>
     </div>
@@ -401,8 +404,12 @@
         <button class="close-btn" data-close="settingsModal" aria-label="关闭">✕</button>
       </div>
       <div class="settings-section">
-        <div class="cf-label">画纸主题（可消耗音符币收藏解锁）</div>
+        <div class="cf-label">画纸主题（可消耗音符币或达成章节里程碑解锁）</div>
         <div class="theme-grid" id="themeGrid"></div>
+      </div>
+      <div class="settings-section">
+        <div class="cf-label">✦ 箭头外观皮肤（过整百章节免费解锁或用币提前收藏）</div>
+        <div class="skin-grid" id="skinGrid"></div>
       </div>
       <div class="settings-section">
         <div class="setting-row">
@@ -427,12 +434,49 @@
         </label>
       </div>
       <div class="settings-section">
-        <div class="cf-label">💾 进度存档管理（跨设备备份）</div>
+        <div class="cf-label">💾 进度存档与隐私条款</div>
         <div class="backup-actions">
           <button type="button" class="btn-secondary btn-sm" id="btnExportSave">导出存档码</button>
           <button type="button" class="btn-secondary btn-sm" id="btnImportSave">导入恢复</button>
           <button type="button" class="btn-danger-ghost btn-sm" id="btnResetSave">清空重置</button>
         </div>
+        <button type="button" class="btn-secondary btn-sm" id="btnOpenPrivacy">📜 查看隐私政策与用户协议</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 🧩 首次遇见新机关说明卡弹窗 -->
+  <div class="modal-backdrop hidden" id="mechanicIntroModal" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <div class="modal-emoji" id="mechIntroIcon">🔑</div>
+      <h2 class="modal-title" id="mechIntroTitle">新机关说明</h2>
+      <p class="modal-sub" id="mechIntroSummary">先放飞对应箭头即可触发机关效果。</p>
+      <div class="mech-intro-tip" id="mechIntroTip">💡 小贴士</div>
+      <div class="modal-actions">
+        <button class="btn-primary" id="btnMechIntroOk" type="button">知道了，开始挑战！</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 📜 App 隐私政策与首次启动同意弹窗（上架应用商店合规必备） -->
+  <div class="modal-backdrop hidden" id="privacyModal" role="dialog" aria-modal="true">
+    <div class="modal-box help-box">
+      <div class="modal-head">
+        <h2 class="modal-title">📜 隐私政策与用户须知</h2>
+        <button class="close-btn hidden" id="btnPrivacyClose" data-close="privacyModal" aria-label="关闭">✕</button>
+      </div>
+      <div class="privacy-body">
+        <p>欢迎使用 <strong>《箭弦清音 · ArrowChime》</strong>！我们非常重视您的隐私与个人信息保护：</p>
+        <ul>
+          <li><strong>本地存档</strong>：您的闯关进度、成就勋章、音符币、唱片收藏与偏好设置仅存储在您的设备本地（浏览器存储 / 系统安全偏好存储），不要求注册登录。</li>
+          <li><strong>零敏感权限</strong>：本应用不会收集或上传您的真实姓名、手机号、地理位置、通讯录、相册、相机或麦克风信息。</li>
+          <li><strong>可选分享与统计</strong>：仅在您主动点击「分享」时调用系统分享能力；应用内基础关卡统计默认仅留存本机用于难度优化，不会追踪个人身份。</li>
+          <li><strong>适龄提示</strong>：本应用为绿色休闲益智解谜游戏，无任何强制充值内购项目。</li>
+        </ul>
+      </div>
+      <div class="modal-actions">
+        <button class="btn-primary" id="btnPrivacyAgree" type="button">同意并继续使用</button>
+        <button class="btn-ghost" id="btnPrivacyDecline" type="button">暂不同意</button>
       </div>
     </div>
   </div>

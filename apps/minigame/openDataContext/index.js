@@ -1,11 +1,9 @@
 /**
  * 《箭弦清音 · ArrowChime》微信小游戏好友排行榜开放数据域（Open Data Context）
- * 设计原则（100% 纯前端免后端，彻底解决真机白屏/空白）：
- *  1. 全文件采用 100% 纯 ES5 语法（不使用可选链、箭头函数与模板字符串），彻底避免旧版微信子域语法报错；
- *  2. 彻底无 U+FE0F 变体符，杜绝安卓 Canvas 方框乱码；
- *  3. 启动与收到消息瞬间立即绘制（绝不留白），弹窗可见期间保持轻量化 RAF 刷新确保安卓真机纹理同步，关闭弹窗自动停帧省电；
- *  4. 完整兼容微信好友头像（wx.createImage 异步安全加载 + 失败自动降级为精致首字彩色徽章）；
- *  5. 即使尚未有好友同玩或好友关系链未授权/隐私指引待生效，也会优雅展示「我的战绩」与清晰提示，绝不白屏！
+ * 支持双榜切换：
+ *  1. 闯关总榜（arrowchime_score：按主线通关数与总星数排行）
+ *  2. 今日同题榜（arrowchime_daily：按今日每日挑战最少步数与最快用时排行）
+ * 全文件采用 100% 纯 ES5 语法、零 U+FE0F/U+200D，零白屏兜底。
  */
 
 /* eslint-disable no-var, prefer-arrow-callback */
@@ -20,9 +18,11 @@
   var state = {
     visible: false,
     loading: false,
+    tab: 'campaign', // 'campaign' | 'daily'
+    todayKey: '',
     statusHint: '',
     errorCode: '',
-    selfInfo: { cleared: 0, stars: 0, bestRush: 0 },
+    selfInfo: { cleared: 0, stars: 0, bestRush: 0, dailyMoves: 0, dailyTime: 0, dailyStars: 0 },
     items: [],
     rafId: 0,
     dirty: true,
@@ -44,6 +44,14 @@
 
   function cleanText(s) {
     return String(s == null ? '' : s).replace(/[\uFE0E\uFE0F\u200D]/g, '');
+  }
+
+  function getGlobalTodayKey() {
+    var d = new Date(Date.now() + 8 * 3600000);
+    var y = d.getUTCFullYear();
+    var m = d.getUTCMonth() + 1;
+    var day = d.getUTCDate();
+    return y + '-' + (m < 10 ? '0' + m : String(m)) + '-' + (day < 10 ? '0' + day : String(day));
   }
 
   function loadAvatar(url) {
@@ -69,15 +77,16 @@
     return entry;
   }
 
-  function parseScoreEntry(u) {
+  function findKv(u, keyName) {
     var list = (u && u.KVDataList) || [];
-    var kv = null;
     for (var i = 0; i < list.length; i++) {
-      if (list[i] && list[i].key === 'arrowchime_score') {
-        kv = list[i];
-        break;
-      }
+      if (list[i] && list[i].key === keyName) return list[i];
     }
+    return null;
+  }
+
+  function parseCampaignEntry(u) {
+    var kv = findKv(u, 'arrowchime_score');
     var cleared = 0;
     var stars = 0;
     if (kv && kv.value != null) {
@@ -101,6 +110,30 @@
       stars: stars,
       isSelf: false,
     };
+  }
+
+  function parseDailyEntry(u, targetDate) {
+    var kv = findKv(u, 'arrowchime_daily');
+    if (!kv || kv.value == null) return null;
+    try {
+      var obj = JSON.parse(kv.value);
+      if (!obj || typeof obj !== 'object') return null;
+      if (obj.date !== targetDate) return null;
+      var moves = Number(obj.moves || 0) || 0;
+      var time = Number(obj.time || 0) || 0;
+      var stars = Number(obj.stars || 0) || 0;
+      if (moves <= 0) return null;
+      return {
+        name: cleanText((u && u.nickname) || '清音旅人'),
+        avatarUrl: (u && u.avatarUrl) || '',
+        moves: moves,
+        time: time,
+        stars: stars,
+        isSelf: false,
+      };
+    } catch (e) {
+      return null;
+    }
   }
 
   function drawAvatar(c, x, y, r, name, url, colorIdx) {
@@ -156,31 +189,40 @@
 
   function renderBoard() {
     var W = sharedCanvas.width || 600;
-    var H = sharedCanvas.height || 520;
+    var H = sharedCanvas.height || 500;
+    var isDaily = state.tab === 'daily';
     ctx.clearRect(0, 0, W, H);
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, W, H);
 
-    // 顶部副栏提示
     if (state.loading) {
       ctx.fillStyle = '#64748B';
       ctx.font = '22px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('正在读取微信好友成绩...', W * 0.5, H * 0.44);
+      ctx.fillText(isDaily ? '正在读取今日同题好友成绩...' : '正在读取微信好友闯关成绩...', W * 0.5, H * 0.44);
       ctx.fillStyle = '#94A3B8';
       ctx.font = '18px sans-serif';
-      ctx.fillText(
-        '我的当前战绩：已通 ' + state.selfInfo.cleared + ' 关 · ★ ' + state.selfInfo.stars,
-        W * 0.5,
-        H * 0.54
-      );
+      if (isDaily) {
+        ctx.fillText(
+          state.selfInfo.dailyMoves > 0
+            ? '我今日成绩：' + state.selfInfo.dailyMoves + ' 步 · ' + state.selfInfo.dailyTime + '秒'
+            : '今日每日挑战尚未通关',
+          W * 0.5,
+          H * 0.54
+        );
+      } else {
+        ctx.fillText(
+          '我的当前战绩：已通 ' + state.selfInfo.cleared + ' 关 · ★ ' + state.selfInfo.stars,
+          W * 0.5,
+          H * 0.54
+        );
+      }
       return;
     }
 
     var list = state.items || [];
     if (!list.length) {
-      // 无好友或未授权时，依然清晰展示玩家自己的实时排名卡 + 友好引导，绝不白屏！
       rrect(ctx, 20, 18, W - 40, 84, 18);
       ctx.fillStyle = '#EFF6FF';
       ctx.fill();
@@ -190,17 +232,34 @@
       ctx.font = 'bold 22px sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText('我（当前战绩）', 148, 48);
+      ctx.fillText(isDaily ? '我（今日同题）' : '我（闯关战绩）', 148, 48);
       ctx.fillStyle = '#64748B';
       ctx.font = '17px sans-serif';
-      ctx.fillText('累计 ★ ' + state.selfInfo.stars + ' 星', 148, 76);
+      if (isDaily) {
+        ctx.fillText(
+          state.selfInfo.dailyMoves > 0
+            ? '用时 ' + state.selfInfo.dailyTime + '秒 · ★ ' + state.selfInfo.dailyStars
+            : '快去完成今日每日挑战上榜吧',
+          148,
+          76
+        );
+      } else {
+        ctx.fillText('累计 ★ ' + state.selfInfo.stars + ' 星', 148, 76);
+      }
 
       ctx.fillStyle = '#2563EB';
       ctx.font = 'bold 24px sans-serif';
       ctx.textAlign = 'right';
-      ctx.fillText('已通 ' + state.selfInfo.cleared + ' 关', W - 36, 60);
+      ctx.fillText(
+        isDaily
+          ? state.selfInfo.dailyMoves > 0
+            ? state.selfInfo.dailyMoves + ' 步'
+            : '未挑战'
+          : '已通 ' + state.selfInfo.cleared + ' 关',
+        W - 36,
+        60
+      );
 
-      // 中部引导说明卡
       rrect(ctx, 20, 126, W - 40, H - 150, 18);
       ctx.fillStyle = '#F8FAFC';
       ctx.fill();
@@ -208,29 +267,36 @@
       ctx.fillStyle = '#334155';
       ctx.font = 'bold 22px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(state.statusHint || '还没有好友加入《箭弦清音》', W * 0.5, 224);
+      ctx.fillText(
+        state.statusHint || (isDaily ? '今日还没有好友完成每日同题' : '还没有好友加入《箭弦清音》'),
+        W * 0.5,
+        220
+      );
 
       ctx.fillStyle = '#64748B';
       ctx.font = '19px sans-serif';
       if (state.errorCode) {
-        ctx.fillText('开启微信好友关系权限后', W * 0.5, 274);
-        ctx.fillText('即可在此查看好友的实时闯关排名！', W * 0.5, 310);
+        ctx.fillText('开启微信好友关系权限后', W * 0.5, 268);
+        ctx.fillText('即可在此查看好友的实时成绩排名！', W * 0.5, 304);
+      } else if (isDaily) {
+        ctx.fillText('每天全球同一套箭阵题，比拼最少步数与用时', W * 0.5, 268);
+        ctx.fillText('点击下方「邀请」叫好友一起挑战今日同题！', W * 0.5, 304);
       } else {
-        ctx.fillText('点击下方「邀请好友」转发给微信好友', W * 0.5, 274);
-        ctx.fillText('好友通关后即可在此实时同榜 PK！', W * 0.5, 310);
+        ctx.fillText('点击下方「邀请」转发给微信好友', W * 0.5, 268);
+        ctx.fillText('好友通关后即可在此实时同榜 PK！', W * 0.5, 304);
       }
 
       if (state.errorCode) {
         ctx.fillStyle = '#94A3B8';
         ctx.font = '15px sans-serif';
-        ctx.fillText(state.errorCode, W * 0.5, H - 52, W - 72);
+        ctx.fillText(state.errorCode, W * 0.5, H - 52);
       }
       return;
     }
 
-    var rowH = 68;
-    var startY = 14;
-    var maxRows = Math.min(list.length, Math.floor((H - 52) / rowH));
+    var rowH = 66;
+    var startY = 12;
+    var maxRows = Math.min(list.length, Math.floor((H - 48) / rowH));
     for (var idx = 0; idx < maxRows; idx++) {
       var item = list[idx];
       var ry = startY + idx * rowH;
@@ -251,19 +317,21 @@
       ctx.font = 'bold 21px sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      var showName = item.name.length > 9 ? item.name.slice(0, 9) + '...' : item.name;
-      ctx.fillText(showName, 132, item.stars > 0 ? midY - 10 : midY, W - 280);
+      var showName = item.name.length > 8 ? item.name.slice(0, 8) + '...' : item.name;
+      ctx.fillText(showName, 132, midY - 10);
 
-      if (item.stars > 0) {
-        ctx.fillStyle = '#94A3B8';
-        ctx.font = '15px sans-serif';
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = '15px sans-serif';
+      if (isDaily) {
+        ctx.fillText(item.time + '秒 · ★ ' + item.stars, 132, midY + 14);
+      } else {
         ctx.fillText('★ ' + item.stars + ' 星', 132, midY + 14);
       }
 
       ctx.fillStyle = '#2563EB';
       ctx.font = 'bold 22px sans-serif';
       ctx.textAlign = 'right';
-      ctx.fillText('已通 ' + item.cleared + ' 关', W - 28, midY);
+      ctx.fillText(isDaily ? item.moves + ' 步' : '已通 ' + item.cleared + ' 关', W - 28, midY);
     }
 
     if (state.statusHint) {
@@ -271,7 +339,7 @@
       ctx.font = '16px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(state.statusHint, W * 0.5, H - 22, W - 40);
+      ctx.fillText(state.statusHint, W * 0.5, H - 20);
     }
   }
 
@@ -283,8 +351,7 @@
         state.rafId = 0;
         return;
       }
-      // 持续在打开期间保持轻量刷新（前 30 帧每帧刷，之后每 8 帧或脏标记刷），确保真机纹理 100% 上屏
-      if (state.dirty || ticks < 30 || ticks % 8 === 0) {
+      if (state.dirty || ticks < 24 || ticks % 10 === 0) {
         renderBoard();
         state.dirty = false;
       }
@@ -318,26 +385,43 @@
       return;
     }
 
+    var isDaily = state.tab === 'daily';
+    var keyName = isDaily ? 'arrowchime_daily' : 'arrowchime_score';
+    var targetDate = state.todayKey || getGlobalTodayKey();
+
     try {
       api.getFriendCloudStorage({
-        keyList: ['arrowchime_score'],
+        keyList: [keyName],
         success: function (res) {
           var raw = (res && res.data) || [];
           var parsed = [];
           for (var i = 0; i < raw.length; i++) {
-            parsed.push(parseScoreEntry(raw[i]));
+            if (isDaily) {
+              var entry = parseDailyEntry(raw[i], targetDate);
+              if (entry) parsed.push(entry);
+            } else {
+              parsed.push(parseCampaignEntry(raw[i]));
+            }
           }
-          parsed.sort(function (a, b) {
-            if (b.cleared !== a.cleared) return b.cleared - a.cleared;
-            return b.stars - a.stars;
-          });
-          // 如果云端还没同步到自己的最新分数，确保页面不显得空白或落后
-          if (parsed.length === 0 && state.selfInfo.cleared > 0) {
-            state.items = [];
-            state.statusHint = '暂无同玩好友成绩';
-          } else {
+          if (isDaily) {
+            parsed.sort(function (a, b) {
+              if (a.moves !== b.moves) return a.moves - b.moves;
+              if (a.time !== b.time) return a.time - b.time;
+              return b.stars - a.stars;
+            });
             state.items = parsed.slice(0, 7);
-            state.statusHint = parsed.length <= 1 ? '邀请更多微信好友一起闯关 PK 吧！' : '仅展示微信好友过关进度';
+            state.statusHint =
+              parsed.length === 0
+                ? '今日 ' + targetDate + ' 尚无好友完赛'
+                : '今日同题 (' + targetDate + ') 按最少步数与用时排行';
+          } else {
+            parsed.sort(function (a, b) {
+              if (b.cleared !== a.cleared) return b.cleared - a.cleared;
+              return b.stars - a.stars;
+            });
+            state.items = parsed.slice(0, 7);
+            state.statusHint =
+              parsed.length <= 1 ? '邀请更多微信好友一起闯关 PK 吧！' : '仅展示微信好友主线通关进度';
           }
           state.loading = false;
           state.dirty = true;
@@ -352,10 +436,10 @@
             state.errorCode = '需在微信后台隐私指引勾选「微信好友关系」';
           } else if (msg.indexOf('auth') !== -1 || msg.indexOf('deny') !== -1) {
             state.statusHint = '尚未授权微信好友关系链';
-            state.errorCode = '请点击下方「授权好友榜」开启查看权限';
+            state.errorCode = '请点击下方「授权」开启查看权限';
           } else {
             state.statusHint = '暂时无法获取好友排行，已展示本机战绩';
-            state.errorCode = msg ? msg.slice(0, 46) : '';
+            state.errorCode = msg ? msg.slice(0, 42) : '';
           }
           state.dirty = true;
           renderBoard();
@@ -370,17 +454,21 @@
     }
   }
 
-  // 启动即先画一帧初始底图，避免主域首帧抓空
   renderBoard();
 
   if (typeof api.onMessage === 'function') {
     api.onMessage(function (msg) {
       if (!msg || typeof msg !== 'object') return;
+      if (msg.todayKey) state.todayKey = String(msg.todayKey);
+      if (msg.tab === 'daily' || msg.tab === 'campaign') state.tab = msg.tab;
       if (msg.self && typeof msg.self === 'object') {
         state.selfInfo = {
           cleared: Number(msg.self.cleared || 0) || 0,
           stars: Number(msg.self.stars || 0) || 0,
           bestRush: Number(msg.self.bestRush || 0) || 0,
+          dailyMoves: Number(msg.self.dailyMoves || 0) || 0,
+          dailyTime: Number(msg.self.dailyTime || 0) || 0,
+          dailyStars: Number(msg.self.dailyStars || 0) || 0,
         };
       }
       if (msg.type === 'init') {

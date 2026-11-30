@@ -500,7 +500,7 @@ Page({
       });
       return;
     }
-    this.engine.claimDoubleVictoryCoins();
+    this._showToast('当前未启用广告组件，双倍领币暂未开放');
   },
   onRevive() {
     if (this.adManager?.hasRewardedAd()) {
@@ -513,8 +513,9 @@ Page({
       });
       return;
     }
-    this.setData({ gameOverData: null });
-    this.engine.revive();
+    if (this.engine.reviveWithCoins()) {
+      this.setData({ gameOverData: null });
+    }
   },
   _openAdPrompt(cfg) {
     this._pendingAdReward = cfg.scene;
@@ -536,17 +537,18 @@ Page({
         this._showToast('完整观看后即可领取礼遇奖励哦');
         return;
       }
+      const opts = { source: res.source || (res.fallback ? 'fallback' : 'ad') };
       if (scene === 'revive') {
         this.setData({ gameOverData: null });
-        this.engine.revive();
+        this.engine.revive(opts);
       } else if (scene === 'refill_reverse') {
-        this.engine.grantExtraReverse(1);
+        this.engine.grantExtraReverse(1, opts);
       } else if (scene === 'refill_undo') {
-        this.engine.grantExtraUndo(1);
+        this.engine.grantExtraUndo(1, opts);
       } else if (scene === 'refill_hints') {
-        this.engine.grantExtraHints(3);
+        this.engine.grantExtraHints(3, opts);
       } else if (scene === 'double_coins') {
-        this.engine.claimDoubleVictoryCoins();
+        this.engine.claimDoubleVictoryCoins(opts);
       }
     });
   },

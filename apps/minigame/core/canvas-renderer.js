@@ -157,6 +157,101 @@ export const THEMES = {
     badgeBg: '#0F172A',
     strumColor: 'rgba(56, 189, 248, 0.65)',
   },
+  amber: {
+    id: 'amber',
+    name: '鎏金古卷',
+    isDark: false,
+    bg: '#FDF6E3',
+    maskTint: 'rgba(180, 83, 9, 0.05)',
+    dot: 'rgba(146, 64, 14, 0.085)',
+    shadow: 'rgba(92, 45, 10, 0.1)',
+    normal: '#451A03',
+    normalPalette: ['#451A03', '#6B2F0B', '#7C3E18'],
+    normalHover: '#290E02',
+    blue: '#B45309',
+    blueGlow: 'rgba(217, 119, 6, 0.34)',
+    blockedFlash: '#DC2626',
+    blockerFlash: '#EA580C',
+    hintGlow: '#059669',
+    sightline: 'rgba(180, 83, 9, 0.28)',
+    key: '#D97706',
+    lock: '#78350F',
+    ice: '#0284C7',
+    iceShell: 'rgba(56, 189, 248, 0.32)',
+    bomb: '#DC2626',
+    twin: '#7C3AED',
+    twinTether: 'rgba(124, 58, 237, 0.34)',
+    chime: '#CA8A04',
+    chimeGlow: 'rgba(234, 179, 8, 0.42)',
+    badgeBg: '#FDF6E3',
+    strumColor: 'rgba(217, 119, 6, 0.56)',
+  },
+  bamboo: {
+    id: 'bamboo',
+    name: '墨竹竹简',
+    isDark: false,
+    bg: '#EFF5EC',
+    maskTint: 'rgba(21, 128, 61, 0.05)',
+    dot: 'rgba(22, 101, 52, 0.085)',
+    shadow: 'rgba(20, 83, 45, 0.09)',
+    normal: '#14532D',
+    normalPalette: ['#14532D', '#1F6339', '#2E7347'],
+    normalHover: '#052E16',
+    blue: '#0D9488',
+    blueGlow: 'rgba(13, 148, 136, 0.32)',
+    blockedFlash: '#E11D48',
+    blockerFlash: '#EA580C',
+    hintGlow: '#16A34A',
+    sightline: 'rgba(22, 163, 74, 0.28)',
+    key: '#D97706',
+    lock: '#92400E',
+    ice: '#0284C7',
+    iceShell: 'rgba(56, 189, 248, 0.32)',
+    bomb: '#DC2626',
+    twin: '#7C3AED',
+    twinTether: 'rgba(124, 58, 237, 0.32)',
+    chime: '#CA8A04',
+    chimeGlow: 'rgba(234, 179, 8, 0.38)',
+    badgeBg: '#EFF5EC',
+    strumColor: 'rgba(22, 163, 74, 0.55)',
+  },
+  starry: {
+    id: 'starry',
+    name: '星海乐章',
+    isDark: true,
+    bg: '#13102B',
+    maskTint: 'rgba(167, 139, 250, 0.065)',
+    dot: 'rgba(196, 181, 253, 0.16)',
+    shadow: 'rgba(0, 0, 0, 0.42)',
+    normal: '#E9D5FF',
+    normalPalette: ['#F3E8FF', '#DDD6FE', '#C4B5FD'],
+    normalHover: '#FFFFFF',
+    blue: '#38BDF8',
+    blueGlow: 'rgba(56, 189, 248, 0.48)',
+    blockedFlash: '#FB7185',
+    blockerFlash: '#FB923C',
+    hintGlow: '#34D399',
+    sightline: 'rgba(167, 139, 250, 0.36)',
+    key: '#FBBF24',
+    lock: '#F59E0B',
+    ice: '#67E8F9',
+    iceShell: 'rgba(103, 232, 249, 0.34)',
+    bomb: '#F87171',
+    twin: '#C084FC',
+    twinTether: 'rgba(192, 132, 252, 0.44)',
+    chime: '#FDE047',
+    chimeGlow: 'rgba(250, 204, 21, 0.52)',
+    badgeBg: '#13102B',
+    strumColor: 'rgba(192, 132, 252, 0.65)',
+  },
+};
+
+export const ARROW_SKINS = {
+  classic: { id: 'classic', name: '经典素墨', accent: null, trail: null, tailBead: false },
+  gold: { id: 'gold', name: '鎏金镶边', accent: '#F59E0B', trail: '#FBBF24', tailBead: true },
+  neon: { id: 'neon', name: '霓虹流光', accent: '#06B6D4', trail: '#38BDF8', tailBead: true },
+  jade_blade: { id: 'jade_blade', name: '青韵玉锋', accent: '#10B981', trail: '#34D399', tailBead: true },
+  starlight: { id: 'starlight', name: '星尘羽箭', accent: '#A855F7', trail: '#C084FC', tailBead: true },
 };
 
 const DARK_TEXT_REMAP = {
@@ -301,10 +396,15 @@ export class BoardRenderer {
     this.shakeTime = 0;
     this.shakeAmp = 0;
     this.colorblindMode = false;
+    this.arrowSkin = ARROW_SKINS.classic;
   }
 
   setColorblindMode(enabled) {
     this.colorblindMode = Boolean(enabled);
+  }
+
+  setArrowSkin(skinId) {
+    this.arrowSkin = ARROW_SKINS[skinId] || ARROW_SKINS.classic;
   }
 
   animateCameraTo(zoom, panX, panY) {
@@ -345,9 +445,10 @@ export class BoardRenderer {
   }
 
   computeLayout(boardW, boardH) {
-    const padX = Math.max(16, this.cssWidth * 0.05);
-    const padTop = Math.max(8, this.cssHeight * 0.025);
-    const padBottom = Math.max(28, this.cssHeight * 0.078);
+    // 紧凑水平安全留白，让竖屏手机上高关大棋盘在 100% 全览视角下依然清晰舒适、绝不裁切边缘！
+    const padX = Math.max(8, this.cssWidth * 0.022);
+    const padTop = Math.max(8, this.cssHeight * 0.024);
+    const padBottom = Math.max(30, this.cssHeight * 0.082);
     const availW = this.cssWidth - padX * 2;
     const availH = this.cssHeight - padTop - padBottom;
 
@@ -357,20 +458,16 @@ export class BoardRenderer {
     const totalW = boardW * this.cellSize;
     const totalH = boardH * this.cellSize;
     this.originX = (this.cssWidth - totalW) * 0.5 + this.panX;
-    this.originY = padTop + (availH - totalH) * 0.36 + this.panY;
+    this.originY = padTop + (availH - totalH) * 0.42 + this.panY;
   }
 
   resetCamera(boardW, boardH) {
     this.stopCameraAnim();
+    // 始终以 100% 完整全览视角入场，绝不自动放大裁切左右箭头！玩家可随时双指捏合或点击「缩放」局部放大查看。
     this.zoom = 1;
     this.panX = 0;
     this.panY = 0;
     this.computeLayout(boardW, boardH);
-    // P0-4 大棋盘自动舒适缩放：当默认单格小于 15.5px（如 300 关+密阵）时，自动放大至 ≥16.5px 防止误触！
-    if (this.baseCell > 0 && this.baseCell < 15.5) {
-      this.zoom = Math.min(1.55, Math.round((16.8 / this.baseCell) * 100) / 100);
-      this.computeLayout(boardW, boardH);
-    }
   }
 
   gridToScreen(gx, gy) {
@@ -560,6 +657,61 @@ export class BoardRenderer {
     // 5. 特效层
     this._drawEffects(ctx, state.effects, theme);
 
+    // 6. 放大平移时的边缘溢出提示（提醒视野外仍有箭阵，避免盲点误判！）
+    this._drawViewportEdgeHints(ctx, state, theme);
+
+    ctx.restore();
+  }
+
+  _drawViewportEdgeHints(ctx, state, theme) {
+    if (this.zoom <= 1.03) return;
+    const totalW = state.width * this.cellSize;
+    const totalH = state.height * this.cellSize;
+    const leftOut = this.originX < -4;
+    const rightOut = this.originX + totalW > this.cssWidth + 4;
+    const topOut = this.originY < -4;
+    const bottomOut = this.originY + totalH > this.cssHeight + 4;
+    if (!leftOut && !rightOut && !topOut && !bottomOut) return;
+
+    const edgeColor = theme.isDark ? 'rgba(56, 189, 248, 0.28)' : 'rgba(37, 99, 235, 0.22)';
+    const chevColor = theme.isDark ? 'rgba(226, 232, 240, 0.78)' : 'rgba(37, 99, 235, 0.78)';
+    ctx.save();
+    ctx.font = 'bold 14px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    if (leftOut) {
+      const g = ctx.createLinearGradient(0, 0, 14, 0);
+      g.addColorStop(0, edgeColor);
+      g.addColorStop(1, 'rgba(37, 99, 235, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 14, this.cssHeight);
+      ctx.fillStyle = chevColor;
+      ctx.fillText('‹', 7, this.cssHeight * 0.5);
+    }
+    if (rightOut) {
+      const g = ctx.createLinearGradient(this.cssWidth, 0, this.cssWidth - 14, 0);
+      g.addColorStop(0, edgeColor);
+      g.addColorStop(1, 'rgba(37, 99, 235, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(this.cssWidth - 14, 0, 14, this.cssHeight);
+      ctx.fillStyle = chevColor;
+      ctx.fillText('›', this.cssWidth - 7, this.cssHeight * 0.5);
+    }
+    if (topOut) {
+      const g = ctx.createLinearGradient(0, 0, 0, 12);
+      g.addColorStop(0, edgeColor);
+      g.addColorStop(1, 'rgba(37, 99, 235, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, this.cssWidth, 12);
+    }
+    if (bottomOut) {
+      const g = ctx.createLinearGradient(0, this.cssHeight, 0, this.cssHeight - 12);
+      g.addColorStop(0, edgeColor);
+      g.addColorStop(1, 'rgba(37, 99, 235, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, this.cssHeight - 12, this.cssWidth, 12);
+    }
     ctx.restore();
   }
 
@@ -846,13 +998,14 @@ export class BoardRenderer {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    // 飞出弦光尾迹
+    // 飞出弦光尾迹（装备自定义箭头皮肤时呈现专属弦光尾色！）
+    const skin = this.arrowSkin || ARROW_SKINS.classic;
     if (arrow.state === 'exiting' && u > 0.25) {
       const trailStart = Math.max(0, u - 2.8);
       const trailPts = sliceArrowTrack(cells, dx, dy, trailStart, u + 0.2);
       ctx.save();
-      ctx.strokeStyle = arrow.exitTrailColor || color;
-      ctx.globalAlpha = alpha * 0.34;
+      ctx.strokeStyle = arrow.exitTrailColor || skin.trail || color;
+      ctx.globalAlpha = alpha * 0.36;
       ctx.lineWidth = strokeW * 1.9;
       this._traceRoundedScreenPath(ctx, trailPts);
       ctx.stroke();
@@ -893,16 +1046,16 @@ export class BoardRenderer {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // 蓝色主箭尾端精致圆珠点饰（一眼识别视觉主角！）
-    if (arrow.kind === 'blue' && pts.length >= 2) {
+    // 蓝色主箭尾端精致圆珠点饰（装备箭头皮肤时普通箭也带有细腻尾饰与高光点缀！）
+    if ((arrow.kind === 'blue' || skin.tailBead) && pts.length >= 2) {
       const [tx, ty] = this.gridToScreen(pts[0][0], pts[0][1]);
-      ctx.fillStyle = color;
+      ctx.fillStyle = arrow.kind === 'blue' ? color : skin.accent || color;
       ctx.beginPath();
-      ctx.arc(tx, ty, strokeW * 0.68, 0, Math.PI * 2);
+      ctx.arc(tx, ty, strokeW * (arrow.kind === 'blue' ? 0.68 : 0.48), 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = theme.badgeBg;
       ctx.beginPath();
-      ctx.arc(tx, ty, strokeW * 0.26, 0, Math.PI * 2);
+      ctx.arc(tx, ty, strokeW * (arrow.kind === 'blue' ? 0.26 : 0.2), 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -923,6 +1076,21 @@ export class BoardRenderer {
     ctx.lineTo(hx - dx * backLen - px * wingHalf, hy - dy * backLen - py * wingHalf);
     ctx.closePath();
     ctx.fill();
+
+    // 皮肤箭锋高光镶边（非经典素墨皮肤时绘制精致箭尖纹饰）
+    if (skin.accent && arrow.kind === 'normal') {
+      ctx.save();
+      ctx.strokeStyle = skin.accent;
+      ctx.lineWidth = Math.max(0.9, strokeW * 0.28);
+      ctx.globalAlpha = alpha * 0.72;
+      ctx.beginPath();
+      ctx.moveTo(hx + dx * (tipLen * 0.78), hy + dy * (tipLen * 0.78));
+      ctx.lineTo(hx - dx * (backLen * 0.65) + px * (wingHalf * 0.65), hy - dy * (backLen * 0.65) + py * (wingHalf * 0.65));
+      ctx.moveTo(hx + dx * (tipLen * 0.78), hy + dy * (tipLen * 0.78));
+      ctx.lineTo(hx - dx * (backLen * 0.65) - px * (wingHalf * 0.65), hy - dy * (backLen * 0.65) - py * (wingHalf * 0.65));
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // 反转模式下悬停实时预览尾部反转方向
     if (isReverseMode && isHovered && arrow.state === 'idle' && cells.length >= 2) {

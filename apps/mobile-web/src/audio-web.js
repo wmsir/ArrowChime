@@ -332,16 +332,33 @@ export class WebAudioMusicEngine {
     });
   }
 
-  /** 音律乐章真节奏轻柔伴奏脉动（每拍轻响，第 1 拍铺柔和低音和弦） */
+  /** 音律乐章真节奏清晰轻伴奏（木鱼节拍器音轨 + 重拍低音和弦，手机外放清晰可辨！） */
   playConcertBeat(beatInBar = 0, chordMidi = [48, 55, 60], timbre = 'harp') {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
     const isDownbeat = beatInBar === 0;
-    this._playSoftPulse(ctx, now, isDownbeat ? 0.055 : 0.028);
+    // 清脆木鱼节拍点击音（中高频 880Hz / 640Hz，确保手机小扬声器清晰听拍）
+    const click = ctx.createOscillator();
+    const cg = ctx.createGain();
+    click.type = 'triangle';
+    click.frequency.setValueAtTime(isDownbeat ? 880 : 640, now);
+    click.frequency.exponentialRampToValueAtTime(isDownbeat ? 520 : 420, now + 0.045);
+    cg.gain.setValueAtTime(isDownbeat ? 0.085 : 0.048, now);
+    cg.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+    click.connect(cg);
+    cg.connect(this.dryBus);
+    click.start(now);
+    click.stop(now + 0.06);
+
+    this._playSoftPulse(ctx, now, isDownbeat ? 0.075 : 0.038);
     if (isDownbeat && Array.isArray(chordMidi) && chordMidi.length > 0) {
       const bassHz = 440 * Math.pow(2, (chordMidi[0] - 69) / 12);
-      this._playTimbreNote(ctx, bassHz, now, timbre === 'pipa' ? 'guzheng' : 'harp', 0.06, 0.72, 0);
+      const fifthHz = chordMidi.length > 1 ? 440 * Math.pow(2, (chordMidi[1] - 69) / 12) : null;
+      this._playTimbreNote(ctx, bassHz, now, timbre === 'pipa' ? 'guzheng' : 'harp', 0.085, 0.72, -0.15);
+      if (fifthHz) {
+        this._playTimbreNote(ctx, fifthHz, now + 0.015, 'harp', 0.045, 0.65, 0.15);
+      }
     }
   }
 

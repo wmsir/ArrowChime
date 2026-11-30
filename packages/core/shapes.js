@@ -588,9 +588,12 @@ export function getScaledShape(shapeId, scale = 1.0) {
 
   const srcH = base.mask.length;
   const srcW = base.mask[0].length;
-  // Cap reasonable dimensions so every puzzle renders sharp on desktop & mobile
-  const dstW = Math.min(27, Math.max(srcW, Math.round(srcW * scale)));
-  const dstH = Math.min(23, Math.max(srcH, Math.round(srcH * scale)));
+  // Portrait-friendly scaling cap: keep width <= 23 (or base srcW if wider like master_heart)
+  // while letting height grow up to 26 so high-level boards fit mobile portrait screens cleanly!
+  const maxDstW = Math.max(23, srcW);
+  const dstW = Math.min(maxDstW, Math.max(srcW, Math.round(srcW * scale)));
+  const hScale = scale > 1.0 ? Math.min(1.52, scale * 1.08) : scale;
+  const dstH = Math.min(26, Math.max(srcH, Math.round(srcH * hScale)));
 
   const sampleSrc = (fx, fy) => {
     const x0 = Math.max(0, Math.min(srcW - 1, Math.floor(fx)));

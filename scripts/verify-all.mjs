@@ -12,12 +12,21 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { APP_VERSION, APP_VERSION_CODE } from '../packages/core/version.js';
-import { ACHIEVEMENTS, ArrowChimeEngine, computeConsecutiveStreak } from '../packages/core/engine.js';
-import { ALL_SHAPE_IDS, buildLevel, getLevelSpec } from '../packages/core/levels.js';
+import {
+  ACHIEVEMENTS,
+  ARROW_SKIN_CATALOG,
+  ArrowChimeEngine,
+  buildLaunchQueryKey,
+  computeConsecutiveStreak,
+  MAX_DAILY_REPLAY_COINS,
+  THEME_ORDER,
+} from '../packages/core/engine.js';
+import { ALL_SHAPE_IDS, buildLevel, getLevelSpec, getTodayKey } from '../packages/core/levels.js';
 import { generateShapePuzzle } from '../packages/core/generator.js';
 import { SHAPES, getScaledShape } from '../packages/core/shapes.js';
 import { checkArrowEscape, getFreeArrows, validateReverseMove, verifyPuzzle } from '../packages/core/solver.js';
 import { MelodyDirector, SONGS } from '../packages/core/melodies.js';
+import { MAX_DAILY_AD_FALLBACK, MiniGameAdManager } from '../apps/minigame/utils/mg-ad.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '..');
@@ -118,9 +127,13 @@ for (let i = 0; i < 10; i++) {
   assert(rep.allClearable, `Concert movement ${i + 1} not solvable`);
   assert(lvl.arrows.some((a) => a.kind === 'chime'), `Concert movement ${i + 1} missing chime arrow`);
 }
-const twistL5 = buildLevel('twist', 4);
-assert(twistL5.arrows.some((a) => a.kind === 'chime'), 'Twist L5 should introduce chime arrow');
-console.log('[3/6] 22 shapes, 6 modes (incl. Concert & Custom) + Chime mechanic verified 100% solvable');
+// Spaced Twist onboarding L1-L15: keys(L1-2) -> ice(L3-5) -> bombs(L6-8) -> twins(L9-11) -> chimes(L12-15)
+assert(buildLevel('twist', 0).arrows.some((a) => a.kind === 'key'), 'Twist L1 should introduce keys');
+assert(buildLevel('twist', 2).arrows.some((a) => a.kind === 'ice'), 'Twist L3 should introduce ice');
+assert(buildLevel('twist', 5).arrows.some((a) => a.kind === 'bomb'), 'Twist L6 should introduce bombs');
+assert(buildLevel('twist', 8).arrows.some((a) => a.kind === 'twin'), 'Twist L9 should introduce twins');
+assert(buildLevel('twist', 11).arrows.some((a) => a.kind === 'chime'), 'Twist L12 should introduce chime arrow');
+console.log('[3/6] 22 shapes, 7 modes (incl. Concert & Custom) + Spaced Twist mechanics verified 100% solvable');
 
 // 4. Royalty-Free MelodyDirector test (all 12 songs + rapid-tap tier escalation + cadence + recital capture)
 const director = new MelodyDirector();
@@ -343,8 +356,254 @@ console.log('[4/6] All 12 royalty-free songs, Tier 3 escalation, cadence & recit
   assert(eng2.save.settings.volume === 0.55 && eng2.save.settings.hapticEnabled === false && eng2.save.settings.strumEnabled === false, 'Imported settings must match exported settings');
   eng2._clearTimers();
   eng._clearTimers();
+
+  // === P0/P1/P2/P3 Economy, Anti-Farm, Ad, Clock, Streak & Layout Regression Suite ===
+
+  // [P0-1] Replay coin farming blocked, daily replay cap enforced, custom/share grant 0 coins
+  {
+    const eco = new ArrowChimeEngine({ storage: { load: () => null, save: () => {} } });
+    const startCoins = eco.save.coins;
+    eco.startLevel('classic', 0);
+    eco.state.moves = 5;
+    eco.handleVictory('blue_freed');
+    const afterFirst = eco.save.coins;
+    assert(afterFirst > startCoins, 'P0-1: First clear L1 should award coins');
+
+    // Replay L1 with same/worse moves -> 0 coins!
+    eco.startLevel('classic', 0);
+    eco.state.moves = 8;
+    eco.handleVictory('blue_freed');
+    assert(eco.save.coins === afterFirst, `P0-1: Non-record replay must grant 0 coins (got +${eco.save.coins - afterFirst})`);
+
+    // Custom workshop -> 0 coins!
+    eco.startLevel('custom', { shapeId: 'heart', difficulty: 2.0, objective: 'free_blue', twistPreset: 'none', seed: 101 });
+    eco.state.moves = 5;
+    eco.handleVictory('blue_freed');
+    assert(eco.save.coins === afterFirst, 'P0-1: Custom workshop clear must grant 0 coins');
+
+    // Share challenge -> 0 coins!
+    eco.startLevel('classic', 49, { isShareChallenge: true, challengeMeta: { friendMoves: 10 } });
+    eco.state.moves = 8;
+    eco.handleVictory('blue_freed');
+    assert(eco.save.coins === afterFirst, 'P0-1: Share challenge clear must grant 0 coins');
+
+    // Repeated record improvements hit MAX_DAILY_REPLAY_COINS cap
+    const beforeCapTest = eco.save.coins;
+    for (let i = 0; i < 12; i++) {
+      eco.startLevel('classic', 0);
+      eco.state.moves = 5;
+      eco.state.elapsedSec = Math.max(0.5, 50 - i * 3);
+      eco.handleVictory('blue_freed');
+    }
+    assert(
+      eco.save.coins - beforeCapTest <= MAX_DAILY_REPLAY_COINS,
+      `P0-1: Replay coins must respect daily cap ${MAX_DAILY_REPLAY_COINS}, got ${eco.save.coins - beforeCapTest}`
+    );
+    eco._clearTimers();
+  }
+
+  // [P0-2] Workshop/Daily/Weekly stars MUST NOT inflate getTotalStars()
+  {
+    const starEng = new ArrowChimeEngine({ storage: { load: () => null, save: () => {} } });
+    starEng.save.completed['custom:c-test-1'] = { stars: 3, moves: 5, time: 5 };
+    starEng.save.completed['custom:c-test-2'] = { stars: 3, moves: 5, time: 5 };
+    starEng.save.completed['daily:daily-2026-11-30'] = { stars: 3, moves: 5, time: 5 };
+    starEng.save.completed['weekly:weekly-2026-W49'] = { stars: 3, moves: 5, time: 5 };
+    assert(starEng.getTotalStars() === 0, `P0-2: Custom/Daily/Weekly must not count toward getTotalStars() (got ${starEng.getTotalStars()})`);
+    starEng.save.completed['classic:c1'] = { stars: 3, moves: 5, time: 5 };
+    starEng.save.completed['twist:t1'] = { stars: 2, moves: 8, time: 10 };
+    assert(starEng.getTotalStars() === 5, `P0-2: Campaign stars should total 5 (got ${starEng.getTotalStars()})`);
+    starEng._clearTimers();
+  }
+
+  // [P0-3] Unconfigured MiniGameAdManager returns rewarded:false; load_failed fallback capped daily
+  {
+    const adUnconf = new MiniGameAdManager({ enabled: false, rewardedUnitId: '' }, { api: null });
+    const resUnconf = await adUnconf.showRewardedVideo('refill_hints');
+    assert(resUnconf.rewarded === false && resUnconf.reason === 'unconfigured', 'P0-3: Unconfigured ad must NOT grant free reward');
+
+    let fbStore = null;
+    const failingAdApi = {
+      createRewardedVideoAd: () => ({
+        onError: () => {},
+        onClose: () => {},
+        show: () => Promise.reject(new Error('no_fill')),
+        load: () => Promise.reject(new Error('no_fill')),
+      }),
+    };
+    const adEvents = [];
+    const adFailMgr = new MiniGameAdManager(
+      { enabled: true, rewardedUnitId: 'adunit-test' },
+      {
+        api: failingAdApi,
+        storage: { load: () => fbStore, save: (v) => { fbStore = v; } },
+        onEvent: (name) => adEvents.push(name),
+      }
+    );
+    adFailMgr.init();
+    for (let i = 0; i < MAX_DAILY_AD_FALLBACK; i++) {
+      const r = await adFailMgr.showRewardedVideo('refill_hints');
+      assert(r.rewarded === true && r.fallback === true, `P0-3: Fallback #${i + 1} should succeed within daily cap`);
+    }
+    const overCap = await adFailMgr.showRewardedVideo('refill_hints');
+    assert(
+      overCap.rewarded === false && overCap.error === 'fallback_limit',
+      'P0-3: Fallback beyond daily limit MUST be rejected'
+    );
+    assert(adEvents.includes('ad_show') && adEvents.includes('ad_fail') && adEvents.includes('ad_fallback'), 'P2-16: Ad lifecycle events must fire');
+  }
+
+  // [P0-4] Launch query key deduplication for onShow background resume
+  {
+    const k1 = buildLaunchQueryKey({ query: { mode: 'classic', level: '50', fm: '12' } });
+    const k2 = buildLaunchQueryKey({ query: { fm: '12', level: '50', mode: 'classic' } });
+    const k3 = buildLaunchQueryKey({ query: { mode: 'classic', level: '51', fm: '12' } });
+    assert(k1 && k1 === k2, 'P0-4: Identical query params must produce identical launch key');
+    assert(k1 !== k3, 'P0-4: Different level query must produce different launch key');
+  }
+
+  // [P1-7] Large boards fit 100% uncropped on 375px portrait phone at initial resetCamera()
+  {
+    const layEng = new ArrowChimeEngine({ storage: { load: () => null, save: () => {} } });
+    layEng.renderer.setViewport(375, 480, 2, 19, 17);
+    for (const lvIdx of [49, 299, 999]) {
+      layEng.save.unlockedLevelByMode.classic = lvIdx;
+      layEng.startLevel('classic', lvIdx, { suppressMechanicIntro: true });
+      const r = layEng.renderer;
+      const totalW = layEng.state.width * r.cellSize;
+      assert(r.zoom === 1, `P1-7: L${lvIdx + 1} must start at zoom=1 without forced cropping (got ${r.zoom})`);
+      assert(r.originX >= 0 && r.originX + totalW <= 375.5, `P1-7: L${lvIdx + 1} board cropped horizontally (${r.originX}..${r.originX + totalW})`);
+    }
+    layEng._clearTimers();
+  }
+
+  // [P1-8] Beginner L1-L5 full hearts always earn 3 stars; L6 enforces parMoves
+  {
+    const starGrace = new ArrowChimeEngine({ storage: { load: () => null, save: () => {} } });
+    starGrace.startLevel('classic', 0);
+    starGrace.state.moves = 25;
+    starGrace.state.lives = 3;
+    starGrace.handleVictory('blue_freed');
+    assert(starGrace.save.completed['classic:c1']?.stars === 3, 'P1-8: Classic L1 with 3 hearts & 25 moves must still earn 3 stars');
+
+    starGrace.save.unlockedLevelByMode.classic = 5;
+    starGrace.startLevel('classic', 5);
+    starGrace.state.moves = Math.ceil(starGrace.state.parMoves * 3) + 2;
+    starGrace.state.lives = 3;
+    starGrace.handleVictory('blue_freed');
+    assert(starGrace.save.completed['classic:c6']?.stars === 2, 'P1-8: Classic L6 with excessive moves should drop to 2 stars');
+    starGrace._clearTimers();
+  }
+
+  // [P1-9] First-encounter mechanic intro card fires once per mechanic
+  {
+    const seenIntros = [];
+    const mechEng = new ArrowChimeEngine({
+      storage: { load: () => null, save: () => {} },
+      ui: { onMechanicIntro: (card) => seenIntros.push(card.id) },
+    });
+    mechEng.startLevel('twist', 0);
+    assert(seenIntros.length === 1 && seenIntros[0] === 'keys', 'P1-9: First Twist L1 entry must trigger keys intro card');
+    mechEng.startLevel('twist', 0);
+    assert(seenIntros.length === 1, 'P1-9: Re-entering Twist L1 must NOT repeat keys intro card');
+    mechEng._clearTimers();
+  }
+
+  // [P1-10] Concert mode random tap rate (~35%) must NOT earn S grade!
+  {
+    const conEng = new ArrowChimeEngine({ storage: { load: () => null, save: () => {} } });
+    conEng.startLevel('concert', 0, { suppressMechanicIntro: true });
+    const n = conEng.state.arrows.length;
+    conEng.state.lives = 3;
+    conEng.state.perfectCount = Math.round(n * 0.18);
+    conEng.state.goodCount = Math.round(n * 0.18);
+    conEng.handleVictory('all_cleared');
+    assert(
+      !conEng.save.achievements.includes('concert_s'),
+      'P1-10: Random-tap concert accuracy (~29% weighted) must NOT unlock S-rank achievement'
+    );
+    conEng._clearTimers();
+  }
+
+  // [P1-11] Themes (8) & Arrow Skins (5) with L100 chapter milestone auto-unlock
+  {
+    assert(THEME_ORDER.length === 8, `P1-11: Expected 8 themes, got ${THEME_ORDER.length}`);
+    assert(ARROW_SKIN_CATALOG.length === 5, `P1-11: Expected 5 arrow skins, got ${ARROW_SKIN_CATALOG.length}`);
+    const msEng = new ArrowChimeEngine({ storage: { load: () => null, save: () => {} } });
+    assert(msEng.isThemeUnlocked('amber') === false && msEng.isSkinUnlocked('gold') === false, 'P1-11: L100 milestone theme/skin locked initially');
+    msEng.save.unlockedLevelByMode.classic = 100;
+    assert(msEng.isThemeUnlocked('amber') === true && msEng.isSkinUnlocked('gold') === true, 'P1-11: Reaching L100 must auto-unlock amber theme & gold skin');
+    msEng._clearTimers();
+  }
+
+  // [P1-12] Streak repair only allowed when day-before-yesterday was completed & weekly limit = 1
+  {
+    const baseMs = Date.UTC(2026, 10, 30, 4, 0, 0); // 2026-11-30 12:00 UTC+8
+    const repEng = new ArrowChimeEngine({
+      now: () => baseMs,
+      storage: { load: () => null, save: () => {} },
+    });
+    repEng.save.coins = 200;
+    assert(repEng.canRepairYesterdayStreak() === false, 'P1-12: Fresh player must NOT be offered yesterday streak repair');
+    assert(repEng.repairDailyStreak(true).ok === false, 'P1-12: Fresh player repairDailyStreak must fail');
+
+    // Completed day-before-yesterday (2026-11-28), missed yesterday (2026-11-29)
+    repEng.save.stats.dailyCompletedDates = ['2026-11-28'];
+    assert(repEng.canRepairYesterdayStreak() === true, 'P1-12: Player who played 2 days ago and missed yesterday can repair');
+    const okRep = repEng.repairDailyStreak(true);
+    assert(okRep.ok === true && repEng.save.stats.dailyCompletedDates.includes('2026-11-29'), 'P1-12: Repair should fill yesterday date');
+    // Remove yesterday again to verify weekly cap blocks 2nd repair
+    repEng.save.stats.dailyCompletedDates = ['2026-11-28'];
+    assert(repEng.canRepairYesterdayStreak() === false, 'P1-12: Weekly streak repair cap (1/week) must block second repair');
+    repEng._clearTimers();
+  }
+
+  // [P1-13] Clock rollback protection refuses checkin & prevents daily hint reset
+  {
+    let mockNow = Date.UTC(2026, 10, 30, 4, 0, 0); // 2026-11-30
+    const clkEng = new ArrowChimeEngine({
+      now: () => mockNow,
+      storage: { load: () => null, save: () => {} },
+    });
+    assert(clkEng.claimDailyCheckin().ok === true, 'P1-13: Day 1 checkin succeeds');
+    clkEng.save.dailyHints.remaining = 0;
+
+    // Advance to Dec 1 -> checkin succeeds & hints refresh
+    mockNow = Date.UTC(2026, 11, 1, 4, 0, 0);
+    assert(clkEng.getRemainingHints() === 5, 'P1-13: Next day refreshes daily hints');
+    clkEng.save.dailyHints.remaining = 0;
+    assert(clkEng.claimDailyCheckin().ok === true, 'P1-13: Day 2 checkin succeeds');
+
+    // Roll phone clock BACK to Nov 29 -> MUST refuse checkin & MUST NOT reset hints!
+    mockNow = Date.UTC(2026, 10, 29, 4, 0, 0);
+    assert(clkEng.isClockRolledBack() === true, 'P1-13: Clock rollback must be detected');
+    assert(clkEng.claimDailyCheckin().reason === 'clock_rollback', 'P1-13: Rollback must refuse daily checkin');
+    assert(clkEng.getRemainingHints() === 0, 'P1-13: Rollback must NOT reset depleted daily hints');
+    clkEng._clearTimers();
+  }
+
+  // [P2-16] Accurate level_quit & ad_reward vs ad_fallback analytics
+  {
+    const events = [];
+    const anEng = new ArrowChimeEngine({
+      storage: { load: () => null, save: () => {} },
+      analyticsHandler: (name) => events.push(name),
+    });
+    anEng.startLevel('classic', 0);
+    anEng.state.moves = 2;
+    anEng.abandonCurrentLevel('return_home');
+    assert(events.includes('level_quit'), 'P2-16: Abandoning active level must record level_quit');
+    anEng._lastVictoryCoins = 20;
+    anEng._doubleCoinsClaimed = false;
+    anEng.claimDoubleVictoryCoins({ source: 'fallback' });
+    assert(
+      events.includes('ad_fallback') && !events.includes('ad_reward'),
+      'P2-16: Fallback reward must track ad_fallback, NOT ad_reward'
+    );
+    anEng._clearTimers();
+  }
 }
-console.log('[5/6] Engine mechanics (Sequential Lock, Pause, Undo, Revive +1, Deadlock-safe Reverse, Chord Burst, Streak, Settings) verified');
+console.log('[5/6] Engine mechanics, Economy anti-farm, Ads, Clock guard, Streak repair & Analytics verified');
 
 // 6. Mobile Web DOM binding & WeChat Mini Program config integrity
 const html = fs.readFileSync(path.join(root, 'apps/mobile-web/index.html'), 'utf8');
@@ -385,6 +644,7 @@ for (const mpRel of [
   'apps/minigame/upload-materials/01-微信小游戏后台逐项填写清单.md',
   'apps/minigame/upload-materials/02-自审自查报告与软著填报参考.md',
   'apps/minigame/upload-materials/03-快捷复制卡片.txt',
+  'apps/minigame/upload-materials/04-We分析埋点配置清单.md',
   'apps/minigame/upload-materials/listing-info.json',
   'apps/minigame/upload-materials/images/icon-1024x1024.png',
   'apps/minigame/upload-materials/images/icon-1024x1024.jpg',
@@ -422,13 +682,18 @@ assert(
 assert(
   mgGameSrc.includes('_initOpenDataContext') &&
     mgGameSrc.includes('_openFriendRank') &&
-    mgGameSrc.includes('scope.WxFriendInteraction'),
-  'apps/minigame/game.js must pre-warm openDataContext and handle scope.WxFriendInteraction authorization'
+    mgGameSrc.includes('scope.WxFriendInteraction') &&
+    mgGameSrc.includes('_lastHandledLaunchKey') &&
+    mgGameSrc.includes('fitCanvasText'),
+  'apps/minigame/game.js must pre-warm openDataContext, handle scope.WxFriendInteraction, deduplicate onShow launch query, and truncate titles cleanly'
 );
 const odcSrc = fs.readFileSync(path.join(root, 'apps/minigame/openDataContext/index.js'), 'utf8');
 assert(
-  !/[\uFE0E\uFE0F\u200D]/.test(odcSrc) && !/\?\./.test(odcSrc) && !/=>/.test(odcSrc),
-  'apps/minigame/openDataContext/index.js must be pure ES5 (no ?., =>, or U+FE0F) for maximum WeChat subcontext compatibility'
+  !/[\uFE0E\uFE0F\u200D]/.test(odcSrc) &&
+    !/\?\./.test(odcSrc) &&
+    !/=>/.test(odcSrc) &&
+    odcSrc.includes('arrowchime_daily'),
+  'apps/minigame/openDataContext/index.js must be pure ES5 with daily challenge leaderboard support'
 );
 const mgSocialSrc = fs.readFileSync(path.join(root, 'apps/minigame/utils/mg-social.js'), 'utf8');
 assert(
@@ -456,6 +721,11 @@ const listingJson = JSON.parse(
 assert(
   listingJson.versionUpdateNote.length <= 300 && listingJson.descriptions.standard.length <= 120,
   `WeChat listing text length exceeded (updateNote=${listingJson.versionUpdateNote.length}, desc=${listingJson.descriptions.standard.length})`
+);
+assert(
+  listingJson.privacySummary.includes('scope.WxFriendInteraction') &&
+    !listingJson.privacyMode.includes('不收集任何用户隐私信息'),
+  'P0-5: listing-info.json privacy disclosure must match actual WeChat friend-chain / cloud-storage / reportEvent usage'
 );
 console.log(`[6/6] Mobile Web (${domIds.length} DOM hooks), Mini Program, Mini Game & WeChat upload materials verified`);
 

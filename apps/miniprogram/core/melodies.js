@@ -377,30 +377,30 @@ export const SONGS = [
   },
 ];
 
-/** 唱片册曲目解锁配置（前 4 首免费开放，其余可通过攒星自动解锁或用音符币提前珍藏） */
+/** 唱片册曲目解锁配置（前 4 首免费开放，其余跨章节攒星自动解锁或用音符币提前珍藏） */
 export const SONG_UNLOCK_RULES = {
   canon: { stars: 0, coins: 0 },
   jasmine: { stars: 0, coins: 0 },
   twinkle: { stars: 0, coins: 0 },
   ode: { stars: 0, coins: 0 },
-  elise: { stars: 6, coins: 35 },
-  improv: { stars: 9, coins: 40 },
-  greensleeves: { stars: 12, coins: 45 },
-  moonriver: { stars: 15, coins: 50 },
-  autumn_moon: { stars: 15, coins: 55 },
-  golden_snake: { stars: 18, coins: 60 },
-  swanlake: { stars: 24, coins: 70 },
-  turkish: { stars: 30, coins: 85 },
+  elise: { stars: 15, coins: 60 },
+  improv: { stars: 30, coins: 80 },
+  greensleeves: { stars: 50, coins: 100 },
+  moonriver: { stars: 75, coins: 120 },
+  autumn_moon: { stars: 100, coins: 140 },
+  golden_snake: { stars: 150, coins: 160 },
+  swanlake: { stars: 210, coins: 200 },
+  turkish: { stars: 300, coins: 260 },
 };
 
 /** 可收集切换的乐器音色库 */
 export const TIMBRE_CATALOG = [
   { id: 'auto', name: '原曲配器', icon: '🎼', desc: '自动使用每首曲目的经典原配乐器', coins: 0 },
   { id: 'harp', name: '水晶竖琴', icon: '🎻', desc: '清澈灵动，悠扬泛音', coins: 0 },
-  { id: 'guzheng', name: '江南古筝', icon: '🎋', desc: '温润弹拨，国风韵味', coins: 35 },
-  { id: 'piano', name: '厅堂钢琴', icon: '🎹', desc: '饱满颗粒感，经典独奏', coins: 35 },
-  { id: 'celesta', name: '星夜钢片琴', icon: '✨', desc: '梦幻晶莹，音乐盒光泽', coins: 50 },
-  { id: 'pipa', name: '烟波琵琶', icon: '🏮', desc: '清脆清越，急促拨弦极具节奏感', coins: 55 },
+  { id: 'guzheng', name: '江南古筝', icon: '🎋', desc: '温润弹拨，国风韵味', coins: 60 },
+  { id: 'piano', name: '厅堂钢琴', icon: '🎹', desc: '饱满颗粒感，经典独奏', coins: 75 },
+  { id: 'celesta', name: '星夜钢片琴', icon: '✨', desc: '梦幻晶莹，音乐盒光泽', coins: 110 },
+  { id: 'pipa', name: '烟波琵琶', icon: '🏮', desc: '清脆清越，急促拨弦极具节奏感', coins: 140 },
 ];
 
 const NOTE_GLYPHS = ['♪', '♫', '♩', '♬'];
@@ -558,7 +558,7 @@ export class MelodyDirector {
     this.tapsPerSec = 0;
   }
 
-  /** 计算当前节拍相位 [0, 1) 与精准踩拍分级（PERFECT ≤ 0.11 / GOOD ≤ 0.21 / MISS > 0.21） */
+  /** 计算当前节拍相位 [0, 1) 与精准踩拍分级（PERFECT ≤ 0.09 / GOOD ≤ 0.18 / MISS > 0.18） */
   getBeatInfo(nowSec) {
     const song = this.getCurrentSong();
     const bpm = song.bpm || 100;
@@ -568,8 +568,8 @@ export class MelodyDirector {
     const beatIndex = Math.floor(nowSec / beatDur);
     this.beatPhase = phase;
     let grade = 'miss';
-    if (dist <= 0.11) grade = 'perfect';
-    else if (dist <= 0.21) grade = 'good';
+    if (dist <= 0.09) grade = 'perfect';
+    else if (dist <= 0.18) grade = 'good';
     return {
       bpm,
       beatDur,

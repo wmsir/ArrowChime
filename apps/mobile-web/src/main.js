@@ -9,11 +9,16 @@
 import { THEMES } from '../core/canvas-renderer.js';
 import {
   ACHIEVEMENTS,
+  ARROW_SKIN_CATALOG,
   ArrowChimeEngine,
+  COIN_REVIVE_COST,
   DAILY_CHECKIN_REWARDS,
   HINT_PACK_COST,
+  REVERSE_PACK_COST,
+  THEME_MILESTONE_LEVELS,
   THEME_ORDER,
   THEME_UNLOCK_COSTS,
+  UNDO_PACK_COST,
 } from '../core/engine.js';
 import {
   ALL_SHAPE_IDS,
@@ -22,6 +27,7 @@ import {
   getCampaignLength,
   getChapterSummary,
   getLevelSpec,
+  getTodayKey,
   MODE_INFO,
   REALMS,
 } from '../core/levels.js';
@@ -32,6 +38,21 @@ import { APP_VERSION } from '../core/version.js';
 import { WebAudioMusicEngine } from './audio-web.js';
 
 const STORAGE_KEY = 'arrowchime_mobile_save_v1';
+const PRIVACY_ACCEPTED_KEY = 'arrowchime_privacy_accepted_v1';
+
+/** 可插拔原生/Web 激励广告桥接器（接入 Capacitor AdMob / TopOn 等插件后只需挂载 window.ArrowChimeAdBridge） */
+function getExternalAdBridge() {
+  const bridge = window.ArrowChimeAdBridge;
+  if (bridge && typeof bridge.hasRewardedAd === 'function' && typeof bridge.showRewardedVideo === 'function') {
+    return bridge;
+  }
+  return null;
+}
+
+function hasWebRewardedAd() {
+  const b = getExternalAdBridge();
+  return Boolean(b && b.hasRewardedAd());
+}
 
 const BANNER_GRADIENTS = {
   classic: ['#3B82F6', '#2563EB'],
@@ -105,6 +126,7 @@ class MobileApp {
     this._lastEmptyTapTs = 0;
     this._activeMusicTab = 'songs';
     this._inHome = true;
+    this._nativeHydrated = false;
 
     this.pointer = {
       down: false,
@@ -138,7 +160,10 @@ class MobileApp {
           try {
             const str = JSON.stringify(data);
             localStorage.setItem(STORAGE_KEY, str);
-            syncSaveToNativePreferences(str);
+            // P3-24 修复：在 Capacitor 原生存档恢复完成前绝不将默认空存档反写覆盖原生备份！
+            if (this._nativeHydrated) {
+              syncSaveToNativePreferences(str);
+            }
           } catch {}
         },
       },
@@ -152,20 +177,25 @@ class MobileApp {
         onHud: (snap) => this.renderHud(snap),
         onToast: (msg, ms) => this.showToast(msg, ms),
         onHeartBreak: (idx) => this.animateHeartBreak(idx),
+        onMechanicIntro: (card) => this.openMechanicIntroModal(card),
         onVictory: (data) => this.openVictoryModal(data),
         onGameOver: (data) => this.openGameOverModal(data),
       },
     });
 
-    // 若在 Capacitor 原生壳内且 localStorage 被系统清理，则自动从原生 Preferences 恢复存档！
-    this._hydrateFromNativePreferences();
+    this.bindEvents();
+    this.registerServiceWorker();
+    this._boot();
+  }
+
+  /** P3-24 异步安全启动：先等待 Capacitor Preferences 恢复存档，再执行首次开局与首屏渲染 */
+  async _boot() {
+    await this._hydrateFromNativePreferences();
+    this._nativeHydrated = true;
 
     this.audio.setVolume(this.engine.save.settings?.volume ?? 0.9);
     this.audio.setMuted(Boolean(this.engine.save.muted));
     document.body.setAttribute('data-theme', this.engine.save.theme || 'classic');
-
-    this.bindEvents();
-    this.registerServiceWorker();
 
     // P0-2 修复：若带有好友分享参数 (?mode=classic&level=50&fm=12)，直接以「同题挑战关」入场！
     const params = new URLSearchParams(window.location.search);
@@ -198,12 +228,45 @@ class MobileApp {
         });
       }
     } else {
-      // 默认进入极简首页，预加载当前主线关卡等待点击「继续游戏」
-      this.engine.startLevel('classic', this.engine.getSavedLevelIdx('classic'), { clampToUnlocked: true });
+      // 默认进入极简首页，预加载当前主线关卡等待点击「继续游戏」（首页静默预载不弹出机关卡）
+      this.engine.startLevel('classic', this.engine.getSavedLevelIdx('classic'), {
+        clampToUnlocked: true,
+        suppressMechanicIntro: true,
+      });
       this.showHomeScreen();
     }
 
+    // P3-21 App 上架合规：在 Capacitor 原生安装包首次启动时展示隐私政策同意弹窗
+    this._checkNativePrivacyConsent();
+
     requestAnimationFrame((ts) => this.loop(ts));
+  }
+
+  _checkNativePrivacyConsent() {
+    if (!window.Capacitor) return;
+    try {
+      if (localStorage.getItem(PRIVACY_ACCEPTED_KEY) === '1') return;
+    } catch {}
+    this.openPrivacyModal(true);
+  }
+
+  openPrivacyModal(isFirstConsent = false) {
+    this.dom.btnPrivacyClose.classList.toggle('hidden', isFirstConsent);
+    this.dom.btnPrivacyDecline.classList.toggle('hidden', !isFirstConsent);
+    this.dom.btnPrivacyAgree.textContent = isFirstConsent ? '同意并继续使用' : '我已知晓';
+    this.dom.privacyModal.classList.remove('hidden');
+    this.syncPauseState();
+  }
+
+  openMechanicIntroModal(card) {
+    if (!card || this._inHome) return;
+    this.dom.mechIntroIcon.textContent = card.icon || '🧩';
+    this.dom.mechIntroTitle.textContent = card.title || '新机关说明';
+    this.dom.mechIntroSummary.textContent = card.summary || '';
+    this.dom.mechIntroTip.textContent = card.tip ? `💡 ${card.tip}` : '';
+    this.dom.mechIntroTip.classList.toggle('hidden', !card.tip);
+    this.dom.mechanicIntroModal.classList.remove('hidden');
+    this.syncPauseState();
   }
 
   async _hydrateFromNativePreferences() {
@@ -214,8 +277,8 @@ class MobileApp {
       if (localRaw) return;
       const res = await prefs.get({ key: STORAGE_KEY });
       if (res && res.value) {
+        localStorage.setItem(STORAGE_KEY, res.value);
         this.engine.importSaveJson(res.value);
-        this.renderHomeScreen();
       }
     } catch {}
   }
@@ -234,6 +297,8 @@ class MobileApp {
       homePlayMain: $('homePlayMain'),
       homePlaySub: $('homePlaySub'),
       btnHomeDaily: $('btnHomeDaily'),
+      homeDailyMonth: $('homeDailyMonth'),
+      homeDailyDay: $('homeDailyDay'),
       homeDailyMeta: $('homeDailyMeta'),
       btnHomeWeekly: $('btnHomeWeekly'),
       homeWeeklyMeta: $('homeWeeklyMeta'),
@@ -311,6 +376,7 @@ class MobileApp {
 
       settingsModal: $('settingsModal'),
       themeGrid: $('themeGrid'),
+      skinGrid: $('skinGrid'),
       settingVolume: $('settingVolume'),
       settingVolumeVal: $('settingVolumeVal'),
       settingHaptic: $('settingHaptic'),
@@ -320,6 +386,19 @@ class MobileApp {
       btnExportSave: $('btnExportSave'),
       btnImportSave: $('btnImportSave'),
       btnResetSave: $('btnResetSave'),
+      btnOpenPrivacy: $('btnOpenPrivacy'),
+
+      mechanicIntroModal: $('mechanicIntroModal'),
+      mechIntroIcon: $('mechIntroIcon'),
+      mechIntroTitle: $('mechIntroTitle'),
+      mechIntroSummary: $('mechIntroSummary'),
+      mechIntroTip: $('mechIntroTip'),
+      btnMechIntroOk: $('btnMechIntroOk'),
+
+      privacyModal: $('privacyModal'),
+      btnPrivacyClose: $('btnPrivacyClose'),
+      btnPrivacyAgree: $('btnPrivacyAgree'),
+      btnPrivacyDecline: $('btnPrivacyDecline'),
 
       victoryModal: $('victoryModal'),
       victoryStars: $('victoryStars'),
@@ -406,6 +485,9 @@ class MobileApp {
     this.dom.homePlayMain.textContent = classicIdx === 0 && snap.clearedCount === 0 ? '▶ 开始第 1 关' : `▶ 继续第 ${classicIdx + 1} 关`;
     this.dom.homePlaySub.textContent = `解救蓝箭 · ${classicSpec.name} · ${tier.label}`;
 
+    const todayStr = getTodayKey();
+    if (this.dom.homeDailyMonth) this.dom.homeDailyMonth.textContent = `${Number(todayStr.slice(5, 7))}月`;
+    if (this.dom.homeDailyDay) this.dom.homeDailyDay.textContent = String(Number(todayStr.slice(8, 10)));
     this.dom.homeDailyMeta.textContent = snap.dailyCompletedToday
       ? `✓ 今日已破 · 连签 ${snap.stats.dailyStreak || 1}天`
       : `连签 ${snap.stats.dailyStreak || 0}天 · 今日同题`;
@@ -453,6 +535,8 @@ class MobileApp {
       this.dom.musicModal,
       this.dom.statsModal,
       this.dom.settingsModal,
+      this.dom.mechanicIntroModal,
+      this.dom.privacyModal,
     ];
   }
 
@@ -522,7 +606,7 @@ class MobileApp {
 
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', snap.themeId === 'blueprint' ? '#070D19' : c1);
+      metaTheme.setAttribute('content', snap.themeId === 'blueprint' ? '#070D19' : snap.themeId === 'starry' ? '#0A081A' : c1);
     }
 
     const tierLabel = snap.diffTier?.label || formatDifficultyTier(snap.spec?.difficulty).label;
@@ -611,9 +695,9 @@ class MobileApp {
     this.dom.btnSightlines.classList.toggle('active', snap.showSightlines);
     this.dom.btnReverse.classList.toggle('reverse-on', snap.toolMode === 'reverse');
     this.dom.reverseCount.textContent = String(snap.reverseCharges);
-    this.dom.btnReverse.disabled = snap.reverseCharges <= 0 && snap.toolMode !== 'reverse';
+    this.dom.btnReverse.disabled = false;
     this.dom.undoCount.textContent = String(snap.undoCharges);
-    this.dom.btnUndo.disabled = !snap.canUndo;
+    this.dom.btnUndo.disabled = !snap.canUndo && !(snap.undoCharges <= 0 && this.engine.state.undoStack.length > 0);
     this.dom.zoomLabel.textContent = `${snap.zoomPercent}%`;
 
     // 底栏
@@ -649,9 +733,11 @@ class MobileApp {
     this.dom.victoryNewRecord.classList.toggle('hidden', !data.isNewRecord);
     this.dom.victoryCoinBadge.classList.toggle('hidden', !(data.coinsEarned > 0));
     this.dom.victoryCoinText.textContent = `+${data.coinsEarned || 0} 🎵 音符币`;
-    this.dom.btnDoubleCoins.classList.toggle('hidden', !data.canDoubleCoins);
+    // P0-3 / P1-15 修复：未接入真实激励广告 SDK 时隐藏「双倍领取」，杜绝免费双倍导致音符币通胀！
+    const showDouble = Boolean(data.canDoubleCoins && hasWebRewardedAd());
+    this.dom.btnDoubleCoins.classList.toggle('hidden', !showDouble);
     this.dom.btnDoubleCoins.disabled = false;
-    this.dom.btnDoubleCoins.textContent = '✨ 双倍领取';
+    this.dom.btnDoubleCoins.textContent = '📺 广告双倍';
 
     this.dom.victoryTitle.textContent = data.isBonusClearSummary
       ? '全图完美清场！'
@@ -691,7 +777,12 @@ class MobileApp {
     this.dom.gameOverTitle.textContent = isTimeout ? `限时结束 · 连闯 ${data.rushStage} 关！` : '红心耗尽';
     this.dom.gameOverSub.textContent = isTimeout
       ? `本局总分 ${data.rushScore}（历史最高连闯 ${data.bestRush} 关），再来冲刺！`
-      : '先观察前方无遮挡的箭头再点击或顺方向拨弦，也可使用「🔦 射线」「💡 提示」！';
+      : hasWebRewardedAd()
+        ? '观看赞助短片即可续命 +1 ❤️ 并保留当前棋盘，也可重新挑战本关！'
+        : `消耗 ${COIN_REVIVE_COST} 🎵 音符币即可续命 +1 ❤️ 并保留当前棋盘（当前余额 ${this.engine.save.coins}🎵）`;
+    this.dom.btnRevive.textContent = hasWebRewardedAd()
+      ? '📺 看广告续命 (+1 ❤️)'
+      : `🎵 ${COIN_REVIVE_COST} 币续命复活 (+1 ❤️)`;
     this.dom.btnRevive.classList.toggle('hidden', !data.canRevive);
     this.dom.gameOverModal.classList.remove('hidden');
     this.syncPauseState();
@@ -811,14 +902,16 @@ class MobileApp {
       if (!t) return;
       const unlocked = this.engine.isThemeUnlocked(tid);
       const cost = THEME_UNLOCK_COSTS[tid] || 0;
+      const ms = THEME_MILESTONE_LEVELS[tid];
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'theme-card' + (tid === curTheme ? ' active' : '');
+      const lockText = ms ? `🔒 ${cost}🎵/${ms}关` : `🔒 ${cost}🎵`;
       btn.innerHTML = `
         <span class="theme-swatch" style="background:${t.bg};">
           <span class="theme-swatch-dot" style="background:${t.blue};"></span>
         </span>
-        <span>${unlocked ? t.name : `🔒 ${t.name} (${cost}🎵)`}</span>
+        <span>${unlocked ? t.name : lockText}</span>
       `;
       btn.addEventListener('click', () => {
         if (!unlocked) {
@@ -831,6 +924,32 @@ class MobileApp {
         this.openSettingsModal();
       });
       this.dom.themeGrid.appendChild(btn);
+    });
+
+    // 箭头外观皮肤列表（整百章节免费解锁或用音符币收藏）
+    const curSkin = snap.arrowSkin || 'classic';
+    this.dom.skinGrid.innerHTML = '';
+    ARROW_SKIN_CATALOG.forEach((sk) => {
+      const unlocked = this.engine.isSkinUnlocked(sk.id);
+      const active = curSkin === sk.id;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'skin-card' + (active ? ' active' : '');
+      btn.innerHTML = `
+        <strong>${sk.icon} ${sk.name}${active ? ' ✓' : ''}</strong>
+        <small>${sk.desc}</small>
+        <small class="skin-status">${active ? '使用中' : unlocked ? '点击装备' : `🔒 🎵 ${sk.coins} 音符币`}</small>
+      `;
+      btn.addEventListener('click', () => {
+        if (!unlocked) {
+          if (this.engine.unlockSkin(sk.id).ok) this.openSettingsModal();
+        } else {
+          this.engine.selectSkin(sk.id);
+          this.showToast(`✦ 已装备箭头皮肤：${sk.name}`);
+          this.openSettingsModal();
+        }
+      });
+      this.dom.skinGrid.appendChild(btn);
     });
 
     const volPct = Math.round((snap.settings?.volume ?? 0.9) * 100);
@@ -1220,7 +1339,10 @@ class MobileApp {
     this.dom.btnHomeAlbum.addEventListener('click', () => this.openMusicModal('songs'));
     this.dom.btnHomeGoals.addEventListener('click', () => this.openStatsModal());
     this.dom.btnHomeLevels.addEventListener('click', () => this.openLevelsModal());
-    this.dom.btnBackHome.addEventListener('click', () => this.showHomeScreen());
+    this.dom.btnBackHome.addEventListener('click', () => {
+      this.engine.abandonCurrentLevel('return_home');
+      this.showHomeScreen();
+    });
 
     this.dom.modePills.addEventListener('click', (e) => {
       const btn = e.target.closest('.mode-pill');
@@ -1315,6 +1437,24 @@ class MobileApp {
       this.showHomeScreen();
       this.showToast('🔄 存档已重置，重新开启音律之旅！');
     });
+    this.dom.btnOpenPrivacy.addEventListener('click', () => {
+      this.dom.settingsModal.classList.add('hidden');
+      this.openPrivacyModal(false);
+    });
+    this.dom.btnMechIntroOk.addEventListener('click', () => {
+      this.dom.mechanicIntroModal.classList.add('hidden');
+      this.syncPauseState();
+    });
+    this.dom.btnPrivacyAgree.addEventListener('click', () => {
+      try {
+        localStorage.setItem(PRIVACY_ACCEPTED_KEY, '1');
+      } catch {}
+      this.dom.privacyModal.classList.add('hidden');
+      this.syncPauseState();
+    });
+    this.dom.btnPrivacyDecline.addEventListener('click', () => {
+      this.showToast('需同意隐私政策后方可继续使用本应用', 2600);
+    });
 
     this.dom.tabCampaign.addEventListener('click', () => this.setLevelsTab('campaign'));
     this.dom.tabCustom.addEventListener('click', () => this.setLevelsTab('custom'));
@@ -1376,19 +1516,32 @@ class MobileApp {
       }
     });
     this.dom.btnSightlines.addEventListener('click', () => this.engine.toggleSightlines());
-    this.dom.btnReverse.addEventListener('click', () => this.engine.toggleReverseMode());
-    this.dom.btnUndo.addEventListener('click', () => this.engine.undo());
+    this.dom.btnReverse.addEventListener('click', () => {
+      if (this.engine.state.reverseCharges <= 0 && this.engine.state.toolMode !== 'reverse') {
+        if (window.confirm(`本关安全反转已用完，是否花费 ${REVERSE_PACK_COST} 🎵 音符币补充 +1 次安全反转？`)) {
+          if (this.engine.buyReverseWithCoins(1)) {
+            this.engine.toggleReverseMode();
+          }
+        }
+        return;
+      }
+      this.engine.toggleReverseMode();
+    });
+    this.dom.btnUndo.addEventListener('click', () => {
+      if (this.engine.state.undoCharges <= 0 && this.engine.state.undoStack.length > 0) {
+        if (window.confirm(`本关战术撤回已用完，是否花费 ${UNDO_PACK_COST} 🎵 音符币补充 +1 次撤回？`)) {
+          if (this.engine.buyUndoWithCoins(1)) {
+            this.engine.undo();
+          }
+        }
+        return;
+      }
+      this.engine.undo();
+    });
     this.dom.btnZoom.addEventListener('click', () => this.engine.cycleZoom());
     this.dom.btnRestart.addEventListener('click', () => {
       this.hideAllModals();
-      if (this.engine.mode === 'custom') {
-        this.engine.startLevel('custom', this.engine.customSpec);
-      } else {
-        this.engine.startLevel(this.engine.mode, this.engine.mode === 'rush' ? 0 : this.engine.levelIdx, {
-          isShareChallenge: Boolean(this.engine.state.isShareChallenge),
-          challengeMeta: this.engine.state.challengeMeta,
-        });
-      }
+      this.engine.restartCurrentLevel('restart');
     });
 
     // 底栏上下关
@@ -1408,27 +1561,26 @@ class MobileApp {
       }
     });
 
-    // 胜利弹窗按钮
-    this.dom.btnDoubleCoins.addEventListener('click', () => {
-      const added = this.engine.claimDoubleVictoryCoins();
-      if (added > 0) {
-        this.dom.btnDoubleCoins.disabled = true;
-        this.dom.btnDoubleCoins.textContent = '✓ 已双倍领取';
-        this.dom.victoryCoinText.textContent = `+${added * 2} 🎵 音符币`;
+    // 胜利弹窗按钮（仅接入真实激励广告桥接器时才可双倍领币，彻底防止免费刷币！）
+    this.dom.btnDoubleCoins.addEventListener('click', async () => {
+      const bridge = getExternalAdBridge();
+      if (!bridge || !bridge.hasRewardedAd()) return;
+      this.dom.btnDoubleCoins.disabled = true;
+      const res = await bridge.showRewardedVideo('double_victory');
+      if (res && res.rewarded) {
+        const added = this.engine.claimDoubleVictoryCoins({ source: res.fallback ? 'fallback' : 'ad' });
+        if (added > 0) {
+          this.dom.btnDoubleCoins.textContent = '✓ 已双倍领取';
+          this.dom.victoryCoinText.textContent = `+${added * 2} 🎵 音符币`;
+          return;
+        }
       }
+      this.dom.btnDoubleCoins.disabled = false;
     });
     this.dom.btnVictoryNext.addEventListener('click', () => {
       this.hideAllModals();
-      if (this.engine.state.isShareChallenge) {
-        this.engine.startLevel('classic', this.engine.getMaxUnlockedIdx('classic'));
-      } else if (this.engine.mode === 'daily' || this.engine.mode === 'weekly') {
-        this.engine.startLevel('classic', this.engine.getSavedLevelIdx('classic'));
-      } else if (this.engine.mode === 'custom') {
-        const nextSeed = Math.floor(1000 + Math.random() * 98999);
-        this.engine.startLevel('custom', { ...(this.engine.customSpec || {}), seed: nextSeed });
-      } else {
-        this.engine.startLevel(this.engine.mode, this.engine.levelIdx + 1);
-      }
+      const target = this.engine.resolveNextLevelTarget();
+      this.engine.startLevel(target.mode, target.arg, target.options);
     });
     this.dom.btnPlayRecital.addEventListener('click', () => {
       if (!this._lastVictoryRecital) return;
@@ -1462,19 +1614,27 @@ class MobileApp {
           challengeMeta: this.engine.state.challengeMeta,
         });
     });
-    this.dom.btnRevive.addEventListener('click', () => {
-      this.dom.gameOverModal.classList.add('hidden');
-      this.syncPauseState();
-      this.engine.revive();
+    this.dom.btnRevive.addEventListener('click', async () => {
+      const bridge = getExternalAdBridge();
+      if (bridge && bridge.hasRewardedAd()) {
+        const res = await bridge.showRewardedVideo('revive');
+        if (res && res.rewarded) {
+          this.dom.gameOverModal.classList.add('hidden');
+          this.syncPauseState();
+          this.engine.revive({ source: res.fallback ? 'fallback' : 'ad' });
+        } else {
+          this.showToast('完整观看广告后即可续命复活');
+        }
+        return;
+      }
+      if (this.engine.reviveWithCoins()) {
+        this.dom.gameOverModal.classList.add('hidden');
+        this.syncPauseState();
+      }
     });
     this.dom.btnRetry.addEventListener('click', () => {
       this.hideAllModals();
-      if (this.engine.mode === 'custom') this.engine.startLevel('custom', this.engine.customSpec);
-      else
-        this.engine.startLevel(this.engine.mode, this.engine.mode === 'rush' ? 0 : this.engine.levelIdx, {
-          isShareChallenge: Boolean(this.engine.state.isShareChallenge),
-          challengeMeta: this.engine.state.challengeMeta,
-        });
+      this.engine.restartCurrentLevel('retry');
     });
 
     document.querySelectorAll('[data-close]').forEach((btn) => {
