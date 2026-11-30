@@ -19,9 +19,16 @@ function parseVersion(ver) {
   return [Number(m[1]), Number(m[2]), Number(m[3])];
 }
 
+/**
+ * 单调递增基数：历史 2.1.x 最高 versionCode 为 20112，
+ * 与微信小游戏 1.0.x 版本线对齐后叠加 30000（1.0.2 -> 40002，1.0.3 -> 40003），
+ * 确保 Android APK / iOS IPA 覆盖安装始终单调递增、绝不降级报错！
+ */
+const VERSION_CODE_BASE = 30000;
+
 export function computeVersionCode(ver) {
   const [maj, min, pat] = parseVersion(ver);
-  return maj * 10000 + min * 100 + pat;
+  return VERSION_CODE_BASE + maj * 10000 + min * 100 + pat;
 }
 
 const rootPkgPath = path.join(root, 'package.json');
@@ -65,7 +72,10 @@ let swSrc = fs.readFileSync(swPath, 'utf8');
 swSrc = swSrc.replace(/const CACHE_NAME = 'arrowchime-v[^']+';/, `const CACHE_NAME = 'arrowchime-v${nextVer}';`);
 fs.writeFileSync(swPath, swSrc, 'utf8');
 
-// 5. Sync core modules to mobile-web & miniprogram
+// 5. Sync core modules & WeChat upload materials
 execFileSync(process.execPath, [path.join(__dirname, 'sync-core.mjs')], { stdio: 'inherit' });
+if (fs.existsSync(path.join(__dirname, 'sync-wechat-materials.mjs'))) {
+  execFileSync(process.execPath, [path.join(__dirname, 'sync-wechat-materials.mjs')], { stdio: 'inherit' });
+}
 
 console.log(`Bumped ArrowChime version -> v${nextVer} (versionCode ${nextCode})`);
