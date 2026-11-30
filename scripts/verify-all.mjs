@@ -418,6 +418,17 @@ assert(
   mgGameSrc.includes('drawVectorHeart') && !/[\uFE0E\uFE0F\u200D]/.test(mgGameSrc),
   'apps/minigame/game.js must use vector hearts and contain zero U+FE0F/U+200D variation selectors (prevents Android Canvas tofu boxes)'
 );
+assert(
+  mgGameSrc.includes('_initOpenDataContext') &&
+    mgGameSrc.includes('_openFriendRank') &&
+    mgGameSrc.includes('scope.WxFriendInteraction'),
+  'apps/minigame/game.js must pre-warm openDataContext and handle scope.WxFriendInteraction authorization'
+);
+const odcSrc = fs.readFileSync(path.join(root, 'apps/minigame/openDataContext/index.js'), 'utf8');
+assert(
+  !/[\uFE0E\uFE0F\u200D]/.test(odcSrc) && !/\?\./.test(odcSrc) && !/=>/.test(odcSrc),
+  'apps/minigame/openDataContext/index.js must be pure ES5 (no ?., =>, or U+FE0F) for maximum WeChat subcontext compatibility'
+);
 for (const coreMod of fs.readdirSync(path.join(root, 'packages/core')).filter((f) => f.endsWith('.js'))) {
   const src = fs.readFileSync(path.join(root, 'packages/core', coreMod), 'utf8');
   assert(

@@ -271,7 +271,12 @@ class ArrowChimeMiniGame {
       });
     }
 
+    this._odc = null;
     this._setupShare();
+    this._initOpenDataContext();
+    if (this.engine.getClearedCampaignCount() > 0) {
+      this._uploadCloudScore();
+    }
     this._bindTouch();
     this._lastTs = Date.now();
     const tick = () => {
@@ -322,18 +327,140 @@ class ArrowChimeMiniGame {
     }
   }
 
-  _uploadCloudScore() {
-    if (!api || typeof api.setUserCloudStorage !== 'function') return;
-    const cleared = this.engine.getClearedCampaignCount();
+  _getSelfRankPayload() {
+    const snap = this.engine.getHudSnapshot();
+    return {
+      cleared: this.engine.getClearedCampaignCount(),
+      stars: snap.totalStars || 0,
+      bestRush: this.engine.save.bestRush || 0,
+    };
+  }
+
+  _initOpenDataContext() {
+    if (!api || typeof api.getOpenDataContext !== 'function') return;
+    try {
+      this._odc = api.getOpenDataContext();
+      if (this._odc && this._odc.canvas) {
+        this._odc.canvas.width = 600;
+        this._odc.canvas.height = 500;
+      }
+      setTimeout(() => {
+        try {
+          if (this._odc && typeof this._odc.postMessage === 'function') {
+            this._odc.postMessage({ type: 'init', self: this._getSelfRankPayload() });
+          }
+        } catch {}
+      }, 260);
+    } catch {
+      this._odc = null;
+    }
+  }
+
+  _uploadCloudScore(onComplete) {
+    if (!api || typeof api.setUserCloudStorage !== 'function') {
+      if (onComplete) onComplete();
+      return;
+    }
+    const info = this._getSelfRankPayload();
     try {
       api.setUserCloudStorage({
         KVDataList: [
           {
             key: 'arrowchime_score',
-            value: JSON.stringify({ wxgame: { score: cleared, update_time: Math.floor(Date.now() / 1000) }, cleared }),
+            value: JSON.stringify({
+              wxgame: { score: info.cleared, update_time: Math.floor(Date.now() / 1000) },
+              cleared: info.cleared,
+              stars: info.stars,
+              bestRush: info.bestRush,
+            }),
           },
         ],
+        complete: () => {
+          if (onComplete) onComplete();
+        },
       });
+    } catch {
+      if (onComplete) onComplete();
+    }
+  }
+
+  _postShowFriendRank() {
+    const selfInfo = this._getSelfRankPayload();
+    if (!this._odc) this._initOpenDataContext();
+    const send = () => {
+      try {
+        if (this._odc && typeof this._odc.postMessage === 'function') {
+          this._odc.postMessage({ type: 'show_friend_rank', self: selfInfo });
+        }
+      } catch {}
+    };
+    send();
+    // 防止微信真机首次懒加载子域时漏掉首条消息，350ms 后若榜单仍开启则安全补发一次
+    setTimeout(() => {
+      if (this.modal && this.modal.type === 'rank') send();
+    }, 350);
+  }
+
+  _openFriendRank() {
+    const selfInfo = this._getSelfRankPayload();
+    this.modal = { type: 'rank', data: { authDenied: false, self: selfInfo } };
+
+    const proceedAfterPrivacy = () => {
+      const checkScopeAndShow = () => {
+        if (!api || typeof api.getSetting !== 'function') {
+          this._uploadCloudScore(() => this._postShowFriendRank());
+          return;
+        }
+        api.getSetting({
+          success: (res) => {
+            const auth = (res && res.authSetting) || {};
+            const state = auth['scope.WxFriendInteraction'];
+            if (state === false) {
+              if (this.modal && this.modal.type === 'rank') {
+                this.modal.data.authDenied = true;
+              }
+              this._postShowFriendRank();
+              return;
+            }
+            if (state === undefined && typeof api.authorize === 'function') {
+              api.authorize({
+                scope: 'scope.WxFriendInteraction',
+                success: () => this._uploadCloudScore(() => this._postShowFriendRank()),
+                fail: () => {
+                  if (this.modal && this.modal.type === 'rank') {
+                    this.modal.data.authDenied = true;
+                  }
+                  this._postShowFriendRank();
+                },
+              });
+              return;
+            }
+            this._uploadCloudScore(() => this._postShowFriendRank());
+          },
+          fail: () => this._uploadCloudScore(() => this._postShowFriendRank()),
+        });
+      };
+      checkScopeAndShow();
+    };
+
+    if (api && typeof api.requirePrivacyAuthorize === 'function') {
+      try {
+        api.requirePrivacyAuthorize({
+          success: proceedAfterPrivacy,
+          fail: proceedAfterPrivacy,
+        });
+        return;
+      } catch {}
+    }
+    proceedAfterPrivacy();
+  }
+
+  _closeFriendRank() {
+    this.modal = null;
+    try {
+      if (this._odc && typeof this._odc.postMessage === 'function') {
+        this._odc.postMessage({ type: 'hide_friend_rank' });
+      }
     } catch {}
   }
 
@@ -602,15 +729,7 @@ class ArrowChimeMiniGame {
       ctx.fillText(c.sub, cx + cw * 0.5, cy + 39);
       this._addBtn(cx, cy, cw, 54, () => {
         if (c.mode === 'rank') {
-          this.modal = { type: 'rank', data: {} };
-          if (api.getOpenDataContext) {
-            const odc = api.getOpenDataContext();
-            if (odc.canvas) {
-              odc.canvas.width = 600;
-              odc.canvas.height = 520;
-            }
-            odc.postMessage({ type: 'show_friend_rank' });
-          }
+          this._openFriendRank();
           return;
         }
         if (c.mode === 'album') {
@@ -913,23 +1032,93 @@ class ArrowChimeMiniGame {
     ctx.fill();
 
     if (this.modal.type === 'rank') {
-      if (api.getOpenDataContext) {
-        const shared = api.getOpenDataContext().canvas;
-        if (shared && shared.width > 0 && shared.height > 0) {
-          ctx.drawImage(shared, mx + 10, my + 10, mw - 20, mh - 70);
-        }
+      const rd = this.modal.data || {};
+      const selfInfo = rd.self || this._getSelfRankPayload();
+      // 主域即刻绘制标题与本人战绩条，绝不出现纯白空白弹窗！
+      ctx.fillStyle = '#1E293B';
+      ctx.font = 'bold 17px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('🏆 微信好友清音榜', mx + 18, my + 27);
+
+      ctx.fillStyle = '#EFF6FF';
+      rrect(ctx, mx + mw - 122, my + 14, 106, 26, 13);
+      ctx.fill();
+      ctx.fillStyle = '#1D4ED8';
+      ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`我: ${selfInfo.cleared}关 · ★${selfInfo.stars}`, mx + mw - 69, my + 27);
+
+      const boardX = mx + 10;
+      const boardY = my + 48;
+      const boardW = mw - 20;
+      const boardH = mh - 108;
+
+      let drewShared = false;
+      const shared = this._odc && this._odc.canvas ? this._odc.canvas : api.getOpenDataContext ? api.getOpenDataContext().canvas : null;
+      if (shared && shared.width > 0 && shared.height > 0) {
+        try {
+          ctx.drawImage(shared, boardX, boardY, boardW, boardH);
+          drewShared = true;
+        } catch {}
       }
+      if (!drewShared) {
+        ctx.fillStyle = '#F8FAFC';
+        rrect(ctx, boardX + 6, boardY + 12, boardW - 12, boardH - 24, 14);
+        ctx.fill();
+        ctx.fillStyle = '#334155';
+        ctx.font = 'bold 14px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(`我的战绩：已通 ${selfInfo.cleared} 关 · 累计 ★ ${selfInfo.stars}`, W * 0.5, boardY + boardH * 0.44);
+        ctx.fillStyle = '#64748B';
+        ctx.font = '12px sans-serif';
+        ctx.fillText('转发邀请微信好友一起闯关同榜 PK！', W * 0.5, boardY + boardH * 0.58);
+      }
+
+      const halfW = (mw - 46) * 0.5;
+      const btnY = my + mh - 50;
+      if (rd.authDenied && typeof api.openSetting === 'function') {
+        ctx.fillStyle = '#FEF3C7';
+        rrect(ctx, mx + 18, btnY, halfW, 38, 12);
+        ctx.fill();
+        ctx.fillStyle = '#B45309';
+        ctx.font = 'bold 13px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('🔑 授权好友榜', mx + 18 + halfW * 0.5, btnY + 19);
+        this._addBtn(mx + 18, btnY, halfW, 38, () => {
+          api.openSetting({
+            success: (res) => {
+              if (res && res.authSetting && res.authSetting['scope.WxFriendInteraction']) {
+                if (this.modal && this.modal.type === 'rank') this.modal.data.authDenied = false;
+                this._uploadCloudScore(() => this._postShowFriendRank());
+              }
+            },
+          });
+        });
+      } else {
+        ctx.fillStyle = '#EFF6FF';
+        rrect(ctx, mx + 18, btnY, halfW, 38, 12);
+        ctx.fill();
+        ctx.fillStyle = '#1D4ED8';
+        ctx.font = 'bold 13px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('📤 邀请好友', mx + 18 + halfW * 0.5, btnY + 19);
+        this._addBtn(mx + 18, btnY, halfW, 38, () => {
+          api.shareAppMessage && api.shareAppMessage(this._buildDynamicSharePayload(null));
+        });
+      }
+
       ctx.fillStyle = '#2563EB';
-      rrect(ctx, mx + 24, my + mh - 52, mw - 48, 40, 14);
+      rrect(ctx, mx + 28 + halfW, btnY, halfW, 38, 12);
       ctx.fill();
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = 'bold 15px sans-serif';
+      ctx.font = 'bold 13px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('关闭榜单', W * 0.5, my + mh - 32);
-      this._addBtn(mx + 24, my + mh - 52, mw - 48, 40, () => {
-        this.modal = null;
-      });
+      ctx.fillText('关闭榜单', mx + 28 + halfW * 1.5, btnY + 19);
+      this._addBtn(mx + 28 + halfW, btnY, halfW, 38, () => this._closeFriendRank());
       return;
     }
 

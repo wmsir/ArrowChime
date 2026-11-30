@@ -1,78 +1,398 @@
 /**
  * 《箭弦清音 · ArrowChime》微信小游戏好友排行榜开放数据域（Open Data Context）
- * 读取 wx.getFriendCloudStorage(['arrowchime_score']) 并在 sharedCanvas 上绘制清晰优雅的好友闯关排行！
+ * 设计原则（100% 纯前端免后端，彻底解决真机白屏/空白）：
+ *  1. 全文件采用 100% 纯 ES5 语法（不使用可选链、箭头函数与模板字符串），彻底避免旧版微信子域语法报错；
+ *  2. 彻底无 U+FE0F 变体符，杜绝安卓 Canvas 方框乱码；
+ *  3. 启动与收到消息瞬间立即绘制（绝不留白），弹窗可见期间保持轻量化 RAF 刷新确保安卓真机纹理同步，关闭弹窗自动停帧省电；
+ *  4. 完整兼容微信好友头像（wx.createImage 异步安全加载 + 失败自动降级为精致首字彩色徽章）；
+ *  5. 即使尚未有好友同玩或好友关系链未授权/隐私指引待生效，也会优雅展示「我的战绩」与清晰提示，绝不白屏！
  */
 
-const sharedCanvas = typeof wx !== 'undefined' && wx.getSharedCanvas ? wx.getSharedCanvas() : null;
-const ctx = sharedCanvas ? sharedCanvas.getContext('2d') : null;
+/* eslint-disable no-var, prefer-arrow-callback */
+(function () {
+  var api = typeof wx !== 'undefined' ? wx : typeof tt !== 'undefined' ? tt : null;
+  if (!api || typeof api.getSharedCanvas !== 'function') return;
 
-function drawFriendsBoard(list = []) {
+  var sharedCanvas = api.getSharedCanvas();
+  var ctx = sharedCanvas ? sharedCanvas.getContext('2d') : null;
   if (!sharedCanvas || !ctx) return;
-  const W = sharedCanvas.width || 600;
-  const H = sharedCanvas.height || 520;
-  ctx.clearRect(0, 0, W, H);
 
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fillRect(0, 0, W, H);
+  var state = {
+    visible: false,
+    loading: false,
+    statusHint: '',
+    errorCode: '',
+    selfInfo: { cleared: 0, stars: 0, bestRush: 0 },
+    items: [],
+    rafId: 0,
+    dirty: true,
+    avatarCache: {},
+  };
 
-  ctx.fillStyle = '#1E293B';
-  ctx.font = 'bold 26px sans-serif';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('🏆 微信好友清音榜', 24, 38);
+  var AVATAR_COLORS = ['#2563EB', '#0284C7', '#059669', '#D97706', '#7C3AED', '#E11D48'];
 
-  if (!list.length) {
-    ctx.fillStyle = '#64748B';
-    ctx.font = '20px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('暂无好友成绩，快转发邀请好友同题 PK 吧！', W * 0.5, H * 0.48);
-    return;
+  function rrect(c, x, y, w, h, r) {
+    var rad = Math.max(0, Math.min(r, w * 0.5, h * 0.5));
+    c.beginPath();
+    c.moveTo(x + rad, y);
+    c.arcTo(x + w, y, x + w, y + h, rad);
+    c.arcTo(x + w, y + h, x, y + h, rad);
+    c.arcTo(x, y + h, x, y, rad);
+    c.arcTo(x, y, x + w, y, rad);
+    c.closePath();
   }
 
-  const parsed = list
-    .map((u) => {
-      const kv = (u.KVDataList || []).find((k) => k.key === 'arrowchime_score');
-      let score = 0;
-      try {
-        const obj = kv ? JSON.parse(kv.value) : null;
-        score = obj ? Number(obj.cleared || obj.wxgame?.score || 0) : Number(kv?.value || 0);
-      } catch {
-        score = Number(kv?.value || 0);
-      }
-      return { name: u.nickname || '清音旅人', score };
-    })
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 8);
+  function cleanText(s) {
+    return String(s == null ? '' : s).replace(/[\uFE0E\uFE0F\u200D]/g, '');
+  }
 
-  parsed.forEach((item, idx) => {
-    const y = 84 + idx * 52;
-    ctx.fillStyle = idx % 2 === 0 ? '#F8FAFC' : '#FFFFFF';
-    ctx.fillRect(16, y - 20, W - 32, 44);
-    ctx.fillStyle = idx < 3 ? '#F59E0B' : '#64748B';
-    ctx.font = 'bold 22px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(String(idx + 1), 44, y + 2);
-
-    ctx.fillStyle = '#1E293B';
-    ctx.font = '20px sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText(item.name.slice(0, 10), 76, y + 2);
-
-    ctx.fillStyle = '#2563EB';
-    ctx.font = 'bold 20px sans-serif';
-    ctx.textAlign = 'right';
-    ctx.fillText(`已通 ${item.score} 关`, W - 28, y + 2);
-  });
-}
-
-if (typeof wx !== 'undefined' && typeof wx.onMessage === 'function') {
-  wx.onMessage((msg) => {
-    if (msg && msg.type === 'show_friend_rank' && typeof wx.getFriendCloudStorage === 'function') {
-      wx.getFriendCloudStorage({
-        keyList: ['arrowchime_score'],
-        success: (res) => drawFriendsBoard(res.data || []),
-        fail: () => drawFriendsBoard([]),
-      });
+  function loadAvatar(url) {
+    if (!url || typeof api.createImage !== 'function') return null;
+    var cached = state.avatarCache[url];
+    if (cached) return cached;
+    var entry = { img: null, ready: false, failed: false };
+    state.avatarCache[url] = entry;
+    try {
+      var img = api.createImage();
+      img.onload = function () {
+        entry.img = img;
+        entry.ready = true;
+        state.dirty = true;
+      };
+      img.onerror = function () {
+        entry.failed = true;
+      };
+      img.src = url;
+    } catch (e) {
+      entry.failed = true;
     }
-  });
-}
+    return entry;
+  }
+
+  function parseScoreEntry(u) {
+    var list = (u && u.KVDataList) || [];
+    var kv = null;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].key === 'arrowchime_score') {
+        kv = list[i];
+        break;
+      }
+    }
+    var cleared = 0;
+    var stars = 0;
+    if (kv && kv.value != null) {
+      try {
+        var obj = JSON.parse(kv.value);
+        if (obj && typeof obj === 'object') {
+          var wxScore = obj.wxgame && obj.wxgame.score != null ? Number(obj.wxgame.score) : 0;
+          cleared = Number(obj.cleared != null ? obj.cleared : wxScore) || 0;
+          stars = Number(obj.stars || 0) || 0;
+        } else {
+          cleared = Number(kv.value) || 0;
+        }
+      } catch (e) {
+        cleared = Number(kv.value) || 0;
+      }
+    }
+    return {
+      name: cleanText((u && u.nickname) || '清音旅人'),
+      avatarUrl: (u && u.avatarUrl) || '',
+      cleared: cleared,
+      stars: stars,
+      isSelf: false,
+    };
+  }
+
+  function drawAvatar(c, x, y, r, name, url, colorIdx) {
+    var entry = loadAvatar(url);
+    if (entry && entry.ready && entry.img) {
+      c.save();
+      c.beginPath();
+      c.arc(x, y, r, 0, Math.PI * 2);
+      c.closePath();
+      c.clip();
+      try {
+        c.drawImage(entry.img, x - r, y - r, r * 2, r * 2);
+      } catch (e) {
+        entry.failed = true;
+      }
+      c.restore();
+      return;
+    }
+    c.save();
+    c.beginPath();
+    c.arc(x, y, r, 0, Math.PI * 2);
+    c.fillStyle = AVATAR_COLORS[colorIdx % AVATAR_COLORS.length];
+    c.fill();
+    c.fillStyle = '#FFFFFF';
+    c.font = 'bold ' + Math.round(r * 1.05) + 'px sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    var ch = name ? name.charAt(0) : '音';
+    c.fillText(ch, x, y + 1);
+    c.restore();
+  }
+
+  function drawMedal(c, rankNum, cx, cy) {
+    if (rankNum <= 3) {
+      var bg = rankNum === 1 ? '#F59E0B' : rankNum === 2 ? '#94A3B8' : '#C27803';
+      c.beginPath();
+      c.arc(cx, cy, 16, 0, Math.PI * 2);
+      c.fillStyle = bg;
+      c.fill();
+      c.fillStyle = '#FFFFFF';
+      c.font = 'bold 18px sans-serif';
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText(String(rankNum), cx, cy + 1);
+    } else {
+      c.fillStyle = '#64748B';
+      c.font = 'bold 20px sans-serif';
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText(String(rankNum), cx, cy + 1);
+    }
+  }
+
+  function renderBoard() {
+    var W = sharedCanvas.width || 600;
+    var H = sharedCanvas.height || 520;
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, W, H);
+
+    // 顶部副栏提示
+    if (state.loading) {
+      ctx.fillStyle = '#64748B';
+      ctx.font = '22px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('正在读取微信好友成绩...', W * 0.5, H * 0.44);
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = '18px sans-serif';
+      ctx.fillText(
+        '我的当前战绩：已通 ' + state.selfInfo.cleared + ' 关 · ★ ' + state.selfInfo.stars,
+        W * 0.5,
+        H * 0.54
+      );
+      return;
+    }
+
+    var list = state.items || [];
+    if (!list.length) {
+      // 无好友或未授权时，依然清晰展示玩家自己的实时排名卡 + 友好引导，绝不白屏！
+      rrect(ctx, 20, 18, W - 40, 84, 18);
+      ctx.fillStyle = '#EFF6FF';
+      ctx.fill();
+      drawMedal(ctx, 1, 56, 60);
+      drawAvatar(ctx, 108, 60, 24, '我', '', 0);
+      ctx.fillStyle = '#1E293B';
+      ctx.font = 'bold 22px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('我（当前战绩）', 148, 48);
+      ctx.fillStyle = '#64748B';
+      ctx.font = '17px sans-serif';
+      ctx.fillText('累计 ★ ' + state.selfInfo.stars + ' 星', 148, 76);
+
+      ctx.fillStyle = '#2563EB';
+      ctx.font = 'bold 24px sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText('已通 ' + state.selfInfo.cleared + ' 关', W - 36, 60);
+
+      // 中部引导说明卡
+      rrect(ctx, 20, 126, W - 40, H - 150, 18);
+      ctx.fillStyle = '#F8FAFC';
+      ctx.fill();
+
+      ctx.fillStyle = '#334155';
+      ctx.font = 'bold 22px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(state.statusHint || '还没有好友加入《箭弦清音》', W * 0.5, 224);
+
+      ctx.fillStyle = '#64748B';
+      ctx.font = '19px sans-serif';
+      if (state.errorCode) {
+        ctx.fillText('开启微信好友关系权限后', W * 0.5, 274);
+        ctx.fillText('即可在此查看好友的实时闯关排名！', W * 0.5, 310);
+      } else {
+        ctx.fillText('点击下方「邀请好友」转发给微信好友', W * 0.5, 274);
+        ctx.fillText('好友通关后即可在此实时同榜 PK！', W * 0.5, 310);
+      }
+
+      if (state.errorCode) {
+        ctx.fillStyle = '#94A3B8';
+        ctx.font = '15px sans-serif';
+        ctx.fillText(state.errorCode, W * 0.5, H - 52, W - 72);
+      }
+      return;
+    }
+
+    var rowH = 68;
+    var startY = 14;
+    var maxRows = Math.min(list.length, Math.floor((H - 52) / rowH));
+    for (var idx = 0; idx < maxRows; idx++) {
+      var item = list[idx];
+      var ry = startY + idx * rowH;
+      rrect(ctx, 14, ry, W - 28, rowH - 8, 14);
+      ctx.fillStyle = item.isSelf ? '#EFF6FF' : idx % 2 === 0 ? '#F8FAFC' : '#FFFFFF';
+      ctx.fill();
+      if (item.isSelf) {
+        ctx.strokeStyle = '#93C5FD';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+
+      var midY = ry + (rowH - 8) * 0.5;
+      drawMedal(ctx, idx + 1, 46, midY);
+      drawAvatar(ctx, 96, midY, 21, item.name, item.avatarUrl, idx);
+
+      ctx.fillStyle = item.isSelf ? '#1D4ED8' : '#1E293B';
+      ctx.font = 'bold 21px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      var showName = item.name.length > 9 ? item.name.slice(0, 9) + '...' : item.name;
+      ctx.fillText(showName, 132, item.stars > 0 ? midY - 10 : midY, W - 280);
+
+      if (item.stars > 0) {
+        ctx.fillStyle = '#94A3B8';
+        ctx.font = '15px sans-serif';
+        ctx.fillText('★ ' + item.stars + ' 星', 132, midY + 14);
+      }
+
+      ctx.fillStyle = '#2563EB';
+      ctx.font = 'bold 22px sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText('已通 ' + item.cleared + ' 关', W - 28, midY);
+    }
+
+    if (state.statusHint) {
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = '16px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(state.statusHint, W * 0.5, H - 22, W - 40);
+    }
+  }
+
+  function startLoop() {
+    if (state.rafId || typeof requestAnimationFrame !== 'function') return;
+    var ticks = 0;
+    function step() {
+      if (!state.visible) {
+        state.rafId = 0;
+        return;
+      }
+      // 持续在打开期间保持轻量刷新（前 30 帧每帧刷，之后每 8 帧或脏标记刷），确保真机纹理 100% 上屏
+      if (state.dirty || ticks < 30 || ticks % 8 === 0) {
+        renderBoard();
+        state.dirty = false;
+      }
+      ticks++;
+      state.rafId = requestAnimationFrame(step);
+    }
+    state.rafId = requestAnimationFrame(step);
+  }
+
+  function stopLoop() {
+    state.visible = false;
+    if (state.rafId && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(state.rafId);
+    }
+    state.rafId = 0;
+  }
+
+  function fetchFriends() {
+    state.loading = true;
+    state.statusHint = '';
+    state.errorCode = '';
+    state.dirty = true;
+    renderBoard();
+
+    if (typeof api.getFriendCloudStorage !== 'function') {
+      state.loading = false;
+      state.items = [];
+      state.statusHint = '当前环境暂不支持微信好友榜';
+      state.dirty = true;
+      renderBoard();
+      return;
+    }
+
+    try {
+      api.getFriendCloudStorage({
+        keyList: ['arrowchime_score'],
+        success: function (res) {
+          var raw = (res && res.data) || [];
+          var parsed = [];
+          for (var i = 0; i < raw.length; i++) {
+            parsed.push(parseScoreEntry(raw[i]));
+          }
+          parsed.sort(function (a, b) {
+            if (b.cleared !== a.cleared) return b.cleared - a.cleared;
+            return b.stars - a.stars;
+          });
+          // 如果云端还没同步到自己的最新分数，确保页面不显得空白或落后
+          if (parsed.length === 0 && state.selfInfo.cleared > 0) {
+            state.items = [];
+            state.statusHint = '暂无同玩好友成绩';
+          } else {
+            state.items = parsed.slice(0, 7);
+            state.statusHint = parsed.length <= 1 ? '邀请更多微信好友一起闯关 PK 吧！' : '仅展示微信好友过关进度';
+          }
+          state.loading = false;
+          state.dirty = true;
+          renderBoard();
+        },
+        fail: function (err) {
+          var msg = err && err.errMsg ? String(err.errMsg) : '';
+          state.loading = false;
+          state.items = [];
+          if (msg.indexOf('privacy') !== -1) {
+            state.statusHint = '隐私指引更新好友关系链后自动开启';
+            state.errorCode = '需在微信后台隐私指引勾选「微信好友关系」';
+          } else if (msg.indexOf('auth') !== -1 || msg.indexOf('deny') !== -1) {
+            state.statusHint = '尚未授权微信好友关系链';
+            state.errorCode = '请点击下方「授权好友榜」开启查看权限';
+          } else {
+            state.statusHint = '暂时无法获取好友排行，已展示本机战绩';
+            state.errorCode = msg ? msg.slice(0, 46) : '';
+          }
+          state.dirty = true;
+          renderBoard();
+        },
+      });
+    } catch (e) {
+      state.loading = false;
+      state.items = [];
+      state.statusHint = '暂时无法读取好友排行，已展示本机战绩';
+      state.dirty = true;
+      renderBoard();
+    }
+  }
+
+  // 启动即先画一帧初始底图，避免主域首帧抓空
+  renderBoard();
+
+  if (typeof api.onMessage === 'function') {
+    api.onMessage(function (msg) {
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.self && typeof msg.self === 'object') {
+        state.selfInfo = {
+          cleared: Number(msg.self.cleared || 0) || 0,
+          stars: Number(msg.self.stars || 0) || 0,
+          bestRush: Number(msg.self.bestRush || 0) || 0,
+        };
+      }
+      if (msg.type === 'init') {
+        state.dirty = true;
+        renderBoard();
+      } else if (msg.type === 'show_friend_rank') {
+        state.visible = true;
+        startLoop();
+        fetchFriends();
+      } else if (msg.type === 'hide_friend_rank') {
+        stopLoop();
+      }
+    });
+  }
+})();
