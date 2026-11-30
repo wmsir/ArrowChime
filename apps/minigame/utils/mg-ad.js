@@ -59,6 +59,7 @@ export class MiniGameAdManager {
     this.bannerAd = null;
     this.interstitialAd = null;
     this._rewardResolver = null;
+    this._showingRewarded = false;
     this._activeScene = '';
     this._lastInterstitialTs = 0;
     this._clearsSinceInterstitial = 0;
@@ -132,6 +133,7 @@ export class MiniGameAdManager {
           const completed = Boolean((res && res.isEnded) || res === undefined);
           const scene = this._activeScene || 'unknown';
           this._activeScene = '';
+          this._showingRewarded = false;
           this._emit(completed ? 'ad_complete' : 'ad_cancel', { type: 'rewarded', scene });
           if (this._rewardResolver) {
             const resolve = this._rewardResolver;
@@ -177,48 +179,68 @@ export class MiniGameAdManager {
     }
   }
 
+  resizeBanner(screenWidth = 375, screenHeight = 667, safeBottom = 0) {
+    if (!this.bannerAd || !this.bannerAd.style) return;
+    try {
+      const bw = Math.min(320, Math.max(300, screenWidth - 20));
+      this.bannerAd.style.width = bw;
+      this.bannerAd.style.left = Math.floor((screenWidth - bw) * 0.5);
+      const bh = this.bannerAd.style.realHeight || this.bannerAd.style.height || 80;
+      this.bannerAd.style.top = Math.max(0, screenHeight - bh - safeBottom);
+    } catch {}
+  }
+
   showRewardedVideo(scene = 'reward') {
     // 未配置有效广告位时绝不免费发奖！
     if (!this.hasRewardedAd() || !this.rewardedAd) {
       return Promise.resolve({ ok: false, rewarded: false, fallback: false, reason: 'unconfigured', source: 'none' });
     }
+    // 并发防重入锁：已有激励视频展示中绝不覆盖 _rewardResolver！
+    if (this._showingRewarded) {
+      return Promise.resolve({ ok: false, rewarded: false, fallback: false, reason: 'busy', source: 'none' });
+    }
+    this._showingRewarded = true;
     this._activeScene = scene;
     this._emit('ad_show', { type: 'rewarded', scene });
     return new Promise((resolve) => {
       this._rewardResolver = resolve;
-      this.rewardedAd
-        .show()
-        .catch(() =>
-          this.rewardedAd
-            .load()
+      const handleFailure = (err) => {
+        this._rewardResolver = null;
+        this._showingRewarded = false;
+        this._activeScene = '';
+        this._emit('ad_fail', {
+          type: 'rewarded',
+          scene,
+          code: err && err.errCode ? Number(err.errCode) : -1,
+        });
+        // 加载失败兜底每日限次，既不卡死玩家也杜绝断网无限刷！
+        if (this._consumeFallbackQuota()) {
+          this._emit('ad_fallback', {
+            type: 'rewarded',
+            scene,
+            remainingFallback: this.getRemainingFallbackCount(),
+          });
+          resolve({ ok: true, rewarded: true, fallback: true, error: 'load_failed', source: 'fallback' });
+        } else {
+          resolve({ ok: false, rewarded: false, fallback: false, error: 'fallback_limit', source: 'none' });
+        }
+      };
+
+      try {
+        Promise.resolve(this.rewardedAd.show()).catch(() =>
+          Promise.resolve(this.rewardedAd.load())
             .then(() => this.rewardedAd.show())
-            .catch((err) => {
-              this._rewardResolver = null;
-              this._activeScene = '';
-              this._emit('ad_fail', {
-                type: 'rewarded',
-                scene,
-                code: err && err.errCode ? Number(err.errCode) : -1,
-              });
-              // 加载失败兜底每日限次，既不卡死玩家也杜绝断网无限刷！
-              if (this._consumeFallbackQuota()) {
-                this._emit('ad_fallback', {
-                  type: 'rewarded',
-                  scene,
-                  remainingFallback: this.getRemainingFallbackCount(),
-                });
-                resolve({ ok: true, rewarded: true, fallback: true, error: 'load_failed', source: 'fallback' });
-              } else {
-                resolve({ ok: false, rewarded: false, fallback: false, error: 'fallback_limit', source: 'none' });
-              }
-            })
+            .catch(handleFailure)
         );
+      } catch (err) {
+        handleFailure(err);
+      }
     });
   }
 
   maybeShowInterstitial(mode, totalLevelsCleared = 0) {
     if (!this.interstitialAd || !this.isEnabled()) return false;
-    if (mode === 'rush' || mode === 'concert') return false;
+    if (mode === 'rush' || mode === 'concert' || mode === 'tower') return false;
     if ((totalLevelsCleared || 0) < (this.config.interstitialMinClearedLevels ?? 10)) return false;
 
     this._clearsSinceInterstitial++;

@@ -1,0 +1,2058 @@
+/**
+ * 《箭弦清音 · ArrowChime》微信小游戏全弹窗模块 (B3/B4/B5/B6/U4)
+ * 覆盖全部 10 类弹窗：
+ *  1. victory（0.6s 有限帧逐星弹入 + 1行 getNextGoalTeaser 进度条 + 反杀回敬战书 + 6选1安全战书签循环胶囊 + 每日无剧透战报复制）
+ *  2. tower_boon（清音试炼塔 3 行横向精致祝福三选一 + 15♪ 重掷 + 血量/下层预览 + 晒塔海报）
+ *  3. gameover（琴心连胜续命提示 + 试炼塔止步海报 + 零利诱弱化次按钮「🆘 发群考大家」）
+ *  4. stats（重构为清晰 4 Tab：今日悬赏 / 月度手账 7 列日历 / 新手目标 / 生涯成就[18项3页翻页]）
+ *  5. levels（1~10 大境界快切条 + 统一乐章 120 关 + 关卡右上角 par 小金冠 + 自定义工坊）
+ *  6. album（曲目页补回「🔀 自动随关切曲 (auto)」+ 12名曲/6乐器/8画纸/5箭肤）
+ *  7. rank（闯关总榜 + 今日同题双榜 + UTC+8 刷新提示）
+ *  8. settings / 9. mechanic_intro / 10. confirm_buy
+ * 全弹窗自动适配深色画纸夜间皮肤（blueprint / starry）与短屏（H<560）自适应防重叠；严格零 U+FE0E/U+FE0F/U+200D、纯 arcTo 圆角绘制。
+ */
+
+import { THEMES } from '../core/canvas-renderer.js';
+import {
+  ACHIEVEMENTS,
+  ARROW_SKIN_CATALOG,
+  COIN_REVIVE_COST,
+  DAILY_CHECKIN_REWARDS,
+  STREAK_REPAIR_COST,
+  THEME_MILESTONE_LEVELS,
+  THEME_ORDER,
+  THEME_UNLOCK_COSTS,
+} from '../core/engine.js';
+import {
+  ALL_SHAPE_IDS,
+  formatDifficultyTier,
+  getCampaignLength,
+  getLevelSpec,
+  REALMS,
+} from '../core/levels.js';
+import { SONG_UNLOCK_RULES, SONGS, TIMBRE_CATALOG } from '../core/melodies.js';
+import { SHAPES } from '../core/shapes.js';
+import { SAFE_CHALLENGE_TAGS } from '../core/share-codec.js';
+import { TOWER_REROLL_COST } from '../core/tower.js';
+import { getUtc8CountdownText } from './home.js';
+
+/** 深色画纸夜间弹窗配色 / 暖瓷浅色弹窗配色 */
+export function getModalPalette(theme) {
+  if (theme && theme.isDark) {
+    const isStarry = theme.id === 'starry';
+    return {
+      isDark: true,
+      cardBg: isStarry ? '#1A1636' : '#151E32',
+      cardBorder: isStarry ? 'rgba(196, 181, 253, 0.25)' : 'rgba(148, 163, 184, 0.24)',
+      surface: isStarry ? '#251F4A' : '#1E293B',
+      surfaceAlt: isStarry ? '#2F285C' : '#26354D',
+      activeBg: isStarry ? '#372D73' : '#1E3A5F',
+      activeBorder: isStarry ? '#A78BFA' : '#38BDF8',
+      text: '#F8FAFC',
+      subText: '#CBD5E1',
+      muted: '#94A3B8',
+      accent: isStarry ? '#C4B5FD' : '#38BDF8',
+      primaryBg: isStarry ? '#7C3AED' : '#2563EB',
+      primaryFg: '#FFFFFF',
+      warnBg: 'rgba(245, 158, 11, 0.18)',
+      warnBorder: 'rgba(251, 191, 36, 0.45)',
+      warnFg: '#FDE047',
+      okBg: 'rgba(16, 185, 129, 0.2)',
+      okBorder: 'rgba(52, 211, 153, 0.45)',
+      okFg: '#6EE7B7',
+      dangerFg: '#FB7185',
+      divider: 'rgba(148, 163, 184, 0.16)',
+    };
+  }
+  return {
+    isDark: false,
+    cardBg: '#FFFFFF',
+    cardBorder: 'rgba(15, 23, 42, 0.08)',
+    surface: '#F8FAFC',
+    surfaceAlt: '#F1F5F9',
+    activeBg: '#EFF6FF',
+    activeBorder: '#2563EB',
+    text: '#1E293B',
+    subText: '#334155',
+    muted: '#64748B',
+    accent: '#1D4ED8',
+    primaryBg: '#2563EB',
+    primaryFg: '#FFFFFF',
+    warnBg: '#FFFBEB',
+    warnBorder: '#FCD34D',
+    warnFg: '#B45309',
+    okBg: '#ECFDF5',
+    okBorder: '#10B981',
+    okFg: '#047857',
+    dangerFg: '#DC2626',
+    divider: '#E2E8F0',
+  };
+}
+
+function wrapCanvasLines(ctx, cleanCanvasText, text, maxW, font, maxLines = 3) {
+  ctx.font = font;
+  const clean = cleanCanvasText(text || '');
+  const lines = [];
+  let cur = '';
+  for (const ch of clean) {
+    if (ctx.measureText(cur + ch).width > maxW && cur) {
+      lines.push(cur);
+      cur = ch;
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur) lines.push(cur);
+  return lines.slice(0, maxLines);
+}
+
+/** 弹窗总入口 */
+export function renderModalOverlay(app, ctx, W, H, snap, theme) {
+  const { rrect } = app.gfx;
+  const pal = getModalPalette(theme);
+  const type = app.modal.type;
+
+  ctx.fillStyle = pal.isDark ? 'rgba(4, 8, 20, 0.72)' : 'rgba(15, 23, 42, 0.56)';
+  ctx.fillRect(0, 0, W, H);
+
+  const mw = Math.min(342, W - 24);
+  const maxAvailH = H - Math.max(32, app.safeTop + app.safeBottom + 20);
+  let desiredH = 360;
+  if (['rank', 'album', 'stats', 'levels'].includes(type)) desiredH = 492;
+  else if (type === 'tower_boon') desiredH = 468;
+  else if (type === 'settings') desiredH = 448;
+  else if (type === 'victory') desiredH = 420;
+  else if (type === 'gameover') desiredH = 368;
+  else if (type === 'mechanic_intro') desiredH = 304;
+  else if (type === 'confirm_buy') desiredH = 248;
+
+  const mh = Math.max(220, Math.min(desiredH, maxAvailH));
+  const mx = (W - mw) * 0.5;
+  const my = Math.max(12, (H - mh) * 0.5);
+
+  if (type === 'tower_boon') {
+    const tBg = ctx.createLinearGradient(mx, my, mx, my + mh);
+    tBg.addColorStop(0, '#271447');
+    tBg.addColorStop(1, '#160C2B');
+    ctx.fillStyle = tBg;
+    rrect(ctx, mx, my, mw, mh, 22);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.62)';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    renderTowerBoonModal(app, ctx, W, mx, my, mw, mh, snap);
+    return;
+  }
+
+  ctx.fillStyle = pal.cardBg;
+  rrect(ctx, mx, my, mw, mh, 22);
+  ctx.fill();
+  ctx.strokeStyle = pal.cardBorder;
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  if (type === 'victory') {
+    renderVictoryModal(app, ctx, W, mx, my, mw, mh, snap, pal);
+  } else if (type === 'gameover') {
+    renderGameOverModal(app, ctx, W, mx, my, mw, mh, snap, pal);
+  } else if (type === 'rank') {
+    renderRankModal(app, ctx, W, mx, my, mw, mh, pal);
+  } else if (type === 'album') {
+    renderAlbumModal(app, ctx, W, mx, my, mw, mh, snap, pal);
+  } else if (type === 'settings') {
+    renderSettingsModal(app, ctx, W, mx, my, mw, mh, snap, pal);
+  } else if (type === 'stats') {
+    renderStatsModal(app, ctx, W, mx, my, mw, mh, snap, pal);
+  } else if (type === 'levels') {
+    renderLevelsModal(app, ctx, W, mx, my, mw, mh, snap, pal);
+  } else if (type === 'mechanic_intro') {
+    renderMechanicIntroModal(app, ctx, W, mx, my, mw, mh, pal);
+  } else if (type === 'confirm_buy') {
+    renderConfirmBuyModal(app, ctx, W, mx, my, mw, mh, snap, pal);
+  }
+}
+
+/** 1. 胜利结算弹窗（0.6s 逐星弹入 + 1行临门一脚进度条 + 回敬战书 + 6选1安全战书签 + 日战报） */
+function renderVictoryModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
+  const { rrect, fitCanvasText } = app.gfx;
+  const d = app.modal.data || {};
+  const compact = mh < 395;
+
+  // 0.6s 有限帧逐星弹入动效（结束后零重绘）
+  const animAge = app._victoryAnimAge != null ? app._victoryAnimAge : 1.0;
+  const stars = Math.max(1, Math.min(3, d.stars || 3));
+  const starY = my + (compact ? 28 : 34);
+  const starGap = 36;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (let i = 0; i < 3; i++) {
+    const filled = i < stars;
+    const localT = Math.max(0, Math.min(1, (animAge - i * 0.16) / 0.24));
+    const scale = filled
+      ? localT <= 0
+        ? 0.01
+        : localT < 1
+          ? 0.4 + 0.6 * localT + 0.34 * Math.sin(localT * Math.PI)
+          : 1
+      : 1;
+    const sx = W * 0.5 + (i - 1) * starGap;
+    ctx.save();
+    ctx.translate(sx, starY);
+    ctx.scale(scale, scale);
+    ctx.globalAlpha = filled ? Math.min(1, localT * 1.8) : 0.42;
+    ctx.fillStyle = filled ? '#F59E0B' : pal.muted;
+    ctx.font = 'bold 30px sans-serif';
+    ctx.fillText(filled ? '★' : '☆', 0, 0);
+    ctx.restore();
+  }
+
+  // 主标题 + 最优破阵 / 连胜小徽章
+  const titleY = starY + (compact ? 28 : 34);
+  ctx.fillStyle = pal.text;
+  ctx.font = 'bold 19px sans-serif';
+  const mainTitle = d.isBonusClearSummary
+    ? '全图完美清场！'
+    : d.pkWon
+      ? '⚔ 反杀破阵成功！'
+      : d.isHelpSolved
+        ? '🆘 破局救援成功！'
+        : '通关成功！';
+  ctx.fillText(mainTitle, W * 0.5, titleY);
+
+  // 音符币与步数战绩行（宝箱与基础双倍基数严格区分！）
+  const rewardY = titleY + (compact ? 23 : 26);
+  const baseCoins = Number(d.baseCoins != null ? d.baseCoins : d.coinsEarned || 0);
+  const chestCoins = Number(d.chestCoins || 0);
+  const effectiveBase = app._victoryDoubleClaimed ? baseCoins * 2 : baseCoins;
+  const totalShow = effectiveBase + chestCoins;
+  const badgeParts = [];
+  if (d.earnedPar) badgeParts.push('👑最优');
+  if ((d.winStreak || 0) >= 2 && !d.isShareChallenge) badgeParts.push(`🔥${d.winStreak}连胜`);
+  const badgePrefix = badgeParts.length > 0 ? badgeParts.join(' · ') + ' · ' : '';
+
+  ctx.fillStyle = pal.isDark ? '#FDE047' : '#D97706';
+  ctx.font = 'bold 12px sans-serif';
+  let rewardLine;
+  if (chestCoins > 0) {
+    rewardLine = `${badgePrefix}+${effectiveBase}♪ + 🎁${chestCoins}♪宝箱 · ${d.moves}步`;
+  } else if (totalShow > 0) {
+    rewardLine = `${badgePrefix}+${totalShow} ♪ · ${d.moves}步 / 最优${d.parMoves}步`;
+  } else {
+    rewardLine = `${badgePrefix}${d.moves}步 / 最优${d.parMoves}步 · 连击×${d.maxCombo || 1}`;
+  }
+  ctx.fillText(fitCanvasText(ctx, rewardLine, mw - 28), W * 0.5, rewardY);
+
+  const hintY = rewardY + (compact ? 18 : 21);
+  ctx.fillStyle = pal.muted;
+  ctx.font = '11px sans-serif';
+  ctx.fillText(fitCanvasText(ctx, d.starHint || '', mw - 28), W * 0.5, hintY);
+
+  // U4：1 行「临门一脚」getNextGoalTeaser() 进度条
+  const teaser = d.nextGoalTeaser || app.engine.getNextGoalTeaser();
+  const teaserY = hintY + (compact ? 14 : 16);
+  const teaserH = compact ? 30 : 34;
+  if (teaser) {
+    const ready = teaser.ratio >= 1 && ['daily_quest', 'daily_quest_bonus', 'newcomer_goal'].includes(teaser.kind);
+    ctx.fillStyle = ready ? pal.warnBg : pal.surface;
+    rrect(ctx, mx + 18, teaserY, mw - 36, teaserH, 10);
+    ctx.fill();
+    if (ready) {
+      ctx.strokeStyle = pal.warnBorder;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+    ctx.textAlign = 'left';
+    ctx.fillStyle = ready ? pal.warnFg : pal.subText;
+    ctx.font = 'bold 11px sans-serif';
+    ctx.fillText(
+      fitCanvasText(ctx, `${teaser.icon || '🎯'} ${teaser.label}`, mw - 60),
+      mx + 28,
+      teaserY + (compact ? 10 : 12)
+    );
+    const barX = mx + 28;
+    const barW = mw - 56;
+    const barY = teaserY + teaserH - 8;
+    ctx.fillStyle = pal.divider;
+    rrect(ctx, barX, barY, barW, 4, 2);
+    ctx.fill();
+    ctx.fillStyle = ready ? '#F59E0B' : '#2563EB';
+    rrect(ctx, barX, barY, Math.max(8, barW * Math.max(0, Math.min(1, teaser.ratio || 0))), 4, 2);
+    ctx.fill();
+    if (ready) {
+      app._addBtn(mx + 18, teaserY, mw - 36, teaserH, () => {
+        app._openStatsModal(teaser.kind === 'newcomer_goal' ? 'goals' : 'quests');
+      });
+    }
+    ctx.textAlign = 'center';
+  }
+
+  // 主 CTA：下一关
+  const nextY = teaserY + teaserH + (compact ? 8 : 10);
+  const nextH = compact ? 38 : 42;
+  ctx.fillStyle = pal.primaryBg;
+  rrect(ctx, mx + 18, nextY, mw - 36, nextH, 13);
+  ctx.fill();
+  ctx.fillStyle = pal.primaryFg;
+  ctx.font = 'bold 14px sans-serif';
+  ctx.fillText(fitCanvasText(ctx, d.nextLabel || '下一关 →', mw - 56), W * 0.5, nextY + nextH * 0.5);
+  app._addBtn(mx + 18, nextY, mw - 36, nextH, () => {
+    app.audio.stopRecital();
+    const curMode = app.engine.mode;
+    const target = app.engine.resolveNextLevelTarget();
+    app.modal = null;
+    app.adManager.maybeShowInterstitial(curMode, app.engine.save.stats?.totalLevelsCleared || 0);
+    app._enterPlayMode(target.mode, target.arg, target.options);
+  });
+
+  // 分享 / 反杀战书 + 6选1安全战书签循环胶囊（+ 可选广告双倍按钮）
+  const shareRowY = nextY + nextH + (compact ? 7 : 9);
+  const shareRowH = compact ? 34 : 36;
+  const showDoubleBtn = Boolean(app.adManager.hasRewardedAd() && d.canDoubleCoins);
+  const primaryShareLabel = d.pkWon ? `⚔ 回敬战书(${d.moves}步)` : '🎨 战绩海报';
+  const onPrimaryShare = () => {
+    if (d.pkWon) {
+      app._shareRevengeChallenge(d);
+    } else {
+      app._shareVictoryPoster(d);
+    }
+  };
+
+  if (showDoubleBtn) {
+    const half = (mw - 44) * 0.5;
+    const canDouble = !app._victoryDoubleClaimed;
+    ctx.fillStyle = canDouble ? pal.warnBg : pal.surfaceAlt;
+    rrect(ctx, mx + 18, shareRowY, half, shareRowH, 11);
+    ctx.fill();
+    ctx.fillStyle = canDouble ? pal.warnFg : pal.muted;
+    ctx.font = 'bold 12px sans-serif';
+    ctx.fillText(app._victoryDoubleClaimed ? '✓ 已双倍领取' : '📺 双倍领币', mx + 18 + half * 0.5, shareRowY + shareRowH * 0.5);
+    if (canDouble) {
+      app._addBtn(mx + 18, shareRowY, half, shareRowH, () => {
+        app.adManager.showRewardedVideo('double_victory').then((r) => {
+          if (r.rewarded && app.engine.claimDoubleVictoryCoins({ source: r.source }) > 0) {
+            app._victoryDoubleClaimed = true;
+          } else if (!r.rewarded) {
+            app._showToast('完整观看广告后可双倍领取本关音符币');
+          }
+          app._dirty = true;
+        });
+      });
+    }
+
+    ctx.fillStyle = pal.activeBg;
+    rrect(ctx, mx + 26 + half, shareRowY, half, shareRowH, 11);
+    ctx.fill();
+    ctx.fillStyle = pal.accent;
+    ctx.fillText(fitCanvasText(ctx, primaryShareLabel, half - 10), mx + 26 + half * 1.5, shareRowY + shareRowH * 0.5);
+    app._addBtn(mx + 26 + half, shareRowY, half, shareRowH, onPrimaryShare);
+  } else {
+    const tagBtnW = 96;
+    const mainShareW = mw - 36 - tagBtnW - 6;
+    ctx.fillStyle = d.pkWon ? '#D97706' : pal.activeBg;
+    rrect(ctx, mx + 18, shareRowY, mainShareW, shareRowH, 11);
+    ctx.fill();
+    ctx.fillStyle = d.pkWon ? '#FFFFFF' : pal.accent;
+    ctx.font = 'bold 12px sans-serif';
+    ctx.fillText(fitCanvasText(ctx, primaryShareLabel, mainShareW - 12), mx + 18 + mainShareW * 0.5, shareRowY + shareRowH * 0.5);
+    app._addBtn(mx + 18, shareRowY, mainShareW, shareRowH, onPrimaryShare);
+
+    const tagX = mx + 18 + mainShareW + 6;
+    ctx.fillStyle = pal.surfaceAlt;
+    rrect(ctx, tagX, shareRowY, tagBtnW, shareRowH, 11);
+    ctx.fill();
+    ctx.fillStyle = pal.subText;
+    ctx.font = 'bold 11px sans-serif';
+    ctx.fillText(`🏷 战书签 ${app._shareTagIdx + 1}/6`, tagX + tagBtnW * 0.5, shareRowY + shareRowH * 0.5);
+    app._addBtn(tagX, shareRowY, tagBtnW, shareRowH, () => {
+      app._cycleShareTag();
+    });
+  }
+
+  // 当前选中的 6 选 1 安全战书签 1 行轻量预览（点击也可切换）
+  const tagLineY = shareRowY + shareRowH + (compact ? 11 : 13);
+  const tagText = SAFE_CHALLENGE_TAGS[app._shareTagIdx % SAFE_CHALLENGE_TAGS.length] || '';
+  const tagPreview = showDoubleBtn ? `🏷 战书签：「${tagText}」(点换)` : `战书签：「${tagText}」`;
+  ctx.fillStyle = pal.muted;
+  ctx.font = '10px sans-serif';
+  ctx.fillText(fitCanvasText(ctx, tagPreview, mw - 32), W * 0.5, tagLineY);
+  app._addBtn(mx + 18, tagLineY - 9, mw - 36, 18, () => app._cycleShareTag());
+
+  // 底部辅助按钮行：转发/回敬 | (每日)复制战报 | 回放 | (可清场)清场 | 重玩
+  const subY = tagLineY + (compact ? 13 : 15);
+  const subH = compact ? 34 : 36;
+  const subBtns = [
+    {
+      lbl: d.pkWon ? '⚔ 回敬' : '📤 转发',
+      fn: () => app._shareVictoryCard(d),
+    },
+  ];
+  if (d.mode === 'daily') {
+    subBtns.push({ lbl: '📋 日战报', fn: () => app._copyDailyReport(d) });
+  }
+  subBtns.push({ lbl: '🎧 回放', fn: () => d.recital && app.audio.playRecital(d.recital) });
+  if (d.remaining > 0 && !d.isAllCleared && !d.isBonusClearSummary && d.mode !== 'tower') {
+    subBtns.push({
+      lbl: '✨ 清场',
+      fn: () => {
+        app.modal = null;
+        app.engine.continueBonusClearing();
+      },
+    });
+  }
+  subBtns.push({ lbl: '↻ 重玩', fn: () => app._restartCurrentLevel() });
+
+  const sw = (mw - 36 - (subBtns.length - 1) * 5) / subBtns.length;
+  subBtns.forEach((sb, idx) => {
+    const sx = mx + 18 + idx * (sw + 5);
+    ctx.fillStyle = pal.surfaceAlt;
+    rrect(ctx, sx, subY, sw, subH, 10);
+    ctx.fill();
+    ctx.fillStyle = pal.subText;
+    ctx.font = 'bold 11px sans-serif';
+    ctx.fillText(fitCanvasText(ctx, sb.lbl, sw - 4), sx + sw * 0.5, subY + subH * 0.5);
+    app._addBtn(sx, subY, sw, subH, sb.fn);
+  });
+
+  // 3 星自然推荐评价链接（绝不附带任何利诱奖励）
+  const recY = subY + subH + (compact ? 14 : 18);
+  if ((d.stars || 0) >= 3 && !app.social.hasRecommended && recY + 10 <= my + mh) {
+    ctx.fillStyle = pal.accent;
+    ctx.font = '11px sans-serif';
+    ctx.fillText('👍 喜欢《箭弦清音》？点此推荐给微信朋友 ›', W * 0.5, recY);
+    app._addBtn(mx + 20, recY - 12, mw - 40, 24, () => app._onRecommendTap());
+  }
+}
+
+/** 2. 清音试炼塔过层祝福三选一弹窗（3 行横向精致卡 + 15♪ 重掷 + 血量/下层预览 + 晒塔海报） */
+function renderTowerBoonModal(app, ctx, W, mx, my, mw, mh, snap) {
+  const { rrect, fitCanvasText, cleanCanvasText } = app.gfx;
+  const d = app.modal.data || {};
+  const compact = mh < 430;
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#FDE047';
+  ctx.font = 'bold 19px sans-serif';
+  ctx.fillText(
+    fitCanvasText(ctx, `🗼 试炼塔 F${d.floor || 1} 通关！`, mw - 28),
+    W * 0.5,
+    my + (compact ? 24 : 28)
+  );
+
+  const subParts = [`+${d.floorScore || 0}分 (总${d.score || 0})`];
+  if ((d.coinsEarned || 0) > 0) subParts.push(`+${d.coinsEarned}♪`);
+  if (d.healedBoss) subParts.push('👑回+1心');
+  ctx.fillStyle = '#E9D5FF';
+  ctx.font = 'bold 11px sans-serif';
+  ctx.fillText(fitCanvasText(ctx, subParts.join(' · '), mw - 28), W * 0.5, my + (compact ? 45 : 51));
+
+  ctx.fillStyle = 'rgba(254, 240, 138, 0.85)';
+  ctx.font = '11px sans-serif';
+  ctx.fillText('选择 1 项音律祝福进入下一层：', W * 0.5, my + (compact ? 64 : 72));
+
+  // 3 行横向精致祝福卡（小游戏 ~310 x 66~74px）
+  const choices = Array.isArray(d.choices) ? d.choices.slice(0, 3) : [];
+  const cardStartY = my + (compact ? 78 : 88);
+  const footerReserve = compact ? 86 : 98;
+  const cardsAvail = Math.max(186, mh - (cardStartY - my) - footerReserve);
+  const cardGap = compact ? 7 : 9;
+  const cardH = Math.max(56, Math.min(76, Math.floor((cardsAvail - cardGap * 2) / 3)));
+
+  choices.forEach((b, idx) => {
+    const cy = cardStartY + idx * (cardH + cardGap);
+    const cx = mx + 14;
+    const cw = mw - 28;
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.09)';
+    rrect(ctx, cx, cy, cw, cardH, 14);
+    ctx.fill();
+    ctx.strokeStyle = b.color || 'rgba(251, 191, 36, 0.48)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    // 左侧流派色圆标
+    const iconR = compact ? 18 : 20;
+    const icx = cx + 14 + iconR;
+    const icy = cy + cardH * 0.5;
+    ctx.beginPath();
+    ctx.arc(icx, icy, iconR, 0, Math.PI * 2);
+    ctx.fillStyle = b.color || '#7C3AED';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = compact ? '17px sans-serif' : '19px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(cleanCanvasText(b.icon || '✦'), icx, icy + 1);
+
+    // 中部名称 + 流派标签 + 效果描述
+    const textX = icx + iconR + 10;
+    const textW = cw - (textX - cx) - 56;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 13px sans-serif';
+    const nameStr = cleanCanvasText(b.name || '');
+    ctx.fillText(nameStr, textX, cy + cardH * 0.31);
+    const nameW = ctx.measureText(nameStr).width;
+
+    if (b.tag && nameW + 48 < textW + 20) {
+      const tx = textX + nameW + 6;
+      ctx.fillStyle = 'rgba(253, 224, 71, 0.2)';
+      rrect(ctx, tx, cy + cardH * 0.31 - 9, 44, 17, 8);
+      ctx.fill();
+      ctx.fillStyle = '#FDE047';
+      ctx.font = 'bold 9px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(cleanCanvasText(b.tag), tx + 22, cy + cardH * 0.31);
+      ctx.textAlign = 'left';
+    }
+
+    ctx.fillStyle = '#E2E8F0';
+    ctx.font = '10px sans-serif';
+    const descLines = wrapCanvasLines(ctx, cleanCanvasText, b.desc || b.shortDesc || '', textW, '10px sans-serif', 2);
+    if (descLines.length <= 1) {
+      ctx.fillText(descLines[0] || '', textX, cy + cardH * 0.68);
+    } else {
+      ctx.fillText(descLines[0], textX, cy + cardH * 0.59);
+      ctx.fillText(descLines[1], textX, cy + cardH * 0.8);
+    }
+
+    // 右侧选择徽章
+    const selW = 44;
+    const selX = cx + cw - selW - 8;
+    const selY = cy + (cardH - 26) * 0.5;
+    ctx.fillStyle = '#F59E0B';
+    rrect(ctx, selX, selY, selW, 26, 13);
+    ctx.fill();
+    ctx.fillStyle = '#1E1038';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('选择', selX + selW * 0.5, selY + 13);
+
+    app._addBtn(cx, cy, cw, cardH, () => app._onChooseTowerBlessing(b.id));
+  });
+
+  // 状态预览条：当前血量/护盾 + 下一层预览 + 流派称号
+  const statY = my + mh - footerReserve + (compact ? 10 : 14);
+  const nextFl = d.nextFloor || (d.floor || 1) + 1;
+  const nextBossTag = nextFl % 5 === 0 ? '👑塔主' : '';
+  const shieldStr = d.shieldReady ? ' · 🛡护盾' : '';
+  ctx.fillStyle = 'rgba(255,255,255,0.08)';
+  rrect(ctx, mx + 14, statY, mw - 28, 28, 9);
+  ctx.fill();
+  ctx.fillStyle = '#FDE047';
+  ctx.font = 'bold 11px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(
+    fitCanvasText(
+      ctx,
+      `❤×${d.lives || 3}${shieldStr} · 下层 F${nextFl}${nextBossTag} · ✦${d.buildTitle || '纯技破塔流'}`,
+      mw - 42
+    ),
+    W * 0.5,
+    statY + 14
+  );
+
+  // 底部 3 键：15♪ 重掷(余N次) | 晒登顶海报 | 暂存回首页
+  const btnY = my + mh - (compact ? 44 : 48);
+  const rerollsLeft = Number(d.rerollsLeft ?? 0);
+  const cost = Number(d.rerollCost || TOWER_REROLL_COST);
+  const canReroll = rerollsLeft > 0 && (snap.coins || 0) >= cost;
+
+  const rerollW = Math.round((mw - 40) * 0.44);
+  const otherW = (mw - 40 - rerollW) * 0.5;
+
+  ctx.fillStyle = canReroll ? '#F59E0B' : 'rgba(255,255,255,0.14)';
+  rrect(ctx, mx + 14, btnY, rerollW, 34, 11);
+  ctx.fill();
+  ctx.fillStyle = canReroll ? '#1E1038' : 'rgba(255,255,255,0.45)';
+  ctx.font = 'bold 11px sans-serif';
+  ctx.fillText(
+    rerollsLeft > 0 ? `🎲 ${cost}♪ 重掷(${rerollsLeft})` : '重掷已用完',
+    mx + 14 + rerollW * 0.5,
+    btnY + 17
+  );
+  app._addBtn(mx + 14, btnY, rerollW, 34, () => app._onRerollTowerBlessings());
+
+  const postX = mx + 20 + rerollW;
+  ctx.fillStyle = 'rgba(253, 224, 71, 0.2)';
+  rrect(ctx, postX, btnY, otherW, 34, 11);
+  ctx.fill();
+  ctx.fillStyle = '#FDE047';
+  ctx.fillText('🎨 晒塔报', postX + otherW * 0.5, btnY + 17);
+  app._addBtn(postX, btnY, otherW, 34, () => app._shareTowerPoster(d));
+
+  const homeX = postX + otherW + 6;
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+  rrect(ctx, homeX, btnY, otherW, 34, 11);
+  ctx.fill();
+  ctx.fillStyle = '#E2E8F0';
+  ctx.fillText('🏠 暂存', homeX + otherW * 0.5, btnY + 17);
+  app._addBtn(homeX, btnY, otherW, 34, () => app._returnHome());
+}
+
+/** 3. 失败 / 限时结束弹窗（保连胜提示 + 试炼塔止步海报 + 零利诱「发群考大家」） */
+function renderGameOverModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
+  const { rrect, fitCanvasText } = app.gfx;
+  const d = app.modal.data || {};
+  const isTimeout = d.cause === 'timeout';
+  const isTower = d.mode === 'tower';
+  const hasAd = app.adManager.hasRewardedAd();
+  const compact = mh < 340;
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = pal.dangerFg;
+  ctx.font = 'bold 21px sans-serif';
+  const headText = isTimeout
+    ? `⏰ 限时结束 · 连闯 ${d.rushStage || 0} 关`
+    : isTower
+      ? `🗼 止步试炼塔 F${d.towerFloor || 1}`
+      : '💔 红心耗尽';
+  ctx.fillText(headText, W * 0.5, my + (compact ? 36 : 44));
+
+  ctx.fillStyle = pal.muted;
+  ctx.font = '12px sans-serif';
+  const subMsg = isTimeout
+    ? `本局总分 ${d.rushScore || 0}（最高 ${d.bestRush || 0} 关）`
+    : isTower
+      ? `流派【${d.towerBuild || '纯技破塔流'}】 · 本轮积分 ${d.towerScore || 0}`
+      : hasAd
+        ? '观看赞助短片即可续命 +1 心并保留当前棋盘'
+        : `可用 ${COIN_REVIVE_COST} 音符币续命 +1 心（当前余额 ${snap.coins}♪）`;
+  ctx.fillText(fitCanvasText(ctx, subMsg, mw - 30), W * 0.5, my + (compact ? 66 : 78));
+
+  // B4 琴心连胜 >= 2：续命键上方柔和提示续命可保连胜！
+  let cursorY = my + (compact ? 90 : 104);
+  if (d.canRevive && !isTower && (d.winStreak || 0) >= 2) {
+    ctx.fillStyle = pal.warnBg;
+    rrect(ctx, mx + 24, cursorY, mw - 48, 28, 10);
+    ctx.fill();
+    ctx.strokeStyle = pal.warnBorder;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = pal.warnFg;
+    ctx.font = 'bold 11px sans-serif';
+    ctx.fillText(`🔥 续命可保住当前 ${d.winStreak} 连胜纪录！`, W * 0.5, cursorY + 14);
+    cursorY += 36;
+  }
+
+  // 主按钮 1：续命复活（严格保持 GameOver 主按钮为复活/重玩！）
+  if (d.canRevive) {
+    ctx.fillStyle = pal.primaryBg;
+    rrect(ctx, mx + 20, cursorY, mw - 40, 44, 13);
+    ctx.fill();
+    ctx.fillStyle = pal.primaryFg;
+    ctx.font = 'bold 14px sans-serif';
+    ctx.fillText(
+      hasAd ? '📺 看广告续命复活 (+1心)' : `♪ ${COIN_REVIVE_COST}币续命复活 (+1心)`,
+      W * 0.5,
+      cursorY + 22
+    );
+    app._addBtn(mx + 20, cursorY, mw - 40, 44, () => {
+      if (hasAd) {
+        app.adManager.showRewardedVideo('revive').then((r) => {
+          if (r.rewarded) {
+            app.modal = null;
+            app.engine.revive({ source: r.source });
+          } else if (r.error === 'fallback_limit') {
+            if (app.engine.reviveWithCoins()) app.modal = null;
+          } else {
+            app._showToast('完整观看后即可复活续命');
+          }
+          app._dirty = true;
+        });
+      } else {
+        if (app.engine.reviveWithCoins()) {
+          app.modal = null;
+        }
+      }
+    });
+    cursorY += 54;
+  }
+
+  // 主按钮 2：重新挑战本关（塔模式明确标注从 F1 重新攀塔）
+  ctx.fillStyle = d.canRevive ? pal.surfaceAlt : pal.primaryBg;
+  rrect(ctx, mx + 20, cursorY, mw - 40, 42, 13);
+  ctx.fill();
+  ctx.fillStyle = d.canRevive ? pal.text : pal.primaryFg;
+  ctx.font = 'bold 14px sans-serif';
+  ctx.fillText(isTower ? '↻ 放弃本轮 · 从 F1 重爬' : '↻ 重新挑战本关', W * 0.5, cursorY + 21);
+  app._addBtn(mx + 20, cursorY, mw - 40, 42, () => app._restartCurrentLevel());
+  cursorY += 52;
+
+  // 弱化次按钮行：发群考大家（严格 0 金币 / 0 复活 / 0 提示利诱！）+ 试炼塔止步海报
+  const secY = Math.min(cursorY, my + mh - 46);
+  if (isTower) {
+    const half = (mw - 48) * 0.5;
+    ctx.fillStyle = pal.warnBg;
+    rrect(ctx, mx + 20, secY, half, 34, 11);
+    ctx.fill();
+    ctx.fillStyle = pal.warnFg;
+    ctx.font = 'bold 11px sans-serif';
+    ctx.fillText('🎨 晒止步海报', mx + 20 + half * 0.5, secY + 17);
+    app._addBtn(mx + 20, secY, half, 34, () => app._shareTowerPoster(d, true));
+
+    ctx.fillStyle = pal.surface;
+    rrect(ctx, mx + 28 + half, secY, half, 34, 11);
+    ctx.fill();
+    ctx.fillStyle = pal.muted;
+    ctx.fillText('🆘 发群考大家', mx + 28 + half * 1.5, secY + 17);
+    app._addBtn(mx + 28 + half, secY, half, 34, () => app._shareHelpRequest(d));
+  } else if (!isTimeout) {
+    ctx.fillStyle = pal.surface;
+    rrect(ctx, mx + 20, secY, mw - 40, 34, 11);
+    ctx.fill();
+    ctx.strokeStyle = pal.divider;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = pal.muted;
+    ctx.font = 'bold 11px sans-serif';
+    ctx.fillText('🆘 发群考大家（谁能破这关？）', W * 0.5, secY + 17);
+    app._addBtn(mx + 20, secY, mw - 40, 34, () => app._shareHelpRequest(d));
+  } else {
+    ctx.fillStyle = pal.surface;
+    rrect(ctx, mx + 20, secY, mw - 40, 34, 11);
+    ctx.fill();
+    ctx.fillStyle = pal.muted;
+    ctx.font = 'bold 12px sans-serif';
+    ctx.fillText('🏠 返回首页', W * 0.5, secY + 17);
+    app._addBtn(mx + 20, secY, mw - 40, 34, () => app._returnHome());
+  }
+}
+
+/** 4. 悬赏 · 手账 · 目标 · 成就（重构 4 Tab） */
+function renderStatsModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
+  const { rrect, fitCanvasText } = app.gfx;
+  const compact = mh < 440;
+
+  ctx.fillStyle = pal.text;
+  ctx.font = 'bold 15px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`🎯 悬赏手账与生涯（♪ ${snap.coins}）`, mx + 16, my + 22);
+
+  // 清晰 4 Tab：今日悬赏 / 月度手账 / 新手目标 / 生涯成就[18项翻页]
+  const tabs = [
+    { id: 'quests', lbl: '今日悬赏' },
+    { id: 'calendar', lbl: '月度手账' },
+    { id: 'goals', lbl: '新手目标' },
+    { id: 'achievements', lbl: '生涯成就' },
+  ];
+  const tw = (mw - 32 - 15) / 4;
+  tabs.forEach((tb, i) => {
+    const tx = mx + 16 + i * (tw + 5);
+    const on = app._statsTab === tb.id;
+    ctx.fillStyle = on ? pal.primaryBg : pal.surfaceAlt;
+    rrect(ctx, tx, my + 40, tw, 27, 9);
+    ctx.fill();
+    ctx.fillStyle = on ? pal.primaryFg : pal.subText;
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(tb.lbl, tx + tw * 0.5, my + 53.5);
+    app._addBtn(tx, my + 40, tw, 27, () => {
+      app._statsTab = tb.id;
+    });
+  });
+
+  const bodyTop = my + 75;
+  const bodyBottom = my + mh - 52;
+  const bodyH = Math.max(180, bodyBottom - bodyTop);
+
+  if (app._statsTab === 'quests') {
+    const dq = app.engine.getDailyQuestStatuses();
+    const rowH = Math.min(54, Math.floor((bodyH - 116) / 3));
+    const rowGap = 6;
+
+    // 3 项确定性每日悬赏
+    dq.items.forEach((q, idx) => {
+      const qy = bodyTop + idx * (rowH + rowGap);
+      ctx.fillStyle = q.claimed ? pal.surfaceAlt : pal.surface;
+      rrect(ctx, mx + 16, qy, mw - 32, rowH, 11);
+      ctx.fill();
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = q.claimed ? pal.muted : pal.text;
+      ctx.font = 'bold 12px sans-serif';
+      ctx.fillText(fitCanvasText(ctx, `${q.icon} ${q.title}`, mw - 122), mx + 24, qy + rowH * 0.34);
+
+      // 进度条
+      const pBarX = mx + 24;
+      const pBarW = mw - 134;
+      const pBarY = qy + rowH * 0.7;
+      ctx.fillStyle = pal.divider;
+      rrect(ctx, pBarX, pBarY - 2, pBarW, 5, 2.5);
+      ctx.fill();
+      ctx.fillStyle = q.done ? '#10B981' : '#3B82F6';
+      const ratio = Math.max(0, Math.min(1, q.current / Math.max(1, q.target)));
+      if (ratio > 0) {
+        rrect(ctx, pBarX, pBarY - 2, Math.max(6, pBarW * ratio), 5, 2.5);
+        ctx.fill();
+      }
+      ctx.fillStyle = pal.muted;
+      ctx.font = '10px sans-serif';
+      ctx.fillText(`${q.current}/${q.target}`, pBarX + pBarW + 6, pBarY + 1);
+
+      const bx = mx + mw - 86;
+      ctx.fillStyle = q.claimed ? pal.surfaceAlt : q.done ? '#F59E0B' : pal.surfaceAlt;
+      rrect(ctx, bx, qy + (rowH - 26) * 0.5, 64, 26, 9);
+      ctx.fill();
+      ctx.fillStyle = q.claimed ? pal.muted : q.done ? '#FFFFFF' : pal.muted;
+      ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(q.claimed ? '✓ 已领' : q.done ? `领+${q.reward}♪` : `+${q.reward}♪`, bx + 32, qy + rowH * 0.5);
+      if (q.done && !q.claimed) {
+        app._addBtn(bx, qy + (rowH - 26) * 0.5, 64, 26, () => app.engine.claimDailyQuest(q.id));
+      }
+    });
+
+    // 3/3 全清悬赏礼盒 (+25♪)
+    const boxY = bodyTop + 3 * (rowH + rowGap) + 2;
+    ctx.fillStyle = dq.canClaimBonus ? pal.warnBg : pal.surface;
+    rrect(ctx, mx + 16, boxY, mw - 32, 42, 11);
+    ctx.fill();
+    if (dq.canClaimBonus) {
+      ctx.strokeStyle = pal.warnBorder;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
+    ctx.textAlign = 'left';
+    ctx.fillStyle = dq.canClaimBonus ? pal.warnFg : pal.text;
+    ctx.font = 'bold 12px sans-serif';
+    ctx.fillText(`🎁 今日 3/3 悬赏礼盒 (${dq.claimedCount}/3)`, mx + 24, boxY + 21);
+
+    const bbx = mx + mw - 92;
+    ctx.fillStyle = dq.bonusClaimed ? pal.surfaceAlt : dq.canClaimBonus ? '#F59E0B' : pal.surfaceAlt;
+    rrect(ctx, bbx, boxY + 8, 70, 26, 9);
+    ctx.fill();
+    ctx.fillStyle = dq.bonusClaimed ? pal.muted : dq.canClaimBonus ? '#FFFFFF' : pal.muted;
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(dq.bonusClaimed ? '已开启' : dq.canClaimBonus ? `领+${dq.bonusReward}♪` : `+${dq.bonusReward}♪`, bbx + 35, boxY + 21);
+    if (dq.canClaimBonus) {
+      app._addBtn(bbx, boxY + 8, 70, 26, () => app.engine.claimDailyQuestBonus());
+    }
+
+    // 底部 7 日每日签到紧凑栏（不丢签到入口！）
+    const ckY = boxY + 48;
+    const ckH = Math.max(54, bodyBottom - ckY - 2);
+    const streak = snap.checkinStreak || 0;
+    const canCk = app.engine.canClaimDailyCheckin();
+    ctx.fillStyle = pal.surface;
+    rrect(ctx, mx + 16, ckY, mw - 32, ckH, 11);
+    ctx.fill();
+    ctx.textAlign = 'left';
+    ctx.fillStyle = pal.text;
+    ctx.font = 'bold 11px sans-serif';
+    ctx.fillText(`🎁 每日签到（连签 ${streak} 天 · 距刷新 ${getUtc8CountdownText(Date.now(), false)}）`, mx + 24, ckY + 14);
+
+    ctx.fillStyle = canCk ? '#F59E0B' : pal.surfaceAlt;
+    rrect(ctx, mx + mw - 86, ckY + 4, 64, 21, 8);
+    ctx.fill();
+    ctx.fillStyle = canCk ? '#FFFFFF' : pal.muted;
+    ctx.font = 'bold 10px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(canCk ? '立即签到' : '已签 ✓', mx + mw - 54, ckY + 14.5);
+    if (canCk) {
+      app._addBtn(mx + mw - 86, ckY + 4, 64, 21, () => app.engine.claimDailyCheckin());
+    }
+
+    const dw = (mw - 48 - 6 * 4) / 7;
+    const dotY = ckY + 28;
+    const dotH = Math.max(20, ckH - 32);
+    DAILY_CHECKIN_REWARDS.forEach((rew, idx) => {
+      const dx = mx + 24 + idx * (dw + 4);
+      const dayNum = idx + 1;
+      const done = dayNum <= streak && !(canCk && streak === 7);
+      const isNext = canCk && dayNum === (streak % 7) + 1;
+      ctx.fillStyle = done ? pal.okBg : isNext ? pal.warnBg : pal.cardBg;
+      rrect(ctx, dx, dotY, dw, dotH, 6);
+      ctx.fill();
+      ctx.strokeStyle = done ? pal.okBorder : isNext ? pal.warnBorder : pal.divider;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = done ? pal.okFg : isNext ? pal.warnFg : pal.muted;
+      ctx.font = 'bold 9px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`D${dayNum}+${rew}`, dx + dw * 0.5, dotY + dotH * 0.5);
+    });
+  } else if (app._statsTab === 'calendar') {
+    // Tab 2：月度手账 7 列印章日历 + 月度里程碑 + 昨日补签
+    const cal = app.engine.getMonthlyCalendarSummary();
+    const completedSet = new Set(cal.completedDays || []);
+
+    ctx.fillStyle = pal.surface;
+    rrect(ctx, mx + 16, bodyTop, mw - 32, 30, 10);
+    ctx.fill();
+    ctx.textAlign = 'left';
+    ctx.fillStyle = pal.text;
+    ctx.font = 'bold 12px sans-serif';
+    ctx.fillText(`📅 ${cal.year}年${cal.month}月 · 打卡 ${cal.completedCount} 天`, mx + 24, bodyTop + 15);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = cal.earnedTitle ? pal.warnFg : pal.accent;
+    ctx.font = 'bold 10px sans-serif';
+    ctx.fillText(
+      cal.earnedTitle ? `✦ ${cal.earnedTitle}` : `新题 ${getUtc8CountdownText(Date.now(), true)}`,
+      mx + mw - 24,
+      bodyTop + 15
+    );
+
+    // 7 列星期表头
+    const weekHeadY = bodyTop + 42;
+    const gridLeft = mx + 18;
+    const gridW = mw - 36;
+    const colW = gridW / 7;
+    const wkLabels = ['日', '一', '二', '三', '四', '五', '六'];
+    ctx.textAlign = 'center';
+    ctx.fillStyle = pal.muted;
+    ctx.font = 'bold 10px sans-serif';
+    wkLabels.forEach((wl, ci) => {
+      ctx.fillText(wl, gridLeft + ci * colW + colW * 0.5, weekHeadY);
+    });
+
+    // 日历网格（最多 6 行）
+    const totalSlots = cal.firstWeekday + cal.daysInMonth;
+    const rows = Math.max(5, Math.ceil(totalSlots / 7));
+    const calGridTop = weekHeadY + 12;
+    const msReserve = 92;
+    const calGridH = Math.max(118, bodyBottom - calGridTop - msReserve);
+    const cellH = Math.min(30, calGridH / rows);
+    const dotR = Math.min(11.5, Math.min(colW, cellH) * 0.42);
+
+    for (let day = 1; day <= cal.daysInMonth; day++) {
+      const slot = cal.firstWeekday + (day - 1);
+      const col = slot % 7;
+      const row = Math.floor(slot / 7);
+      const cx = gridLeft + col * colW + colW * 0.5;
+      const cy = calGridTop + row * cellH + cellH * 0.5;
+      const done = completedSet.has(day);
+      const isToday = day === cal.todayDay;
+
+      if (done) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, dotR, 0, Math.PI * 2);
+        ctx.fillStyle = '#10B981';
+        ctx.fill();
+        if (isToday) {
+          ctx.strokeStyle = '#F59E0B';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = 'bold 10px sans-serif';
+        ctx.fillText(String(day), cx, cy + 0.5);
+      } else {
+        if (isToday) {
+          ctx.beginPath();
+          ctx.arc(cx, cy, dotR, 0, Math.PI * 2);
+          ctx.fillStyle = pal.activeBg;
+          ctx.fill();
+          ctx.strokeStyle = pal.activeBorder;
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+        }
+        ctx.fillStyle = isToday ? pal.accent : pal.muted;
+        ctx.font = isToday ? 'bold 10px sans-serif' : '10px sans-serif';
+        ctx.fillText(String(day), cx, cy + 0.5);
+      }
+    }
+
+    // 3 档月度里程碑奖章（7天/15天/25天）
+    const msY = bodyBottom - 84;
+    const msW = (mw - 32 - 12) / 3;
+    cal.milestones.forEach((ms, i) => {
+      const bx = mx + 16 + i * (msW + 6);
+      const ready = ms.done && !ms.claimed;
+      ctx.fillStyle = ms.claimed ? pal.okBg : ready ? pal.warnBg : pal.surface;
+      rrect(ctx, bx, msY, msW, 48, 10);
+      ctx.fill();
+      ctx.strokeStyle = ms.claimed ? pal.okBorder : ready ? pal.warnBorder : pal.divider;
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = ms.claimed ? pal.okFg : ready ? pal.warnFg : pal.text;
+      ctx.font = 'bold 11px sans-serif';
+      ctx.fillText(`${ms.badge} ${ms.days}天`, bx + msW * 0.5, msY + 15);
+      ctx.font = 'bold 10px sans-serif';
+      ctx.fillStyle = ms.claimed ? pal.okFg : ready ? '#D97706' : pal.muted;
+      ctx.fillText(
+        ms.claimed ? '✓ 已领称号' : ready ? `领 +${ms.reward}♪` : `${ms.title.slice(0, 4)} +${ms.reward}`,
+        bx + msW * 0.5,
+        msY + 34
+      );
+      if (ready) {
+        app._addBtn(bx, msY, msW, 48, () => app.engine.claimMonthlyMilestone(ms.days, cal.monthKey));
+      }
+    });
+
+    // 昨日补签条 / 连签状态与 UTC+8 倒计时
+    const repY = bodyBottom - 30;
+    if (snap.canRepairStreak) {
+      ctx.fillStyle = pal.activeBg;
+      rrect(ctx, mx + 16, repY, mw - 32, 26, 9);
+      ctx.fill();
+      ctx.fillStyle = pal.accent;
+      ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(
+        `恢复昨日断签（${STREAK_REPAIR_COST}♪ · 本周余 ${snap.streakRepairsLeft} 次）`,
+        W * 0.5,
+        repY + 13
+      );
+      app._addBtn(mx + 16, repY, mw - 32, 26, () => app.engine.repairDailyStreak(true));
+    } else {
+      ctx.fillStyle = pal.muted;
+      ctx.font = '10px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(
+        `当前连签 ${snap.stats?.dailyStreak || 0} 天 · 距明日新题 ${getUtc8CountdownText(Date.now(), true)} (UTC+8)`,
+        W * 0.5,
+        repY + 13
+      );
+    }
+  } else if (app._statsTab === 'goals') {
+    // Tab 3：新手目标 + 生涯摘要条
+    const goals = app.engine.getNewcomerGoalStatuses();
+    const sumH = 44;
+    const listAvail = Math.max(150, bodyH - sumH - 8);
+    const rowStep = Math.min(44, Math.floor(listAvail / Math.max(1, goals.length)));
+    const rowH = Math.max(30, rowStep - 5);
+
+    goals.forEach((g, idx) => {
+      const gy = bodyTop + idx * rowStep;
+      ctx.fillStyle = g.claimed ? pal.surfaceAlt : pal.surface;
+      rrect(ctx, mx + 16, gy, mw - 32, rowH, 10);
+      ctx.fill();
+      ctx.textAlign = 'left';
+      ctx.fillStyle = g.claimed ? pal.muted : pal.text;
+      ctx.font = 'bold 11px sans-serif';
+      ctx.fillText(fitCanvasText(ctx, `${g.icon} ${g.title}`, mw - 118), mx + 24, gy + rowH * 0.5);
+
+      const bx = mx + mw - 88;
+      ctx.fillStyle = g.claimed ? pal.surfaceAlt : g.done ? '#F59E0B' : pal.surfaceAlt;
+      rrect(ctx, bx, gy + (rowH - 24) * 0.5, 66, 24, 8);
+      ctx.fill();
+      ctx.fillStyle = g.claimed ? pal.muted : g.done ? '#FFFFFF' : pal.muted;
+      ctx.font = 'bold 10px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(g.claimed ? '已领取' : g.done ? `领 +${g.reward}♪` : `+${g.reward}♪`, bx + 33, gy + rowH * 0.5);
+      if (g.done && !g.claimed) {
+        app._addBtn(bx, gy + (rowH - 24) * 0.5, 66, 24, () => app.engine.claimNewcomerGoal(g.id));
+      }
+    });
+
+    // 底部生涯 4 格摘要（主线 / 最优冠 / 最高连胜 / 试炼塔本周最高）
+    const sumY = bodyBottom - sumH;
+    const towerSt = snap.tower || app.engine.getTowerState();
+    const mini = [
+      { k: '主线通关', v: `${snap.clearedCount}` },
+      { k: '最优皇冠', v: `👑${snap.totalParCrowns || 0}` },
+      { k: '最高连胜', v: `🔥${snap.winStreak?.best || 0}` },
+      { k: '试炼塔', v: `F${towerSt.bestFloor || 0}` },
+    ];
+    const mcw = (mw - 32 - 15) / 4;
+    mini.forEach((m, i) => {
+      const mcx = mx + 16 + i * (mcw + 5);
+      ctx.fillStyle = pal.surface;
+      rrect(ctx, mcx, sumY, mcw, sumH, 10);
+      ctx.fill();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = pal.accent;
+      ctx.font = 'bold 13px sans-serif';
+      ctx.fillText(m.v, mcx + mcw * 0.5, sumY + 15);
+      ctx.fillStyle = pal.muted;
+      ctx.font = '9px sans-serif';
+      ctx.fillText(m.k, mcx + mcw * 0.5, sumY + 33);
+    });
+  } else {
+    // Tab 4：生涯成就（18 项，每页 6 项，3 页翻页）
+    const pageSize = 6;
+    const totalPages = Math.max(1, Math.ceil(ACHIEVEMENTS.length / pageSize));
+    app._achPage = Math.max(0, Math.min(totalPages - 1, app._achPage || 0));
+    const unlockedSet = new Set(app.engine.save.achievements || []);
+
+    // 翻页头
+    ctx.fillStyle = pal.activeBg;
+    rrect(ctx, mx + 16, bodyTop, mw - 32, 28, 9);
+    ctx.fill();
+    ctx.fillStyle = pal.accent;
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      `已解锁 ${unlockedSet.size}/${ACHIEVEMENTS.length} · 第 ${app._achPage + 1}/${totalPages} 页`,
+      W * 0.5,
+      bodyTop + 14
+    );
+
+    ctx.fillStyle = app._achPage > 0 ? pal.primaryBg : pal.divider;
+    rrect(ctx, mx + 20, bodyTop + 3, 44, 22, 7);
+    ctx.fill();
+    ctx.fillStyle = app._achPage > 0 ? '#FFFFFF' : pal.muted;
+    ctx.font = 'bold 10px sans-serif';
+    ctx.fillText('‹ 上页', mx + 42, bodyTop + 14);
+    if (app._achPage > 0) {
+      app._addBtn(mx + 20, bodyTop + 3, 44, 22, () => {
+        app._achPage = Math.max(0, app._achPage - 1);
+      });
+    }
+
+    ctx.fillStyle = app._achPage < totalPages - 1 ? pal.primaryBg : pal.divider;
+    rrect(ctx, mx + mw - 64, bodyTop + 3, 44, 22, 7);
+    ctx.fill();
+    ctx.fillStyle = app._achPage < totalPages - 1 ? '#FFFFFF' : pal.muted;
+    ctx.fillText('下页 ›', mx + mw - 42, bodyTop + 14);
+    if (app._achPage < totalPages - 1) {
+      app._addBtn(mx + mw - 64, bodyTop + 3, 44, 22, () => {
+        app._achPage = Math.min(totalPages - 1, app._achPage + 1);
+      });
+    }
+
+    const slice = ACHIEVEMENTS.slice(app._achPage * pageSize, (app._achPage + 1) * pageSize);
+    const listTop = bodyTop + 34;
+    const rowStep = Math.min(50, Math.floor((bodyBottom - listTop) / pageSize));
+    const rowH = Math.max(36, rowStep - 6);
+    slice.forEach((a, idx) => {
+      const ay = listTop + idx * rowStep;
+      const ok = unlockedSet.has(a.id);
+      ctx.fillStyle = ok ? pal.warnBg : pal.surface;
+      rrect(ctx, mx + 16, ay, mw - 32, rowH, 10);
+      ctx.fill();
+      if (ok) {
+        ctx.strokeStyle = pal.warnBorder;
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+      }
+      ctx.textAlign = 'left';
+      ctx.fillStyle = ok ? pal.warnFg : pal.text;
+      ctx.font = 'bold 12px sans-serif';
+      ctx.fillText(fitCanvasText(ctx, `${a.icon} ${a.name}${ok ? ' ✓' : ''}`, mw - 52), mx + 24, ay + rowH * 0.34);
+      ctx.fillStyle = pal.muted;
+      ctx.font = '10px sans-serif';
+      ctx.fillText(fitCanvasText(ctx, a.desc, mw - 52), mx + 24, ay + rowH * 0.72);
+    });
+  }
+
+  ctx.fillStyle = pal.primaryBg;
+  rrect(ctx, mx + 20, my + mh - (compact ? 44 : 46), mw - 40, 34, 11);
+  ctx.fill();
+  ctx.fillStyle = pal.primaryFg;
+  ctx.font = 'bold 13px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('完成返回', W * 0.5, my + mh - (compact ? 27 : 29));
+  app._addBtn(mx + 20, my + mh - (compact ? 44 : 46), mw - 40, 34, () => app._closeModal());
+}
+
+/** 5. 选关与自定义工坊（1~10 大境界快切 + 统一 concert 120 关 + 右上角 par 最优金冠） */
+function renderLevelsModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
+  const { rrect, fitCanvasText } = app.gfx;
+  const compact = mh < 450;
+
+  ctx.fillStyle = pal.text;
+  ctx.font = 'bold 15px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('🗺 章节选关与自定义工坊', mx + 16, my + 22);
+
+  const tw = (mw - 38) * 0.5;
+  [
+    { id: 'campaign', lbl: '🏆 章节选关' },
+    { id: 'custom', lbl: '🛠 自定义工坊' },
+  ].forEach((tb, i) => {
+    const tx = mx + 16 + i * (tw + 6);
+    const on = app._levelsTab === tb.id;
+    ctx.fillStyle = on ? pal.primaryBg : pal.surfaceAlt;
+    rrect(ctx, tx, my + 40, tw, 27, 9);
+    ctx.fill();
+    ctx.fillStyle = on ? pal.primaryFg : pal.subText;
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(tb.lbl, tx + tw * 0.5, my + 53.5);
+    app._addBtn(tx, my + 40, tw, 27, () => {
+      app._levelsTab = tb.id;
+    });
+  });
+
+  if (app._levelsTab === 'campaign') {
+    const mList = [
+      { id: 'classic', lbl: '蓝箭' },
+      { id: 'clear_all', lbl: '全清' },
+      { id: 'twist', lbl: '机关' },
+      { id: 'concert', lbl: '乐章' },
+    ];
+    const mwBtn = (mw - 32 - 15) / 4;
+    mList.forEach((m, i) => {
+      const bx = mx + 16 + i * (mwBtn + 5);
+      const on = app._levelsMode === m.id;
+      ctx.fillStyle = on ? (pal.isDark ? pal.activeBg : '#1E293B') : pal.surfaceAlt;
+      rrect(ctx, bx, my + 73, mwBtn, 24, 8);
+      ctx.fill();
+      if (on && pal.isDark) {
+        ctx.strokeStyle = pal.activeBorder;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+      ctx.fillStyle = on ? '#FFFFFF' : pal.subText;
+      ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(m.lbl, bx + mwBtn * 0.5, my + 85);
+      app._addBtn(bx, my + 73, mwBtn, 24, () => {
+        app._levelsMode = m.id;
+        app._levelsChapter = Math.floor(app.engine.getSavedLevelIdx(m.id) / 10);
+      });
+    });
+
+    const mode = app._levelsMode;
+    const maxUnlockedIdx = app.engine.getMaxUnlockedIdx(mode);
+    // 双端统一：concert 为 120 关（12 轮，chapter 0..11），其余主线 1000 关（chapter 0..99）
+    const totalLen = getCampaignLength(mode) || 1000;
+    const maxChapter = Math.max(0, Math.ceil(totalLen / 10) - 1);
+    app._levelsChapter = Math.max(0, Math.min(maxChapter, app._levelsChapter));
+    const startIdx = app._levelsChapter * 10;
+    const endNum = Math.min(totalLen, startIdx + 10);
+
+    // 1~10 大境界快切条（乐章模式为 1~12 轮快切条）
+    const realmBarY = my + 103;
+    const quickCount = mode === 'concert' ? maxChapter + 1 : 10;
+    const qGap = 3;
+    const qW = (mw - 32 - qGap * (quickCount - 1)) / quickCount;
+    const activeQuick = mode === 'concert' ? app._levelsChapter : Math.min(9, Math.floor(app._levelsChapter / 10));
+    for (let q = 0; q < quickCount; q++) {
+      const qx = mx + 16 + q * (qW + qGap);
+      const isAct = q === activeQuick;
+      const targetStart = mode === 'concert' ? q * 10 : q * 100;
+      const unlockedRealm = targetStart <= maxUnlockedIdx;
+      ctx.fillStyle = isAct ? pal.primaryBg : unlockedRealm ? pal.activeBg : pal.surfaceAlt;
+      rrect(ctx, qx, realmBarY, qW, 21, 6);
+      ctx.fill();
+      ctx.fillStyle = isAct ? '#FFFFFF' : unlockedRealm ? pal.accent : pal.muted;
+      ctx.font = 'bold 10px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(String(q + 1), qx + qW * 0.5, realmBarY + 10.5);
+      app._addBtn(qx, realmBarY, qW, 21, () => {
+        app._levelsChapter = mode === 'concert' ? q : q * 10;
+      });
+    }
+
+    const realm = REALMS[Math.min(REALMS.length - 1, Math.floor(app._levelsChapter / 10))];
+    const navY = realmBarY + 26;
+    ctx.fillStyle = pal.activeBg;
+    rrect(ctx, mx + 16, navY, mw - 32, 27, 9);
+    ctx.fill();
+    ctx.fillStyle = pal.accent;
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'center';
+    const chapTitle =
+      mode === 'concert'
+        ? `第 ${app._levelsChapter + 1}/${maxChapter + 1} 轮 (${startIdx + 1}-${endNum} 乐章)`
+        : `${realm.badge}${realm.short} · ${startIdx + 1}-${endNum}关（解至 ${maxUnlockedIdx + 1}）`;
+    ctx.fillText(fitCanvasText(ctx, chapTitle, mw - 116), W * 0.5, navY + 13.5);
+
+    ctx.fillStyle = app._levelsChapter > 0 ? pal.primaryBg : pal.divider;
+    rrect(ctx, mx + 20, navY + 3, 32, 21, 6);
+    ctx.fill();
+    ctx.fillStyle = app._levelsChapter > 0 ? '#FFFFFF' : pal.muted;
+    ctx.fillText('‹', mx + 36, navY + 13.5);
+    if (app._levelsChapter > 0) {
+      app._addBtn(mx + 20, navY + 3, 32, 21, () => {
+        app._levelsChapter = Math.max(0, app._levelsChapter - 1);
+      });
+    }
+
+    ctx.fillStyle = app._levelsChapter < maxChapter ? pal.primaryBg : pal.divider;
+    rrect(ctx, mx + mw - 52, navY + 3, 32, 21, 6);
+    ctx.fill();
+    ctx.fillStyle = app._levelsChapter < maxChapter ? '#FFFFFF' : pal.muted;
+    ctx.fillText('›', mx + mw - 36, navY + 13.5);
+    if (app._levelsChapter < maxChapter) {
+      app._addBtn(mx + mw - 52, navY + 3, 32, 21, () => {
+        app._levelsChapter = Math.min(maxChapter, app._levelsChapter + 1);
+      });
+    }
+
+    // 2×5 关卡格 + 右上角 par 最优小金冠
+    const gridTop = navY + 33;
+    const gridAvailH = Math.max(180, my + mh - 52 - gridTop);
+    const cellStep = Math.min(48, Math.floor(gridAvailH / 5));
+    const cellH = Math.max(32, cellStep - 5);
+    const cw = (mw - 42) * 0.5;
+    for (let i = 0; i < 10; i++) {
+      const idx = startIdx + i;
+      if (idx >= totalLen) break;
+      const col = i % 2;
+      const row = Math.floor(i / 2);
+      const cx = mx + 16 + col * (cw + 10);
+      const cy = gridTop + row * cellStep;
+      const sp = getLevelSpec(mode, idx);
+      const locked = !app.engine.isLevelUnlocked(mode, idx);
+      const rec = app.engine.save.completed[`${mode}:${sp.id}`];
+      const stars = rec ? rec.stars : 0;
+      const hasParCrown = Boolean(rec && rec.par);
+      const current = app.engine.mode === mode && app.engine.levelIdx === idx;
+
+      ctx.fillStyle = current ? pal.activeBg : locked ? pal.surfaceAlt : pal.surface;
+      rrect(ctx, cx, cy, cw, cellH, 9);
+      ctx.fill();
+      if (current) {
+        ctx.strokeStyle = pal.activeBorder;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+      ctx.textAlign = 'left';
+      ctx.fillStyle = locked ? pal.muted : pal.text;
+      ctx.font = 'bold 11px sans-serif';
+      const titleReserve = hasParCrown ? 26 : 12;
+      ctx.fillText(
+        fitCanvasText(ctx, `${locked ? '🔒 ' : ''}第${sp.num}关 · ${sp.name}`, cw - titleReserve),
+        cx + 8,
+        cy + cellH * 0.34
+      );
+      ctx.fillStyle = locked ? pal.muted : '#F59E0B';
+      ctx.font = '10px sans-serif';
+      ctx.fillText(
+        locked ? '通关前置解锁' : '★'.repeat(stars) + '☆'.repeat(3 - stars) + (rec ? ` ${rec.moves}步` : ''),
+        cx + 8,
+        cy + cellH * 0.72
+      );
+
+      // 右上角 par 最优小金冠
+      if (hasParCrown) {
+        ctx.textAlign = 'right';
+        ctx.font = '11px sans-serif';
+        ctx.fillStyle = '#F59E0B';
+        ctx.fillText('👑', cx + cw - 5, cy + cellH * 0.34);
+      }
+
+      app._addBtn(cx, cy, cw, cellH, () => {
+        if (locked) {
+          app._showToast(`🔒 请先通关第 ${maxUnlockedIdx + 1} 关！`);
+          return;
+        }
+        app._enterPlayMode(mode, idx);
+      });
+    }
+  } else {
+    // 自定义工坊面板
+    const co = app._customOpts;
+    const shapeId = ALL_SHAPE_IDS[co.shapeIdx % ALL_SHAPE_IDS.length];
+    const sh = SHAPES[shapeId] || SHAPES.note;
+    const stepH = compact ? 42 : 46;
+    const stepGap = compact ? 5 : 8;
+
+    const drawStepper = (y, label, valueText, onPrev, onNext) => {
+      ctx.fillStyle = pal.surface;
+      rrect(ctx, mx + 16, y, mw - 32, stepH, 11);
+      ctx.fill();
+      ctx.textAlign = 'left';
+      ctx.fillStyle = pal.muted;
+      ctx.font = '10px sans-serif';
+      ctx.fillText(label, mx + 26, y + stepH * 0.3);
+      ctx.fillStyle = pal.text;
+      ctx.font = 'bold 13px sans-serif';
+      ctx.fillText(fitCanvasText(ctx, valueText, mw - 140), mx + 26, y + stepH * 0.7);
+
+      const bx1 = mx + mw - 92;
+      const bx2 = mx + mw - 52;
+      const by = y + (stepH - 26) * 0.5;
+      ctx.fillStyle = pal.surfaceAlt;
+      rrect(ctx, bx1, by, 32, 26, 8);
+      ctx.fill();
+      rrect(ctx, bx2, by, 32, 26, 8);
+      ctx.fill();
+      ctx.fillStyle = pal.text;
+      ctx.font = 'bold 15px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('−', bx1 + 16, by + 13);
+      ctx.fillText('+', bx2 + 16, by + 13);
+      app._addBtn(bx1, by, 32, 26, onPrev);
+      app._addBtn(bx2, by, 32, 26, onNext);
+    };
+
+    const y0 = my + 78;
+    drawStepper(
+      y0,
+      `棋盘剪影（共 ${ALL_SHAPE_IDS.length} 款）`,
+      `${sh.icon || '➔'} ${sh.name}`,
+      () => {
+        co.shapeIdx = (co.shapeIdx - 1 + ALL_SHAPE_IDS.length) % ALL_SHAPE_IDS.length;
+      },
+      () => {
+        co.shapeIdx = (co.shapeIdx + 1) % ALL_SHAPE_IDS.length;
+      }
+    );
+
+    drawStepper(
+      y0 + (stepH + stepGap),
+      '难度系数（1.0 ~ 10.0）',
+      `${co.difficulty.toFixed(1)} · ${formatDifficultyTier(co.difficulty).label}`,
+      () => {
+        co.difficulty = Math.max(1.0, Math.round((co.difficulty - 0.5) * 10) / 10);
+      },
+      () => {
+        co.difficulty = Math.min(10.0, Math.round((co.difficulty + 0.5) * 10) / 10);
+      }
+    );
+
+    const twistOptions = [
+      { id: 'none', lbl: '纯净无机关' },
+      { id: 'chime', lbl: '🔔 铃音融冰阵' },
+      { id: 'basic', lbl: '🔑 钥匙+冰封+铃音' },
+      { id: 'all', lbl: '🔥 全系复合机关' },
+    ];
+    const tIdx = Math.max(0, twistOptions.findIndex((t) => t.id === co.twistPreset));
+    drawStepper(
+      y0 + (stepH + stepGap) * 2,
+      '机关编排',
+      twistOptions[tIdx].lbl,
+      () => {
+        co.twistPreset = twistOptions[(tIdx - 1 + twistOptions.length) % twistOptions.length].id;
+      },
+      () => {
+        co.twistPreset = twistOptions[(tIdx + 1) % twistOptions.length].id;
+      }
+    );
+
+    const rowY = y0 + (stepH + stepGap) * 3;
+    const half = (mw - 40) * 0.5;
+    ctx.fillStyle = pal.surface;
+    rrect(ctx, mx + 16, rowY, half, stepH, 11);
+    ctx.fill();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = pal.muted;
+    ctx.font = '10px sans-serif';
+    ctx.fillText('通关目标（点击切换）', mx + 16 + half * 0.5, rowY + stepH * 0.3);
+    ctx.fillStyle = pal.accent;
+    ctx.font = 'bold 12px sans-serif';
+    ctx.fillText(co.objective === 'clear_all' ? '全图清空' : '解救蓝箭', mx + 16 + half * 0.5, rowY + stepH * 0.7);
+    app._addBtn(mx + 16, rowY, half, stepH, () => {
+      co.objective = co.objective === 'clear_all' ? 'free_blue' : 'clear_all';
+    });
+
+    ctx.fillStyle = pal.surface;
+    rrect(ctx, mx + 24 + half, rowY, half, stepH, 11);
+    ctx.fill();
+    ctx.fillStyle = pal.muted;
+    ctx.font = '10px sans-serif';
+    ctx.fillText('种子编号（点击随机）', mx + 24 + half * 1.5, rowY + stepH * 0.3);
+    ctx.fillStyle = pal.okFg;
+    ctx.font = 'bold 12px sans-serif';
+    ctx.fillText(`#${co.seed} 🎲`, mx + 24 + half * 1.5, rowY + stepH * 0.7);
+    app._addBtn(mx + 24 + half, rowY, half, stepH, () => {
+      co.seed = Math.floor(1000 + Math.random() * 98999);
+    });
+
+    const launchY = Math.min(rowY + stepH + 22, my + mh - 96);
+    ctx.fillStyle = '#10B981';
+    rrect(ctx, mx + 20, launchY, mw - 40, 40, 12);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 14px sans-serif';
+    ctx.fillText('🚀 开启自定义试炼', W * 0.5, launchY + 20);
+    app._addBtn(mx + 20, launchY, mw - 40, 40, () => {
+      app._enterPlayMode('custom', {
+        shapeId,
+        difficulty: co.difficulty,
+        objective: co.objective,
+        twistPreset: co.twistPreset,
+        seed: co.seed,
+      });
+    });
+  }
+
+  ctx.fillStyle = pal.surfaceAlt;
+  rrect(ctx, mx + 20, my + mh - 44, mw - 40, 32, 10);
+  ctx.fill();
+  ctx.fillStyle = pal.subText;
+  ctx.font = 'bold 13px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('关闭返回', W * 0.5, my + mh - 28);
+  app._addBtn(mx + 20, my + mh - 44, mw - 40, 32, () => app._closeModal());
+}
+
+/** 6. 唱片与装扮弹窗（补回「🔀 自动随关切曲 (auto)」+ 深色皮肤适配） */
+function renderAlbumModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
+  const { rrect, fitCanvasText } = app.gfx;
+
+  ctx.fillStyle = pal.text;
+  ctx.font = 'bold 15px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`💿 唱片与装扮（♪ ${snap.coins}）`, mx + 16, my + 22);
+
+  const tabs = [
+    { id: 'songs1', lbl: '曲1-6' },
+    { id: 'songs2', lbl: '曲7-12' },
+    { id: 'timbres', lbl: '乐器库' },
+    { id: 'looks', lbl: '画纸/箭肤' },
+  ];
+  const tw = (mw - 32 - 15) / 4;
+  tabs.forEach((tb, ti) => {
+    const tx = mx + 16 + ti * (tw + 5);
+    const on = app._albumTab === tb.id;
+    ctx.fillStyle = on ? pal.primaryBg : pal.surfaceAlt;
+    rrect(ctx, tx, my + 40, tw, 27, 9);
+    ctx.fill();
+    ctx.fillStyle = on ? pal.primaryFg : pal.subText;
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(tb.lbl, tx + tw * 0.5, my + 53.5);
+    app._addBtn(tx, my + 40, tw, 27, () => {
+      app._albumTab = tb.id;
+    });
+  });
+
+  const bodyTop = my + 75;
+  const bodyBottom = my + mh - 50;
+  const bodyH = Math.max(180, bodyBottom - bodyTop);
+
+  if (app._albumTab === 'timbres') {
+    const curT = snap.timbreOverride || 'auto';
+    const step = Math.min(46, Math.floor(bodyH / TIMBRE_CATALOG.length));
+    const rh = Math.max(32, step - 6);
+    TIMBRE_CATALOG.forEach((tb, idx) => {
+      const sy = bodyTop + idx * step;
+      const unlocked = app.engine.isTimbreUnlocked(tb.id);
+      const active = curT === tb.id;
+      ctx.fillStyle = active ? pal.activeBg : pal.surface;
+      rrect(ctx, mx + 16, sy, mw - 32, rh, 10);
+      ctx.fill();
+      if (active) {
+        ctx.strokeStyle = pal.activeBorder;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+      ctx.fillStyle = active ? pal.accent : pal.text;
+      ctx.font = 'bold 12px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(fitCanvasText(ctx, `${tb.icon} ${tb.name}`, mw - 120), mx + 26, sy + rh * 0.5);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = unlocked ? pal.accent : pal.warnFg;
+      ctx.font = 'bold 11px sans-serif';
+      ctx.fillText(active ? '使用中' : unlocked ? '装备' : `🔒 ♪${tb.coins}`, mx + mw - 26, sy + rh * 0.5);
+      app._addBtn(mx + 16, sy, mw - 32, rh, () => {
+        if (!unlocked) app.engine.unlockTimbre(tb.id);
+        else app.engine.selectTimbre(tb.id);
+      });
+    });
+  } else if (app._albumTab === 'looks') {
+    const subW = (mw - 38) * 0.5;
+    [
+      { id: 'themes', lbl: `🎨 画纸主题 (${THEME_ORDER.length})` },
+      { id: 'skins', lbl: `✦ 箭头皮肤 (${ARROW_SKIN_CATALOG.length})` },
+    ].forEach((st, i) => {
+      const sx = mx + 16 + i * (subW + 6);
+      const on = app._looksSubTab === st.id;
+      ctx.fillStyle = on ? pal.activeBg : pal.surface;
+      rrect(ctx, sx, bodyTop, subW, 25, 8);
+      ctx.fill();
+      ctx.fillStyle = on ? pal.accent : pal.muted;
+      ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(st.lbl, sx + subW * 0.5, bodyTop + 12.5);
+      app._addBtn(sx, bodyTop, subW, 25, () => {
+        app._looksSubTab = st.id;
+      });
+    });
+
+    const subTop = bodyTop + 32;
+    const subAvail = Math.max(160, bodyBottom - subTop);
+
+    if (app._looksSubTab === 'themes') {
+      const cw = (mw - 42) * 0.5;
+      const rows = Math.ceil(THEME_ORDER.length / 2);
+      const step = Math.min(68, Math.floor(subAvail / rows));
+      const ch = Math.max(46, step - 7);
+      THEME_ORDER.forEach((tid, idx) => {
+        const t = THEMES[tid];
+        if (!t) return;
+        const col = idx % 2;
+        const row = Math.floor(idx / 2);
+        const cx = mx + 16 + col * (cw + 10);
+        const cy = subTop + row * step;
+        const unlocked = app.engine.isThemeUnlocked(tid);
+        const active = snap.themeId === tid;
+        const cost = THEME_UNLOCK_COSTS[tid] || 0;
+        const ms = THEME_MILESTONE_LEVELS[tid];
+
+        ctx.fillStyle = active ? pal.activeBg : pal.surface;
+        rrect(ctx, cx, cy, cw, ch, 11);
+        ctx.fill();
+        if (active) {
+          ctx.strokeStyle = pal.activeBorder;
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+
+        ctx.beginPath();
+        ctx.arc(cx + 21, cy + ch * 0.5, 10, 0, Math.PI * 2);
+        ctx.fillStyle = t.bg;
+        ctx.fill();
+        ctx.strokeStyle = pal.divider;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(cx + 21, cy + ch * 0.5, 4, 0, Math.PI * 2);
+        ctx.fillStyle = t.blue;
+        ctx.fill();
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = active ? pal.accent : pal.text;
+        ctx.font = 'bold 12px sans-serif';
+        ctx.fillText(fitCanvasText(ctx, t.name, cw - 42), cx + 38, cy + ch * 0.34);
+        ctx.fillStyle = unlocked ? pal.accent : pal.warnFg;
+        ctx.font = '10px sans-serif';
+        const statusTxt = active ? '✓ 使用中' : unlocked ? '点击切换' : ms ? `♪${cost} 或 ${ms}关` : `🔒 ♪${cost}`;
+        ctx.fillText(fitCanvasText(ctx, statusTxt, cw - 42), cx + 38, cy + ch * 0.7);
+
+        app._addBtn(cx, cy, cw, ch, () => {
+          if (!unlocked) app.engine.unlockTheme(tid);
+          else app.engine.setTheme(tid);
+        });
+      });
+    } else {
+      const curSkin = snap.arrowSkin || 'classic';
+      const step = Math.min(54, Math.floor(subAvail / ARROW_SKIN_CATALOG.length));
+      const rh = Math.max(38, step - 6);
+      ARROW_SKIN_CATALOG.forEach((sk, idx) => {
+        const sy = subTop + idx * step;
+        const unlocked = app.engine.isSkinUnlocked(sk.id);
+        const active = curSkin === sk.id;
+        ctx.fillStyle = active ? pal.activeBg : pal.surface;
+        rrect(ctx, mx + 16, sy, mw - 32, rh, 10);
+        ctx.fill();
+        ctx.textAlign = 'left';
+        ctx.fillStyle = active ? pal.accent : pal.text;
+        ctx.font = 'bold 12px sans-serif';
+        ctx.fillText(`${sk.icon} ${sk.name}`, mx + 24, sy + rh * 0.34);
+        ctx.fillStyle = pal.muted;
+        ctx.font = '10px sans-serif';
+        ctx.fillText(fitCanvasText(ctx, sk.desc, mw - 122), mx + 24, sy + rh * 0.72);
+        ctx.textAlign = 'right';
+        ctx.fillStyle = unlocked ? pal.accent : pal.warnFg;
+        ctx.font = 'bold 11px sans-serif';
+        ctx.fillText(active ? '使用中' : unlocked ? '装备' : `🔒 ♪${sk.coins}`, mx + mw - 24, sy + rh * 0.5);
+        app._addBtn(mx + 16, sy, mw - 32, rh, () => {
+          if (!unlocked) app.engine.unlockSkin(sk.id);
+          else app.engine.selectSkin(sk.id);
+        });
+      });
+    }
+  } else {
+    // 唱片馆补回「自动随关切曲 (auto)」置顶选项！
+    const isAuto = snap.songMode === 'auto';
+    const autoH = 34;
+    ctx.fillStyle = isAuto ? pal.activeBg : pal.surface;
+    rrect(ctx, mx + 16, bodyTop, mw - 32, autoH, 10);
+    ctx.fill();
+    if (isAuto) {
+      ctx.strokeStyle = pal.activeBorder;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+    }
+    ctx.textAlign = 'left';
+    ctx.fillStyle = isAuto ? pal.accent : pal.text;
+    ctx.font = 'bold 12px sans-serif';
+    ctx.fillText(
+      fitCanvasText(ctx, `🔀 自动随关切曲（当前：${snap.songShortName}）`, mw - 104),
+      mx + 24,
+      bodyTop + autoH * 0.5
+    );
+    ctx.textAlign = 'right';
+    ctx.fillStyle = isAuto ? pal.accent : pal.muted;
+    ctx.font = 'bold 11px sans-serif';
+    ctx.fillText(isAuto ? '✓ 已启用' : '启用', mx + mw - 24, bodyTop + autoH * 0.5);
+    app._addBtn(mx + 16, bodyTop, mw - 32, autoH, () => {
+      app.engine.selectSong('auto');
+    });
+
+    const list = app._albumTab === 'songs1' ? SONGS.slice(0, 6) : SONGS.slice(6, 12);
+    const listTop = bodyTop + autoH + 7;
+    const step = Math.min(44, Math.floor((bodyBottom - listTop) / 6));
+    const rh = Math.max(30, step - 5);
+    list.forEach((song, idx) => {
+      const sy = listTop + idx * step;
+      const unlocked = app.engine.isSongUnlocked(song.id);
+      const active = !isAuto && snap.songId === song.id;
+      const rule = SONG_UNLOCK_RULES[song.id] || { stars: 0, coins: 60 };
+      ctx.fillStyle = active ? pal.activeBg : pal.surface;
+      rrect(ctx, mx + 16, sy, mw - 32, rh, 10);
+      ctx.fill();
+      if (active) {
+        ctx.strokeStyle = pal.activeBorder;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+      ctx.fillStyle = active ? pal.accent : pal.text;
+      ctx.font = 'bold 12px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(fitCanvasText(ctx, `${unlocked ? '💿' : '🔒'} ${song.name}`, mw - 126), mx + 24, sy + rh * 0.5);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = unlocked ? pal.accent : pal.warnFg;
+      ctx.font = 'bold 11px sans-serif';
+      ctx.fillText(
+        active ? '演奏中' : unlocked ? '选用' : `★${rule.stars}/♪${rule.coins}`,
+        mx + mw - 24,
+        sy + rh * 0.5
+      );
+      app._addBtn(mx + 16, sy, mw - 32, rh, () => {
+        if (!unlocked) {
+          const res = app.engine.unlockSong(song.id);
+          if (!res.ok) return;
+        }
+        if (app.engine.selectSong(song.id)) {
+          app.audio.playSongPreview(song);
+        }
+      });
+    });
+  }
+
+  ctx.fillStyle = pal.primaryBg;
+  rrect(ctx, mx + 20, my + mh - 44, mw - 40, 34, 11);
+  ctx.fill();
+  ctx.fillStyle = pal.primaryFg;
+  ctx.font = 'bold 13px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('完成返回', W * 0.5, my + mh - 27);
+  app._addBtn(mx + 20, my + mh - 44, mw - 40, 34, () => app._closeModal());
+}
+
+/** 7. 微信好友双榜弹窗 */
+function renderRankModal(app, ctx, W, mx, my, mw, mh, pal) {
+  const { rrect, fitCanvasText } = app.gfx;
+  const api = app.api;
+  const rd = app.modal.data || {};
+  const selfInfo = rd.self || app._getSelfRankPayload();
+
+  ctx.fillStyle = pal.text;
+  ctx.font = 'bold 15px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('🏆 微信好友清音榜', mx + 16, my + 22);
+
+  ctx.fillStyle = pal.activeBg;
+  rrect(ctx, mx + mw - 122, my + 10, 108, 25, 12);
+  ctx.fill();
+  ctx.fillStyle = pal.accent;
+  ctx.font = 'bold 11px sans-serif';
+  ctx.textAlign = 'center';
+  const badgeTxt =
+    app._rankTab === 'daily'
+      ? selfInfo.dailyMoves > 0
+        ? `我: ${selfInfo.dailyMoves}步`
+        : '今日未挑战'
+      : `我: ${selfInfo.cleared}关 · ★${selfInfo.stars}`;
+  ctx.fillText(fitCanvasText(ctx, badgeTxt, 98), mx + mw - 68, my + 22.5);
+
+  const rTabs = [
+    { id: 'campaign', lbl: '🏆 闯关总榜' },
+    { id: 'daily', lbl: '📅 今日同题榜' },
+  ];
+  const rtw = (mw - 38) * 0.5;
+  rTabs.forEach((rt, idx) => {
+    const tx = mx + 16 + idx * (rtw + 6);
+    const on = app._rankTab === rt.id;
+    ctx.fillStyle = on ? pal.primaryBg : pal.surfaceAlt;
+    rrect(ctx, tx, my + 42, rtw, 27, 9);
+    ctx.fill();
+    ctx.fillStyle = on ? pal.primaryFg : pal.subText;
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(rt.lbl, tx + rtw * 0.5, my + 55.5);
+    app._addBtn(tx, my + 42, rtw, 27, () => {
+      if (app._rankTab !== rt.id) {
+        app._rankTab = rt.id;
+        app._postShowFriendRank();
+      }
+    });
+  });
+
+  const boardX = mx + 10;
+  const boardY = my + 75;
+  const boardW = mw - 20;
+  const boardH = Math.max(120, mh - 130);
+
+  let drewShared = false;
+  const shared =
+    app._odc && app._odc.canvas
+      ? app._odc.canvas
+      : api && typeof api.getOpenDataContext === 'function'
+        ? api.getOpenDataContext()?.canvas
+        : null;
+  if (shared && shared.width > 0 && shared.height > 0) {
+    try {
+      ctx.drawImage(shared, boardX, boardY, boardW, boardH);
+      drewShared = true;
+    } catch {}
+  }
+  if (!drewShared) {
+    ctx.fillStyle = pal.surface;
+    rrect(ctx, boardX + 6, boardY + 10, boardW - 12, boardH - 20, 14);
+    ctx.fill();
+    ctx.fillStyle = pal.text;
+    ctx.font = 'bold 14px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      app._rankTab === 'daily'
+        ? selfInfo.dailyMoves > 0
+          ? `我今日成绩：${selfInfo.dailyMoves} 步 · ${selfInfo.dailyTime}秒`
+          : '今日每日挑战尚未通关'
+        : `我的战绩：已通 ${selfInfo.cleared} 关 · 累计 ★ ${selfInfo.stars}`,
+      W * 0.5,
+      boardY + boardH * 0.42
+    );
+    ctx.fillStyle = pal.muted;
+    ctx.font = '12px sans-serif';
+    ctx.fillText('转发邀请微信好友一起闯关同榜 PK！', W * 0.5, boardY + boardH * 0.58);
+  }
+
+  const btnY = my + mh - 46;
+  const gap = 8;
+  const rankBtns = [
+    {
+      lbl: app.social.rankSubscribed ? '✓ 提醒开' : '🔔 提醒',
+      bg: app.social.rankSubscribed ? pal.okBg : pal.warnBg,
+      fg: app.social.rankSubscribed ? pal.okFg : pal.warnFg,
+      fn: () => app._onRankRemindTap(),
+    },
+    rd.authDenied && api && typeof api.openSetting === 'function'
+      ? {
+          lbl: '🔑 授权',
+          bg: pal.activeBg,
+          fg: pal.accent,
+          fn: () => {
+            api.openSetting({
+              success: (res) => {
+                if (res && res.authSetting && res.authSetting['scope.WxFriendInteraction']) {
+                  if (app.modal && app.modal.type === 'rank') app.modal.data.authDenied = false;
+                  app._uploadCloudScore(() => app._postShowFriendRank());
+                }
+              },
+            });
+          },
+        }
+      : {
+          lbl: '📤 邀请',
+          bg: pal.activeBg,
+          fg: pal.accent,
+          fn: () => api && api.shareAppMessage && api.shareAppMessage(app._buildDynamicSharePayload(null)),
+        },
+    {
+      lbl: '关闭',
+      bg: pal.primaryBg,
+      fg: pal.primaryFg,
+      fn: () => app._closeFriendRank(),
+    },
+  ];
+  const rbW = (mw - 32 - gap * (rankBtns.length - 1)) / rankBtns.length;
+  rankBtns.forEach((rb, i) => {
+    const bx = mx + 16 + i * (rbW + gap);
+    ctx.fillStyle = rb.bg;
+    rrect(ctx, bx, btnY, rbW, 34, 11);
+    ctx.fill();
+    ctx.fillStyle = rb.fg;
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(rb.lbl, bx + rbW * 0.5, btnY + 17);
+    app._addBtn(bx, btnY, rbW, 34, rb.fn);
+  });
+}
+
+/** 8. 偏好设置弹窗 */
+function renderSettingsModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
+  const { rrect, fitCanvasText } = app.gfx;
+  const st = snap.settings || {};
+  const compact = mh < 420;
+
+  ctx.fillStyle = pal.text;
+  ctx.font = 'bold 16px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('⚙ 偏好设置', mx + 18, my + 24);
+
+  const volPct = Math.round((st.volume ?? 0.9) * 100);
+  const volY = my + 48;
+  const volH = compact ? 44 : 50;
+  ctx.fillStyle = pal.surface;
+  rrect(ctx, mx + 16, volY, mw - 32, volH, 11);
+  ctx.fill();
+  ctx.fillStyle = pal.text;
+  ctx.font = 'bold 12px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText(`🔊 乐音音量 (${volPct}%)`, mx + 24, volY + volH * 0.5);
+  [0, 50, 90].forEach((v, idx) => {
+    const bx = mx + mw - 142 + idx * 41;
+    const on = Math.abs(volPct - v) <= 15;
+    ctx.fillStyle = on ? pal.primaryBg : pal.surfaceAlt;
+    rrect(ctx, bx, volY + (volH - 26) * 0.5, 36, 26, 8);
+    ctx.fill();
+    ctx.fillStyle = on ? '#FFFFFF' : pal.subText;
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(v === 0 ? '静' : `${v}%`, bx + 18, volY + volH * 0.5);
+    app._addBtn(bx, volY + (volH - 26) * 0.5, 36, 26, () => app.engine.setVolume(v / 100));
+  });
+
+  const toggles = [
+    {
+      title: '✋ 方向拨弦手势',
+      sub: '顺着箭头指向滑屏即可拨弦连扫飞出',
+      on: st.strumEnabled !== false,
+      fn: () => app.engine.setStrumEnabled(st.strumEnabled === false),
+    },
+    {
+      title: '📳 触感震动反馈',
+      sub: '放飞、解锁与撞击时给予轻震反馈',
+      on: st.hapticEnabled !== false,
+      fn: () => app.engine.setHapticEnabled(st.hapticEnabled === false),
+    },
+    {
+      title: '👁 色弱友好纹理',
+      sub: '为机关叠加独特几何边框与线型纹理',
+      on: Boolean(st.colorblindMode),
+      fn: () => app.engine.setColorblindMode(!st.colorblindMode),
+    },
+    {
+      title: '🔓 解锁全部模式入口',
+      sub: '跳过新手渐进解锁，立即开放全部玩法',
+      on: Boolean(st.unlockAllModes),
+      fn: () => app.engine.setUnlockAllModes(!st.unlockAllModes),
+    },
+  ];
+
+  const togTop = volY + volH + 7;
+  const togAvail = Math.max(170, my + mh - 96 - togTop);
+  const togStep = Math.min(54, Math.floor(togAvail / toggles.length));
+  const togH = Math.max(38, togStep - 6);
+
+  toggles.forEach((tg, i) => {
+    const ty = togTop + i * togStep;
+    ctx.fillStyle = pal.surface;
+    rrect(ctx, mx + 16, ty, mw - 32, togH, 11);
+    ctx.fill();
+    ctx.textAlign = 'left';
+    ctx.fillStyle = pal.text;
+    ctx.font = 'bold 12px sans-serif';
+    ctx.fillText(tg.title, mx + 24, ty + togH * 0.35);
+    ctx.fillStyle = pal.muted;
+    ctx.font = '10px sans-serif';
+    ctx.fillText(fitCanvasText(ctx, tg.sub, mw - 110), mx + 24, ty + togH * 0.72);
+
+    const swX = mx + mw - 66;
+    const swY = ty + (togH - 22) * 0.5;
+    ctx.fillStyle = tg.on ? pal.primaryBg : pal.divider;
+    rrect(ctx, swX, swY, 42, 22, 11);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(tg.on ? swX + 31 : swX + 11, swY + 11, 8.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+    app._addBtn(mx + 16, ty, mw - 32, togH, tg.fn);
+  });
+
+  const lookY = my + mh - 88;
+  ctx.fillStyle = pal.activeBg;
+  rrect(ctx, mx + 16, lookY, mw - 32, 34, 10);
+  ctx.fill();
+  ctx.fillStyle = pal.accent;
+  ctx.font = 'bold 12px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(`🎨 画纸主题与箭头皮肤（当前：${snap.themeName}） ›`, W * 0.5, lookY + 17);
+  app._addBtn(mx + 16, lookY, mw - 32, 34, () => {
+    app._looksSubTab = 'themes';
+    app._openAlbumModal('looks');
+  });
+
+  ctx.fillStyle = pal.primaryBg;
+  rrect(ctx, mx + 20, my + mh - 44, mw - 40, 34, 11);
+  ctx.fill();
+  ctx.fillStyle = pal.primaryFg;
+  ctx.font = 'bold 13px sans-serif';
+  ctx.fillText('保存并返回', W * 0.5, my + mh - 27);
+  app._addBtn(mx + 20, my + mh - 44, mw - 40, 34, () => app._closeModal());
+}
+
+/** 9. 首次机关说明弹窗 */
+function renderMechanicIntroModal(app, ctx, W, mx, my, mw, mh, pal) {
+  const { rrect, fitCanvasText, cleanCanvasText } = app.gfx;
+  const card = app.modal.data || {};
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '32px sans-serif';
+  ctx.fillText(cleanCanvasText(card.icon || '🧩'), W * 0.5, my + 38);
+
+  ctx.fillStyle = pal.text;
+  ctx.font = 'bold 17px sans-serif';
+  ctx.fillText(fitCanvasText(ctx, card.title || '新机关说明', mw - 32), W * 0.5, my + 76);
+
+  const sumLines = wrapCanvasLines(ctx, cleanCanvasText, card.summary, mw - 44, '12px sans-serif', 4);
+  ctx.fillStyle = pal.subText;
+  sumLines.forEach((ln, i) => {
+    ctx.fillText(ln, W * 0.5, my + 110 + i * 19);
+  });
+
+  if (card.tip) {
+    const tipY = Math.min(my + 190, my + mh - 102);
+    ctx.fillStyle = pal.activeBg;
+    rrect(ctx, mx + 18, tipY, mw - 36, 38, 10);
+    ctx.fill();
+    ctx.fillStyle = pal.accent;
+    const tipLines = wrapCanvasLines(ctx, cleanCanvasText, `💡 ${card.tip}`, mw - 52, '11px sans-serif', 2);
+    tipLines.forEach((ln, i) => {
+      ctx.fillText(ln, W * 0.5, tipY + (tipLines.length === 1 ? 19 : 12 + i * 14));
+    });
+  }
+
+  ctx.fillStyle = pal.primaryBg;
+  rrect(ctx, mx + 22, my + mh - 50, mw - 44, 36, 11);
+  ctx.fill();
+  ctx.fillStyle = pal.primaryFg;
+  ctx.font = 'bold 14px sans-serif';
+  ctx.fillText('知道了，开始挑战！', W * 0.5, my + mh - 32);
+  app._addBtn(mx + 22, my + mh - 50, mw - 44, 36, () => app._closeModal());
+}
+
+/** 10. 音符币兑换确认弹窗 */
+function renderConfirmBuyModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
+  const { rrect, fitCanvasText, cleanCanvasText } = app.gfx;
+  const d = app.modal.data || {};
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '30px sans-serif';
+  ctx.fillText(cleanCanvasText(d.icon || '💡'), W * 0.5, my + 38);
+  ctx.fillStyle = pal.text;
+  ctx.font = 'bold 16px sans-serif';
+  ctx.fillText(d.title || '音符币兑换', W * 0.5, my + 74);
+  ctx.fillStyle = pal.muted;
+  ctx.font = '12px sans-serif';
+  ctx.fillText(fitCanvasText(ctx, d.desc || '', mw - 32), W * 0.5, my + 108);
+  ctx.fillStyle = pal.warnFg;
+  ctx.font = 'bold 12px sans-serif';
+  ctx.fillText(`当前余额：♪ ${snap.coins} 音符币`, W * 0.5, my + 136);
+
+  const half = (mw - 50) * 0.5;
+  ctx.fillStyle = pal.surfaceAlt;
+  rrect(ctx, mx + 20, my + mh - 54, half, 38, 11);
+  ctx.fill();
+  ctx.fillStyle = pal.subText;
+  ctx.font = 'bold 13px sans-serif';
+  ctx.fillText('暂不需要', mx + 20 + half * 0.5, my + mh - 35);
+  app._addBtn(mx + 20, my + mh - 54, half, 38, () => app._closeModal());
+
+  ctx.fillStyle = pal.primaryBg;
+  rrect(ctx, mx + 30 + half, my + mh - 54, half, 38, 11);
+  ctx.fill();
+  ctx.fillStyle = pal.primaryFg;
+  ctx.fillText(`♪ ${d.cost} 确认兑换`, mx + 30 + half * 1.5, my + mh - 35);
+  app._addBtn(mx + 30 + half, my + mh - 54, half, 38, () => {
+    const kind = d.kind;
+    app._closeModal();
+    if (kind === 'hints') {
+      if (app.engine.buyHintsWithCoins(3)) app.engine.triggerHint();
+    } else if (kind === 'reverse') {
+      if (app.engine.buyReverseWithCoins(1)) app.engine.toggleReverseMode();
+    } else if (kind === 'undo') {
+      if (app.engine.buyUndoWithCoins(1)) app.engine.undo();
+    }
+  });
+}

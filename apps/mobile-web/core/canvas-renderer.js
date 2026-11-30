@@ -397,6 +397,8 @@ export class BoardRenderer {
     this.shakeAmp = 0;
     this.colorblindMode = false;
     this.arrowSkin = ARROW_SKINS.classic;
+    this._backdropCache = { canvas: null, key: '' };
+    this._sightlineCache = { key: '', items: [] };
   }
 
   setColorblindMode(enabled) {
@@ -542,33 +544,11 @@ export class BoardRenderer {
     ctx.fillStyle = theme.bg;
     ctx.fillRect(0, 0, this.cssWidth, this.cssHeight);
 
-    // 音律狂想 / 和声 / 音律乐章节拍脉动光晕
+    // 音律狂想 / 和声 / 音律乐章：轻量 4 边线性渐变脉动光晕（替代全屏 createRadialGradient，低端机 60fps 丝滑！）
     const beatPulse = state.isConcert ? Math.max(0, 1 - (state.beatPhase || 0) * 2.8) : 0;
-    if (state.musicTier >= 2 || beatPulse > 0.05) {
-      const baseAlpha =
-        state.musicTier >= 3
-          ? 0.09 + Math.sin(nowSec * 5.2) * 0.025
-          : state.musicTier >= 2
-            ? 0.055 + Math.sin(nowSec * 4.5) * 0.02
-            : beatPulse * 0.06;
-      const grad = ctx.createRadialGradient(
-        this.cssWidth * 0.5,
-        this.cssHeight * 0.44,
-        this.cssWidth * 0.04,
-        this.cssWidth * 0.5,
-        this.cssHeight * 0.44,
-        this.cssWidth * 0.66
-      );
-      const glowRgba =
-        state.musicTier >= 3
-          ? `rgba(245, 158, 11, ${baseAlpha})`
-          : state.isConcert
-            ? `rgba(236, 72, 153, ${baseAlpha})`
-            : `rgba(59, 130, 246, ${baseAlpha})`;
-      grad.addColorStop(0, glowRgba);
-      grad.addColorStop(1, 'rgba(59, 130, 246, 0)');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, this.cssWidth, this.cssHeight);
+    const hitPulse = Math.max(0, Math.min(1, state.musicPulse || 0));
+    if (state.musicTier >= 2 || beatPulse > 0.05 || hitPulse > 0.12) {
+      this._drawEdgePulseVignette(ctx, state, nowSec, beatPulse, hitPulse);
     }
 
     // 音律乐章真节奏落点环（视觉化显示 PERFECT / GOOD 踩拍时机！）
@@ -617,10 +597,11 @@ export class BoardRenderer {
     }
 
     const activeArrows = state.arrows.filter((a) => a.state !== 'gone');
+    const denseBoard = activeArrows.length > 35;
 
     // 1. 智能分色射线预览 & 提示引导线
     if (state.showSightlines) {
-      this._drawAllSightlines(ctx, activeArrows, state.width, state.height, theme);
+      this._drawAllSightlines(ctx, activeArrows, state.width, state.height, theme, state.boardRevision || 0);
     }
     if (state.hintArrowId != null) {
       const hintArrow = activeArrows.find((a) => a.id === state.hintArrowId && a.state === 'idle');
@@ -646,7 +627,12 @@ export class BoardRenderer {
     });
 
     for (const arrow of drawOrder) {
-      this._drawArrow(ctx, arrow, state, nowSec, theme);
+      this._drawArrow(ctx, arrow, state, nowSec, theme, denseBoard);
+    }
+
+    // 3.5 新手前 2 关呼吸光环 / 拨弦流光引导
+    if (state.status === 'playing' && state.onboardingGuide && state.onboardingGuide.arrowId != null) {
+      this._drawOnboardingGuide(ctx, state.onboardingGuide, activeArrows, nowSec, theme);
     }
 
     // 4. 拨弦扫箭发光丝带
@@ -715,22 +701,91 @@ export class BoardRenderer {
     ctx.restore();
   }
 
-  _drawSilhouetteBackdrop(ctx, maskGrid, width, height, theme) {
+  _drawEdgePulseVignette(ctx, state, nowSec, beatPulse, hitPulse) {
+    const isFever = state.musicTier >= 3;
+    const isHarmony = state.musicTier >= 2;
+    let rgb = '59, 130, 246';
+    let alpha = 0;
+
+    if (isFever) {
+      rgb = '245, 158, 11';
+      alpha = 0.14 + Math.sin(nowSec * 5.2) * 0.04 + hitPulse * 0.08;
+    } else if (state.isConcert && beatPulse > 0.05) {
+      rgb = '236, 72, 153';
+      alpha = beatPulse * 0.14 + (isHarmony ? 0.05 : 0);
+    } else if (isHarmony) {
+      rgb = '59, 130, 246';
+      alpha = 0.09 + Math.sin(nowSec * 4.5) * 0.03 + hitPulse * 0.05;
+    } else {
+      rgb = state.isConcert ? '236, 72, 153' : '59, 130, 246';
+      alpha = hitPulse * 0.09;
+    }
+
+    alpha = Math.max(0, Math.min(0.28, alpha));
+    if (alpha <= 0.01) return;
+
+    const w = this.cssWidth;
+    const h = this.cssHeight;
+    const edge = Math.max(18, Math.min(34, Math.min(w, h) * 0.08));
+    const c0 = `rgba(${rgb}, ${alpha.toFixed(3)})`;
+    const c1 = `rgba(${rgb}, 0)`;
+
+    ctx.save();
+    const gTop = ctx.createLinearGradient(0, 0, 0, edge);
+    gTop.addColorStop(0, c0);
+    gTop.addColorStop(1, c1);
+    ctx.fillStyle = gTop;
+    ctx.fillRect(0, 0, w, edge);
+
+    const gBot = ctx.createLinearGradient(0, h, 0, h - edge);
+    gBot.addColorStop(0, c0);
+    gBot.addColorStop(1, c1);
+    ctx.fillStyle = gBot;
+    ctx.fillRect(0, h - edge, w, edge);
+
+    const gLeft = ctx.createLinearGradient(0, 0, edge, 0);
+    gLeft.addColorStop(0, c0);
+    gLeft.addColorStop(1, c1);
+    ctx.fillStyle = gLeft;
+    ctx.fillRect(0, 0, edge, h);
+
+    const gRight = ctx.createLinearGradient(w, 0, w - edge, 0);
+    gRight.addColorStop(0, c0);
+    gRight.addColorStop(1, c1);
+    ctx.fillStyle = gRight;
+    ctx.fillRect(w - edge, 0, edge, h);
+    ctx.restore();
+  }
+
+  _createOffscreenCanvas() {
+    try {
+      if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+        return document.createElement('canvas');
+      }
+      if (typeof wx !== 'undefined' && typeof wx.createCanvas === 'function') {
+        return wx.createCanvas();
+      }
+    } catch {}
+    return null;
+  }
+
+  _paintSilhouetteBackdropDirect(ctx, maskGrid, width, height, theme) {
     const cs = this.cellSize;
     const pad = cs * 0.08;
     const cellW = cs + pad * 2;
     const rad = Math.min(6, cs * 0.24);
-
-    // 柔和剪影底衬块（纯 moveTo + arcTo 实现，100% 兼容旧版 Chromium / 微信小游戏开发者工具！）
     const r = Math.max(0, Math.min(rad, cellW * 0.5));
+
+    // 单 Path 合批绘制全部柔光剪影底衬块（纯 moveTo + arcTo 实现，兼容旧版 Chromium / 微信小游戏开发者工具，且消除邻格叠色缝隙！）
     ctx.save();
     ctx.fillStyle = theme.maskTint || 'rgba(59, 130, 246, 0.035)';
+    ctx.beginPath();
     for (let y = 0; y < height; y++) {
+      const rowOff = y * width;
+      const ry = this.originY + y * cs - pad;
       for (let x = 0; x < width; x++) {
-        if (!maskGrid[y * width + x]) continue;
+        if (!maskGrid[rowOff + x]) continue;
         const rx = this.originX + x * cs - pad;
-        const ry = this.originY + y * cs - pad;
-        ctx.beginPath();
         if (r > 0.5) {
           ctx.moveTo(rx + r, ry);
           ctx.arcTo(rx + cellW, ry, rx + cellW, ry + cellW, r);
@@ -741,23 +796,155 @@ export class BoardRenderer {
         } else {
           ctx.rect(rx, ry, cellW, cellW);
         }
-        ctx.fill();
+      }
+    }
+    ctx.fill();
+
+    // 单 Path 合批绘制全部精致网格微点（300+ draw calls 降为 1 次 fill！）
+    ctx.fillStyle = theme.dot;
+    const dotR = Math.max(0.95, Math.min(1.45, cs * 0.055));
+    ctx.beginPath();
+    for (let y = 0; y < height; y++) {
+      const rowOff = y * width;
+      const py = this.originY + (y + 0.5) * cs;
+      for (let x = 0; x < width; x++) {
+        if (!maskGrid[rowOff + x]) continue;
+        const px = this.originX + (x + 0.5) * cs;
+        ctx.moveTo(px + dotR, py);
+        ctx.arc(px, py, dotR, 0, Math.PI * 2);
+      }
+    }
+    ctx.fill();
+    ctx.restore();
+  }
+
+  _drawSilhouetteBackdrop(ctx, maskGrid, width, height, theme) {
+    const isSteadyCamera =
+      Math.abs(this.zoom - 1) < 1e-4 &&
+      Math.abs(this.panX) < 0.5 &&
+      Math.abs(this.panY) < 0.5;
+
+    if (isSteadyCamera && typeof ctx.drawImage === 'function') {
+      if (!maskGrid._cacheId) {
+        this._maskSeq = (this._maskSeq || 0) + 1;
+        maskGrid._cacheId = this._maskSeq;
+      }
+      const cacheKey = `${maskGrid._cacheId}:${width}x${height}:${theme.id}:${this.cssWidth}x${this.cssHeight}:${this.dpr}:${Math.round(this.originX * 10)}:${Math.round(this.originY * 10)}:${Math.round(this.cellSize * 10)}`;
+      if (this._backdropCache.key !== cacheKey) {
+        const off = this._backdropCache.canvas || this._createOffscreenCanvas();
+        if (off) {
+          const bw = Math.max(1, Math.floor(this.cssWidth * this.dpr));
+          const bh = Math.max(1, Math.floor(this.cssHeight * this.dpr));
+          if (off.width !== bw) off.width = bw;
+          if (off.height !== bh) off.height = bh;
+          const offCtx = off.getContext ? off.getContext('2d') : null;
+          if (offCtx) {
+            offCtx.save();
+            offCtx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+            offCtx.clearRect(0, 0, this.cssWidth, this.cssHeight);
+            this._paintSilhouetteBackdropDirect(offCtx, maskGrid, width, height, theme);
+            offCtx.restore();
+            this._backdropCache.canvas = off;
+            this._backdropCache.key = cacheKey;
+          }
+        }
+      }
+      if (this._backdropCache.canvas && this._backdropCache.key === cacheKey) {
+        try {
+          ctx.drawImage(this._backdropCache.canvas, 0, 0, this.cssWidth, this.cssHeight);
+          return;
+        } catch {}
       }
     }
 
-    // 精致网格微点
-    ctx.fillStyle = theme.dot;
-    const dotR = Math.max(0.95, Math.min(1.45, cs * 0.055));
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
-        if (!maskGrid[y * width + x]) continue;
-        const [px, py] = this.gridToScreen(x, y);
-        ctx.beginPath();
-        ctx.arc(px, py, dotR, 0, Math.PI * 2);
-        ctx.fill();
-      }
+    this._paintSilhouetteBackdropDirect(ctx, maskGrid, width, height, theme);
+  }
+
+  _drawOnboardingGuide(ctx, guide, activeArrows, nowSec, theme) {
+    const arrow = activeArrows.find((a) => a.id === guide.arrowId && a.state === 'idle');
+    if (!arrow) return;
+
+    const [hx, hy] = getHead(arrow);
+    const [dx, dy] = getDirection(arrow);
+
+    if (guide.kind === 'tap') {
+      const [sx, sy] = this.gridToScreen(hx + dx * 0.08, hy + dy * 0.08);
+      const pulse = 0.5 + 0.5 * Math.sin(nowSec * 4.6);
+      const rippleT = (nowSec * 0.95) % 1;
+      const baseR = Math.max(10, this.cellSize * 0.52);
+
+      ctx.save();
+      // 外层扩散呼吸涟漪
+      ctx.beginPath();
+      ctx.arc(sx, sy, baseR * (0.9 + rippleT * 0.95), 0, Math.PI * 2);
+      ctx.strokeStyle = theme.isDark ? '#34D399' : '#10B981';
+      ctx.globalAlpha = (1 - rippleT) * 0.65;
+      ctx.lineWidth = Math.max(1.8, this.cellSize * 0.08);
+      ctx.stroke();
+
+      // 内层柔光呼吸双环
+      ctx.beginPath();
+      ctx.arc(sx, sy, baseR * (0.72 + pulse * 0.14), 0, Math.PI * 2);
+      ctx.fillStyle = theme.isDark ? 'rgba(52, 211, 153, 0.16)' : 'rgba(16, 185, 129, 0.14)';
+      ctx.globalAlpha = 0.9;
+      ctx.fill();
+      ctx.lineWidth = Math.max(2.2, this.cellSize * 0.095);
+      ctx.strokeStyle = theme.isDark ? '#6EE7B7' : '#059669';
+      ctx.stroke();
+      ctx.restore();
+      return;
     }
-    ctx.restore();
+
+    if (guide.kind === 'strum') {
+      const L = arrow.cells.length - 1;
+      const trackPts = sliceArrowTrack(arrow.cells, dx, dy, 0, L + 0.65);
+      const loopT = (nowSec % 1.2) / 1.2;
+      const glideS = loopT * (L + 0.65);
+      const tailS = Math.max(0, glideS - 0.9);
+      const [gx, gy] = sampleArrowTrack(arrow.cells, dx, dy, glideS);
+      const [sx, sy] = this.gridToScreen(gx, gy);
+      const cyan = theme.isDark ? '#38BDF8' : '#0EA5E9';
+
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      // 半透明青色虚线滑行轨迹
+      ctx.strokeStyle = cyan;
+      ctx.globalAlpha = 0.45;
+      ctx.lineWidth = Math.max(2.4, this.cellSize * 0.13);
+      ctx.setLineDash([this.cellSize * 0.24, this.cellSize * 0.18]);
+      ctx.lineDashOffset = -nowSec * this.cellSize * 2.4;
+      this._traceRoundedScreenPath(ctx, trackPts, false);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // 沿箭头方向 1.2s 循环滑行的流光尾迹 + 滑动光点
+      const tailPts = sliceArrowTrack(arrow.cells, dx, dy, tailS, glideS);
+      if (tailPts.length >= 2) {
+        ctx.strokeStyle = cyan;
+        ctx.globalAlpha = 0.78;
+        ctx.lineWidth = Math.max(3.6, this.cellSize * 0.2);
+        this._traceRoundedScreenPath(ctx, tailPts, false);
+        ctx.stroke();
+      }
+
+      const dotR = Math.max(4.5, this.cellSize * 0.22);
+      ctx.globalAlpha = 0.28;
+      ctx.fillStyle = cyan;
+      ctx.beginPath();
+      ctx.arc(sx, sy, dotR * 1.9, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.globalAlpha = 0.96;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.strokeStyle = cyan;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(sx, sy, dotR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   _drawStrumTrail(ctx, trail, theme) {
@@ -780,51 +967,110 @@ export class BoardRenderer {
     ctx.restore();
   }
 
-  _drawAllSightlines(ctx, arrows, width, height, theme) {
-    const idleArrows = arrows.filter((a) => a.state === 'idle' || a.state === 'bouncing');
-    const occ = buildOccupancyGrid(idleArrows, width, height);
-    const activeMap = new Map(idleArrows.map((a) => [a.id, a]));
+  _drawAllSightlines(ctx, arrows, width, height, theme, boardRevision = 0) {
+    let idleCount = 0;
+    let bounceCount = 0;
+    let iceSum = 0;
+    let unlockSum = 0;
+    let idHash = 0;
+    for (let i = 0; i < arrows.length; i++) {
+      const a = arrows[i];
+      if (a.state === 'idle' || a.state === 'bouncing') {
+        if (a.state === 'idle') idleCount++;
+        else bounceCount++;
+        iceSum += a.iceCount || 0;
+        if (a.keyUnlocked) unlockSum++;
+        idHash = ((idHash * 31) + (a.id + 1)) | 0;
+      }
+    }
+
+    const cacheKey = `${boardRevision}:${width}x${height}:${idleCount}:${bounceCount}:${iceSum}:${unlockSum}:${idHash}`;
+    if (this._sightlineCache.key !== cacheKey) {
+      const activeIdle = arrows.filter((a) => a.state === 'idle' || a.state === 'bouncing');
+      const occ = buildOccupancyGrid(activeIdle, width, height);
+      const activeMap = new Map(activeIdle.map((a) => [a.id, a]));
+      const items = [];
+
+      for (const a of activeIdle) {
+        if (a.state !== 'idle') continue;
+        const [hx, hy] = getHead(a);
+        const [dx, dy] = getDirection(a);
+        const check = checkArrowEscape(a, activeMap, occ, width, height);
+        if (check.ok) {
+          const ray = getRayCells(a, width, height);
+          items.push({
+            ok: true,
+            sxG: hx + dx * 0.4,
+            syG: hy + dy * 0.4,
+            exG: hx + dx * (ray.length + 0.9),
+            eyG: hy + dy * (ray.length + 0.9),
+          });
+        } else {
+          const blocker = findFirstBlocker(a, occ, width, height);
+          if (blocker.blocked && blocker.hitCell) {
+            const stopDist = Math.max(0.42, blocker.gap + 0.72);
+            items.push({
+              ok: false,
+              sxG: hx + dx * 0.4,
+              syG: hy + dy * 0.4,
+              exG: hx + dx * stopDist,
+              eyG: hy + dy * stopDist,
+            });
+          }
+        }
+      }
+      this._sightlineCache = { key: cacheKey, items };
+    }
+
+    const items = this._sightlineCache.items;
+    if (items.length === 0) return;
 
     ctx.save();
     ctx.lineCap = 'round';
     ctx.setLineDash([this.cellSize * 0.16, this.cellSize * 0.16]);
 
-    for (const a of idleArrows) {
-      if (a.state !== 'idle') continue;
-      const [hx, hy] = getHead(a);
-      const [dx, dy] = getDirection(a);
-      const check = checkArrowEscape(a, activeMap, occ, width, height);
-      const blocker = findFirstBlocker(a, occ, width, height);
-
-      const [sx, sy] = this.gridToScreen(hx + dx * 0.4, hy + dy * 0.4);
-      if (check.ok) {
-        const ray = getRayCells(a, width, height);
-        const [ex, ey] = this.gridToScreen(hx + dx * (ray.length + 0.9), hy + dy * (ray.length + 0.9));
-        ctx.strokeStyle = theme.isDark ? 'rgba(52, 211, 153, 0.48)' : 'rgba(16, 185, 129, 0.42)';
-        ctx.lineWidth = Math.max(1.4, this.cellSize * 0.075);
-        ctx.beginPath();
-        ctx.moveTo(sx, sy);
-        ctx.lineTo(ex, ey);
-        ctx.stroke();
-      } else if (blocker.blocked && blocker.hitCell) {
-        const stopDist = Math.max(0.42, blocker.gap + 0.72);
-        const [ex, ey] = this.gridToScreen(hx + dx * stopDist, hy + dy * stopDist);
-        ctx.strokeStyle = theme.isDark ? 'rgba(148, 163, 184, 0.24)' : 'rgba(100, 116, 139, 0.22)';
-        ctx.lineWidth = Math.max(1, this.cellSize * 0.048);
-        ctx.beginPath();
-        ctx.moveTo(sx, sy);
-        ctx.lineTo(ex, ey);
-        ctx.stroke();
-
-        ctx.save();
-        ctx.setLineDash([]);
-        ctx.fillStyle = theme.isDark ? 'rgba(248, 113, 113, 0.55)' : 'rgba(239, 68, 68, 0.42)';
-        ctx.beginPath();
-        ctx.arc(ex, ey, Math.max(2, this.cellSize * 0.095), 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      }
+    // 合批绘制全部可飞绿线（1 次 stroke）
+    ctx.strokeStyle = theme.isDark ? 'rgba(52, 211, 153, 0.48)' : 'rgba(16, 185, 129, 0.42)';
+    ctx.lineWidth = Math.max(1.4, this.cellSize * 0.075);
+    ctx.beginPath();
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (!it.ok) continue;
+      const [sx, sy] = this.gridToScreen(it.sxG, it.syG);
+      const [ex, ey] = this.gridToScreen(it.exG, it.eyG);
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(ex, ey);
     }
+    ctx.stroke();
+
+    // 合批绘制全部受阻灰线（1 次 stroke）
+    ctx.strokeStyle = theme.isDark ? 'rgba(148, 163, 184, 0.24)' : 'rgba(100, 116, 139, 0.22)';
+    ctx.lineWidth = Math.max(1, this.cellSize * 0.048);
+    ctx.beginPath();
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (it.ok) continue;
+      const [sx, sy] = this.gridToScreen(it.sxG, it.syG);
+      const [ex, ey] = this.gridToScreen(it.exG, it.eyG);
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(ex, ey);
+    }
+    ctx.stroke();
+
+    // 合批绘制全部受阻红点（1 次 fill）
+    const stopR = Math.max(2, this.cellSize * 0.095);
+    ctx.setLineDash([]);
+    ctx.fillStyle = theme.isDark ? 'rgba(248, 113, 113, 0.55)' : 'rgba(239, 68, 68, 0.42)';
+    ctx.beginPath();
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (it.ok) continue;
+      const [ex, ey] = this.gridToScreen(it.exG, it.eyG);
+      ctx.moveTo(ex + stopR, ey);
+      ctx.arc(ex, ey, stopR, 0, Math.PI * 2);
+    }
+    ctx.fill();
+
     ctx.restore();
   }
 
@@ -890,6 +1136,12 @@ export class BoardRenderer {
       arrow.id === state.hoveredId ||
       (arrow.kind === 'twin' && arrow.pairId === state.hoveredId);
     const isHint = arrow.id === state.hintArrowId;
+    const isFeverGuide =
+      state.status === 'playing' &&
+      arrow.state === 'idle' &&
+      state.feverGuideId != null &&
+      arrow.id === state.feverGuideId &&
+      (state.feverGuideTimer || 0) > 0;
     const isReverseMode = state.toolMode === 'reverse';
 
     // 3 阶雅致墨色浓淡层次，让相邻折线与嵌套螺旋极易分辨、赏心悦目
@@ -959,12 +1211,17 @@ export class BoardRenderer {
         glowBlur = 7;
         widthMul = Math.max(widthMul, 1.16);
       }
+    } else if (isFeverGuide) {
+      const fade = Math.min(1, (state.feverGuideTimer || 0) / 0.25);
+      glowColor = `rgba(245, 158, 11, ${(0.55 * fade).toFixed(3)})`;
+      glowBlur = (8 + Math.sin(nowSec * 9) * 2.5) * fade;
+      widthMul = Math.max(widthMul, 1 + 0.16 * fade);
     }
 
     return { color, glowColor, glowBlur, widthMul, isHovered, isReverseMode };
   }
 
-  _drawArrow(ctx, arrow, state, nowSec, theme) {
+  _drawArrow(ctx, arrow, state, nowSec, theme, denseBoard = false) {
     const cells = arrow.cells;
     const L = cells.length - 1;
     const [dx, dy] = getDirection(arrow);
@@ -990,24 +1247,56 @@ export class BoardRenderer {
 
     const tipInset = 0.18;
     const lineEnd = Math.max(u + 0.05, u + L - tipInset);
-    const pts = sliceArrowTrack(cells, dx, dy, u, lineEnd);
-    const [headGx, headGy] = sampleArrowTrack(cells, dx, dy, u + L);
+    let pts;
+    let alreadySimplified = false;
+    if (u === 0) {
+      const headKey = `${cells[0][0]},${cells[0][1]}:${cells[L][0]},${cells[L][1]}:${cells.length}`;
+      if (!arrow._simplifiedGrid || arrow._simplifiedHeadKey !== headKey) {
+        arrow._simplifiedGrid = simplifyCollinear(sliceArrowTrack(cells, dx, dy, 0, lineEnd));
+        arrow._simplifiedHeadKey = headKey;
+      }
+      pts = arrow._simplifiedGrid;
+      alreadySimplified = true;
+    } else {
+      pts = sliceArrowTrack(cells, dx, dy, u, lineEnd);
+    }
+    const [headGx, headGy] = u === 0 ? cells[L] : sampleArrowTrack(cells, dx, dy, u + L);
 
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    // 飞出弦光尾迹（装备自定义箭头皮肤时呈现专属弦光尾色！）
+    // 飞出弦光尾迹 + 方向速度流光丝（装备自定义箭头皮肤时呈现专属弦光尾色！）
     const skin = this.arrowSkin || ARROW_SKINS.classic;
     if (arrow.state === 'exiting' && u > 0.25) {
       const trailStart = Math.max(0, u - 2.8);
       const trailPts = sliceArrowTrack(cells, dx, dy, trailStart, u + 0.2);
+      const trailColor = arrow.exitTrailColor || skin.trail || color;
       ctx.save();
-      ctx.strokeStyle = arrow.exitTrailColor || skin.trail || color;
+      ctx.strokeStyle = trailColor;
       ctx.globalAlpha = alpha * 0.36;
       ctx.lineWidth = strokeW * 1.9;
-      this._traceRoundedScreenPath(ctx, trailPts);
+      this._traceRoundedScreenPath(ctx, trailPts, false);
+      ctx.stroke();
+
+      // 方向速度流光细丝（双侧平行高亮流线，零 shadowBlur 高帧率）
+      const streakStart = Math.max(0, u + L - 2.2);
+      const streakEnd = u + L - 0.3;
+      const [stx0, sty0] = sampleArrowTrack(cells, dx, dy, streakStart);
+      const [stx1, sty1] = sampleArrowTrack(cells, dx, dy, streakEnd);
+      const [s0x, s0y] = this.gridToScreen(stx0, sty0);
+      const [s1x, s1y] = this.gridToScreen(stx1, sty1);
+      const spx = -dy * strokeW * 0.95;
+      const spy = dx * strokeW * 0.95;
+      ctx.strokeStyle = theme.isDark ? '#FFFFFF' : trailColor;
+      ctx.globalAlpha = alpha * 0.52;
+      ctx.lineWidth = Math.max(1.1, strokeW * 0.34);
+      ctx.beginPath();
+      ctx.moveTo(s0x + spx, s0y + spy);
+      ctx.lineTo(s1x + spx, s1y + spy);
+      ctx.moveTo(s0x - spx, s0y - spy);
+      ctx.lineTo(s1x - spx, s1y - spy);
       ctx.stroke();
       ctx.restore();
     }
@@ -1017,17 +1306,17 @@ export class BoardRenderer {
       ctx.save();
       ctx.strokeStyle = theme.iceShell;
       ctx.lineWidth = strokeW * 2.85;
-      this._traceRoundedScreenPath(ctx, pts);
+      this._traceRoundedScreenPath(ctx, pts, alreadySimplified);
       ctx.stroke();
       ctx.restore();
     }
 
-    // 柔纸微投影或特效光晕
+    // 柔纸微投影或特效光晕（大棋盘 >35 箭时对普通无发光箭跳过 shadowBlur，大幅提升低端机帧率！）
     if (glowColor && glowBlur > 0) {
       ctx.shadowColor = glowColor;
       ctx.shadowBlur = glowBlur;
       ctx.shadowOffsetY = 0;
-    } else if (theme.shadow) {
+    } else if (theme.shadow && !denseBoard) {
       ctx.shadowColor = theme.shadow;
       ctx.shadowBlur = 3;
       ctx.shadowOffsetY = 1.2;
@@ -1042,7 +1331,7 @@ export class BoardRenderer {
     } else if (this.colorblindMode && arrow.kind === 'twin') {
       ctx.setLineDash([this.cellSize * 0.14, this.cellSize * 0.12]);
     }
-    this._traceRoundedScreenPath(ctx, pts);
+    this._traceRoundedScreenPath(ctx, pts, alreadySimplified);
     ctx.stroke();
     ctx.setLineDash([]);
 
@@ -1126,8 +1415,8 @@ export class BoardRenderer {
   }
 
   /** 动态圆角折线路径（所有 90° 拐角自适应弧度过渡，如建筑线条般丝滑舒展！） */
-  _traceRoundedScreenPath(ctx, gridPts) {
-    const clean = simplifyCollinear(gridPts);
+  _traceRoundedScreenPath(ctx, gridPts, alreadySimplified = false) {
+    const clean = alreadySimplified ? gridPts : simplifyCollinear(gridPts);
     const n = clean.length;
     ctx.beginPath();
     if (n === 0) return;
@@ -1337,6 +1626,57 @@ export class BoardRenderer {
         ctx.fillStyle = fx.color;
         ctx.globalAlpha = t > 0.75 ? (1 - t) / 0.25 : 1;
         ctx.fillRect(-fx.w * 0.5, -fx.h * 0.5, fx.w, fx.h);
+      } else if (fx.type === 'chord_link') {
+        const [ax, ay] = this.gridToScreen(fx.x1, fx.y1);
+        const [bx, by] = this.gridToScreen(fx.x2, fx.y2);
+        const fade = 1 - t;
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = fx.color || '#F59E0B';
+        ctx.globalAlpha = fade * 0.42;
+        ctx.lineWidth = Math.max(4.5, this.cellSize * 0.24) * (0.75 + fade * 0.4);
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(bx, by);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#FEF08A';
+        ctx.globalAlpha = fade * 0.92;
+        ctx.lineWidth = Math.max(1.8, this.cellSize * 0.09);
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(bx, by);
+        ctx.stroke();
+
+        const nodeR = Math.max(3, this.cellSize * 0.16) * (0.6 + t * 0.7);
+        ctx.fillStyle = '#FEF08A';
+        ctx.globalAlpha = fade * 0.85;
+        ctx.beginPath();
+        ctx.arc(ax, ay, nodeR, 0, Math.PI * 2);
+        ctx.moveTo(bx + nodeR, by);
+        ctx.arc(bx, by, nodeR, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (fx.type === 'blocked_cross') {
+        const [sx, sy] = this.gridToScreen(fx.gx, fx.gy);
+        const fade = 1 - t;
+        const r = Math.max(7, this.cellSize * 0.36) * (0.9 + Math.sin(t * Math.PI) * 0.18);
+        ctx.globalAlpha = fade * 0.92;
+        ctx.strokeStyle = fx.color || '#EF4444';
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.arc(sx, sy, r * 1.18, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.lineCap = 'round';
+        ctx.lineWidth = 2.6;
+        const arm = r * 0.56;
+        ctx.beginPath();
+        ctx.moveTo(sx - arm, sy - arm);
+        ctx.lineTo(sx + arm, sy + arm);
+        ctx.moveTo(sx + arm, sy - arm);
+        ctx.lineTo(sx - arm, sy + arm);
+        ctx.stroke();
       } else if (fx.type === 'float_text') {
         const [sx, sy] = this.gridToScreen(fx.gx, fx.gy);
         const clampedX = Math.max(54, Math.min(this.cssWidth - 54, sx));

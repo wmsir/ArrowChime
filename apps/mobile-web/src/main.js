@@ -1,9 +1,9 @@
 /**
- * 《箭弦清音 · ArrowChime》手游版入口 v2.1.3（PWA + Capacitor Android/iOS 原生桥接）
- *  - 极简启幕首页 + 渐进式模式与道具解锁（告别新手首屏信息过载）
- *  - P0-1 方向拨弦 + P0-2 分享同题挑战直达 + P0-3 平滑教学梯度 + P0-4 大棋盘自动放大
- *  - 唱片收藏馆（12 首名曲 + 6 种乐器）+ 音符币元进度 + 每日签到 & 7 日目标 + 动态 5:4 战绩分享图
- *  - Capacitor 原生 @capacitor/haptics (iOS Taptic Engine) 与 @capacitor/preferences (持久化防清理) 自动桥接
+ * 《箭弦清音 · ArrowChime》手游版入口 v1.0.4（PWA + Capacitor Android/iOS 原生桥接）
+ *  - 新号零秒直入第 1 关 + 画布手势微引导 + 精简首屏零滚动 + 首页/静态弹窗 rAF 休眠省电
+ *  - 跨端统一 share-codec 参数白名单反注入 + 真实箭阵海报 + 局内 Ghost PK/求援标尺 + 6 选 1 安全战书签 + 每日无剧透战报
+ *  - 清音试炼塔（周同种子 6 祝福轻肉鸽爬塔）+ 琴心连胜 + 最优破阵皇冠 + 每日三阶悬赏 + 月度手账日历 + 18 项生涯成就
+ *  - Capacitor 原生 @capacitor/haptics / @capacitor/preferences（无双重开局）+ 首次隐私弹窗暂停保护 + UTC+8 统一倒计时
  */
 
 import { THEMES } from '../core/canvas-renderer.js';
@@ -18,6 +18,7 @@ import {
   THEME_MILESTONE_LEVELS,
   THEME_ORDER,
   THEME_UNLOCK_COSTS,
+  TOWER_REROLL_COST,
   UNDO_PACK_COST,
 } from '../core/engine.js';
 import {
@@ -28,17 +29,29 @@ import {
   getChapterSummary,
   getLevelSpec,
   getTodayKey,
+  getWeekKey,
   MODE_INFO,
+  prewarmLevel,
   REALMS,
 } from '../core/levels.js';
 import { ENSEMBLE_LABELS, SONG_UNLOCK_RULES, SONGS, TIMBRE_CATALOG } from '../core/melodies.js';
 import { drawShareCard } from '../core/share-card.js';
+import {
+  buildDailyEmojiReport,
+  encodeShareQuery,
+  formatShareLevelLabel,
+  formatShareTitle,
+  getSafeChallengeTag,
+  parseShareQuery,
+  SAFE_CHALLENGE_TAGS,
+} from '../core/share-codec.js';
 import { SHAPES } from '../core/shapes.js';
 import { APP_VERSION } from '../core/version.js';
 import { WebAudioMusicEngine } from './audio-web.js';
 
 const STORAGE_KEY = 'arrowchime_mobile_save_v1';
 const PRIVACY_ACCEPTED_KEY = 'arrowchime_privacy_accepted_v1';
+const GLOBAL_TZ_OFFSET_MS = 8 * 3600000;
 
 /** 可插拔原生/Web 激励广告桥接器（接入 Capacitor AdMob / TopOn 等插件后只需挂载 window.ArrowChimeAdBridge） */
 function getExternalAdBridge() {
@@ -60,16 +73,18 @@ const BANNER_GRADIENTS = {
   twist: ['#7C5CFA', '#6243E5'],
   concert: ['#EC4899', '#DB2777'],
   daily: ['#0EA5E9', '#0284C7'],
-  weekly: ['#F59E0B', '#EA580C'],
+  weekly: ['#6366F1', '#4338CA'],
+  tower: ['#D97706', '#4338CA'],
   rush: ['#F59E0B', '#D97706'],
   custom: ['#10B981', '#059669'],
 };
 
+/** 首页底部 3×2 更多玩法卡（与主 CTA 蓝箭、顶部 2×2 每日/试炼塔无冗余重复） */
 const HOME_MODE_CARDS = [
-  { id: 'classic', icon: '💙', name: '解救蓝箭', reqText: '已开放' },
   { id: 'clear_all', icon: '✨', name: '全图清空', reqText: '过 2 关解锁' },
   { id: 'twist', icon: '🧩', name: '机关奇遇', reqText: '过 4 关解锁' },
   { id: 'concert', icon: '🎼', name: '音律乐章', reqText: '过 5 关解锁' },
+  { id: 'weekly', icon: '📆', name: '每周试炼', reqText: '过 3 关解锁' },
   { id: 'rush', icon: '⚡', name: '限时冲刺', reqText: '过 3 关解锁' },
   { id: 'custom', icon: '🛠️', name: '自定义工坊', reqText: '自由创作' },
 ];
@@ -104,14 +119,34 @@ function syncSaveToNativePreferences(jsonStr) {
   } catch {}
 }
 
-function getNextDailyCountdownText() {
-  const now = new Date();
-  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0);
-  const diffSec = Math.max(0, Math.floor((next.getTime() - now.getTime()) / 1000));
+/** 统一按东八区（UTC+8）计算距明日新题的倒计时，与 Core getTodayKey 严格对齐 */
+function getNextDailyCountdownText(nowMs = Date.now()) {
+  const shifted = nowMs + GLOBAL_TZ_OFFSET_MS;
+  const nextMidnightShifted = (Math.floor(shifted / 86400000) + 1) * 86400000;
+  const diffSec = Math.max(0, Math.floor((nextMidnightShifted - shifted) / 1000));
   const hh = String(Math.floor(diffSec / 3600)).padStart(2, '0');
   const mm = String(Math.floor((diffSec % 3600) / 60)).padStart(2, '0');
   const ss = String(diffSec % 60).padStart(2, '0');
   return `${hh}:${mm}:${ss}`;
+}
+
+/** 统一按东八区（UTC+8）计算距下周一 00:00 的每周轮换倒计时 */
+function getNextWeeklyCountdownText(nowMs = Date.now()) {
+  const shifted = new Date(nowMs + GLOBAL_TZ_OFFSET_MS);
+  const utcDay = shifted.getUTCDay(); // 0=周日..6=周六
+  const daysToMon = utcDay === 0 ? 1 : 8 - utcDay;
+  const nextMonShifted = Date.UTC(
+    shifted.getUTCFullYear(),
+    shifted.getUTCMonth(),
+    shifted.getUTCDate() + daysToMon,
+    0,
+    0,
+    0
+  );
+  const diffSec = Math.max(0, Math.floor((nextMonShifted - (nowMs + GLOBAL_TZ_OFFSET_MS)) / 1000));
+  const dd = Math.floor(diffSec / 86400);
+  const hh = Math.floor((diffSec % 86400) / 3600);
+  return dd > 0 ? `${dd}天${hh}小时` : `${hh}小时`;
 }
 
 class MobileApp {
@@ -119,12 +154,18 @@ class MobileApp {
     this.audio = new WebAudioMusicEngine();
     this.toastTimer = null;
     this.lastFrameTs = performance.now();
+    this._rafId = 0;
     this._lastRushText = '';
+    this._lastEagleText = '';
     this._lastVictoryData = null;
     this._lastVictoryRecital = null;
+    this._lastGameOverData = null;
+    this._lastTowerPayload = null;
+    this._selectedTagIdx = null;
     this._selectedCustomShape = 'note';
     this._lastEmptyTapTs = 0;
     this._activeMusicTab = 'songs';
+    this._activeStatsTab = 'quests';
     this._inHome = true;
     this._nativeHydrated = false;
 
@@ -160,7 +201,6 @@ class MobileApp {
           try {
             const str = JSON.stringify(data);
             localStorage.setItem(STORAGE_KEY, str);
-            // P3-24 修复：在 Capacitor 原生存档恢复完成前绝不将默认空存档反写覆盖原生备份！
             if (this._nativeHydrated) {
               syncSaveToNativePreferences(str);
             }
@@ -177,7 +217,9 @@ class MobileApp {
         onHud: (snap) => this.renderHud(snap),
         onToast: (msg, ms) => this.showToast(msg, ms),
         onHeartBreak: (idx) => this.animateHeartBreak(idx),
+        onShieldBreak: () => this.animateShieldBreak(),
         onMechanicIntro: (card) => this.openMechanicIntroModal(card),
+        onTowerBlessingChoice: (payload) => this.openTowerBlessingModal(payload),
         onVictory: (data) => this.openVictoryModal(data),
         onGameOver: (data) => this.openGameOverModal(data),
       },
@@ -188,7 +230,7 @@ class MobileApp {
     this._boot();
   }
 
-  /** P3-24 异步安全启动：先等待 Capacitor Preferences 恢复存档，再执行首次开局与首屏渲染 */
+  /** 安全启动：先恢复原生存档（零双重开局）→ 解析分享参数 / 新号零秒直入 L1 / 首页 → 隐私合规检查 */
   async _boot() {
     await this._hydrateFromNativePreferences();
     this._nativeHydrated = true;
@@ -197,49 +239,81 @@ class MobileApp {
     this.audio.setMuted(Boolean(this.engine.save.muted));
     document.body.setAttribute('data-theme', this.engine.save.theme || 'classic');
 
-    // P0-2 修复：若带有好友分享参数 (?mode=classic&level=50&fm=12)，直接以「同题挑战关」入场！
-    const params = new URLSearchParams(window.location.search);
-    const paramMode = params.get('mode');
-    const hasExplicitChallenge = Boolean(paramMode && (params.has('level') || paramMode === 'custom' || paramMode === 'daily' || paramMode === 'weekly'));
+    const parsedShare = parseShareQuery(window.location.search, {
+      todayKey: getTodayKey(),
+      weekKey: getWeekKey(),
+    });
 
-    if (hasExplicitChallenge) {
+    if (parsedShare.valid) {
       this.enterGameView();
-      if (paramMode === 'custom') {
-        const customOpts = {
-          shapeId: params.get('shape') || 'note',
-          difficulty: parseFloat(params.get('diff') || '4') || 4,
-          objective: params.get('obj') || 'free_blue',
-          twistPreset: params.get('twist') || 'none',
-          seed: parseInt(params.get('seed') || '2026', 10) || 2026,
-        };
-        this.engine.startLevel('custom', customOpts);
-      } else {
-        const validModes = ['classic', 'clear_all', 'twist', 'concert', 'daily', 'weekly', 'rush'];
-        const initMode = validModes.includes(paramMode) ? paramMode : 'classic';
-        const initLvl = params.has('level')
-          ? Math.max(0, (parseInt(params.get('level') || '1', 10) || 1) - 1)
-          : this.engine.getSavedLevelIdx(initMode);
-        const friendMoves = params.has('fm') ? parseInt(params.get('fm'), 10) || null : null;
-        const friendStars = params.has('fs') ? parseInt(params.get('fs'), 10) || null : null;
-        const beyondUnlocked = !this.engine.isLevelUnlocked(initMode, initLvl);
-        this.engine.startLevel(initMode, initLvl, {
-          isShareChallenge: beyondUnlocked || Boolean(friendMoves),
-          challengeMeta: friendMoves ? { friendMoves, friendStars } : null,
-        });
-      }
+      this._launchParsedShare(parsedShare);
+    } else if (this.engine.shouldAutoEnterFirstLevel()) {
+      // 新手零秒直入 Classic 第 1 关（顶部留有首页返回键，Capacitor 下隐私同意前保持暂停）
+      this.enterGameView();
+      this.engine.startLevel('classic', 0, { clampToUnlocked: true });
     } else {
-      // 默认进入极简首页，预加载当前主线关卡等待点击「继续游戏」（首页静默预载不弹出机关卡）
-      this.engine.startLevel('classic', this.engine.getSavedLevelIdx('classic'), {
+      // 老玩家进入精简首页，静默预载当前进度并空闲预热缓存
+      const savedIdx = this.engine.getSavedLevelIdx('classic');
+      this.engine.startLevel('classic', savedIdx, {
         clampToUnlocked: true,
         suppressMechanicIntro: true,
       });
       this.showHomeScreen();
+      setTimeout(() => prewarmLevel('classic', savedIdx), 180);
     }
 
-    // P3-21 App 上架合规：在 Capacitor 原生安装包首次启动时展示隐私政策同意弹窗
+    // Capacitor 原生 App 首次启动弹隐私政策同意框，同意前引擎保持 paused=true
     this._checkNativePrivacyConsent();
+    this.wakeLoop();
+  }
 
-    requestAnimationFrame((ts) => this.loop(ts));
+  _launchParsedShare(parsed) {
+    if (!parsed || !parsed.valid) return;
+    const mode = parsed.mode;
+    if (mode === 'custom' && parsed.customSpec) {
+      this.engine.startLevel('custom', parsed.customSpec, {
+        isShareChallenge: Boolean(parsed.isChallenge),
+        challengeMeta: parsed.challengeMeta,
+      });
+      return;
+    }
+    if (mode === 'daily') {
+      this.engine.startLevel('daily', parsed.dateKey || getTodayKey(), {
+        isShareChallenge: Boolean(parsed.isChallenge),
+        challengeMeta: parsed.challengeMeta,
+      });
+      return;
+    }
+    if (mode === 'weekly') {
+      this.engine.startLevel('weekly', parsed.weekKey || getWeekKey(), {
+        isShareChallenge: Boolean(parsed.isChallenge),
+        challengeMeta: parsed.challengeMeta,
+      });
+      return;
+    }
+    if (mode === 'tower') {
+      this.engine.startLevel(
+        'tower',
+        { weekKey: parsed.weekKey || getWeekKey(), floor: parsed.floor || 1 },
+        {
+          isShareChallenge: Boolean(parsed.isChallenge || parsed.isPastPeriod || parsed.floor > 1),
+          challengeMeta: parsed.challengeMeta,
+        }
+      );
+      return;
+    }
+    if (mode === 'rush') {
+      this.engine.startLevel('rush', 0, {
+        isShareChallenge: Boolean(parsed.isChallenge),
+        challengeMeta: parsed.challengeMeta,
+      });
+      return;
+    }
+    const beyondUnlocked = !this.engine.isLevelUnlocked(mode, parsed.levelIdx);
+    this.engine.startLevel(mode, parsed.levelIdx, {
+      isShareChallenge: beyondUnlocked || Boolean(parsed.isChallenge),
+      challengeMeta: parsed.challengeMeta,
+    });
   }
 
   _checkNativePrivacyConsent() {
@@ -278,7 +352,8 @@ class MobileApp {
       const res = await prefs.get({ key: STORAGE_KEY });
       if (res && res.value) {
         localStorage.setItem(STORAGE_KEY, res.value);
-        this.engine.importSaveJson(res.value);
+        // 传入 skipStartLevel: true 杜绝原生存档恢复触发双重开局！
+        this.engine.importSaveJson(res.value, { skipStartLevel: true });
       }
     } catch {}
   }
@@ -291,17 +366,23 @@ class MobileApp {
       homeWallet: $('homeWallet'),
       homeStars: $('homeStars'),
       homeCoins: $('homeCoins'),
+      homeCrownSep: $('homeCrownSep'),
+      homeCrownWrap: $('homeCrownWrap'),
+      homeCrowns: $('homeCrowns'),
       btnHomeCheckin: $('btnHomeCheckin'),
       btnHomeSettings: $('btnHomeSettings'),
       btnHomeContinue: $('btnHomeContinue'),
+      homeStreakBadge: $('homeStreakBadge'),
       homePlayMain: $('homePlayMain'),
       homePlaySub: $('homePlaySub'),
+      homeRealmFill: $('homeRealmFill'),
+      homeRealmText: $('homeRealmText'),
       btnHomeDaily: $('btnHomeDaily'),
       homeDailyMonth: $('homeDailyMonth'),
       homeDailyDay: $('homeDailyDay'),
       homeDailyMeta: $('homeDailyMeta'),
-      btnHomeWeekly: $('btnHomeWeekly'),
-      homeWeeklyMeta: $('homeWeeklyMeta'),
+      btnHomeTower: $('btnHomeTower'),
+      homeTowerMeta: $('homeTowerMeta'),
       btnHomeAlbum: $('btnHomeAlbum'),
       homeAlbumMeta: $('homeAlbumMeta'),
       btnHomeGoals: $('btnHomeGoals'),
@@ -319,8 +400,10 @@ class MobileApp {
       levelMeta: $('levelMeta'),
       statsMeta: $('statsMeta'),
       hearts: Array.from(document.querySelectorAll('#heartsBar .heart')),
+      hudShieldBadge: $('hudShieldBadge'),
       rushTimer: $('rushTimer'),
       comboPill: $('comboPill'),
+      hudStreakPill: $('hudStreakPill'),
       musicChip: $('musicChip'),
       harmonyFill: $('harmonyFill'),
       beatDot: $('beatDot'),
@@ -328,6 +411,8 @@ class MobileApp {
       phraseProgress: $('phraseProgress'),
       musicTier: $('musicTier'),
       btnChordBurst: $('btnChordBurst'),
+      pkStatusPill: $('pkStatusPill'),
+      towerBlessingsBar: $('towerBlessingsBar'),
       btnRecenter: $('btnRecenter'),
       subBanner: $('subBanner'),
       toastMsg: $('toastMsg'),
@@ -347,6 +432,7 @@ class MobileApp {
       btnMusic: $('btnMusic'),
       btnLevels: $('btnLevels'),
       btnStats: $('btnStats'),
+      statsRedDot: $('statsRedDot'),
       btnTheme: $('btnTheme'),
       btnMute: $('btnMute'),
       iconSoundOn: $('iconSoundOn'),
@@ -364,15 +450,39 @@ class MobileApp {
       timbreList: $('timbreList'),
 
       statsModal: $('statsModal'),
+      tabStatsQuests: $('tabStatsQuests'),
+      tabStatsCalendar: $('tabStatsCalendar'),
+      tabStatsCareer: $('tabStatsCareer'),
+      statsQuestsPanel: $('statsQuestsPanel'),
+      statsCalendarPanel: $('statsCalendarPanel'),
+      statsCareerPanel: $('statsCareerPanel'),
       checkinCard: $('checkinCard'),
       checkinSub: $('checkinSub'),
       btnClaimCheckin: $('btnClaimCheckin'),
       checkinDays: $('checkinDays'),
+      dailyQuestsProgress: $('dailyQuestsProgress'),
+      dailyQuestsList: $('dailyQuestsList'),
+      btnClaimQuestBonus: $('btnClaimQuestBonus'),
+      calMonthTitle: $('calMonthTitle'),
+      calMonthCount: $('calMonthCount'),
       btnRepairStreak: $('btnRepairStreak'),
+      monthCalendarGrid: $('monthCalendarGrid'),
+      calEarnedTitle: $('calEarnedTitle'),
+      monthMilestonesList: $('monthMilestonesList'),
       goalsList: $('goalsList'),
       careerGrid: $('careerGrid'),
       achProgressLabel: $('achProgressLabel'),
       achList: $('achList'),
+
+      towerBlessingModal: $('towerBlessingModal'),
+      towerModalFloorPill: $('towerModalFloorPill'),
+      towerModalScorePill: $('towerModalScorePill'),
+      towerModalTitle: $('towerModalTitle'),
+      towerModalStatus: $('towerModalStatus'),
+      towerChoicesList: $('towerChoicesList'),
+      towerOwnedStrip: $('towerOwnedStrip'),
+      btnTowerReroll: $('btnTowerReroll'),
+      btnTowerMidShare: $('btnTowerMidShare'),
 
       settingsModal: $('settingsModal'),
       themeGrid: $('themeGrid'),
@@ -403,8 +513,10 @@ class MobileApp {
       victoryModal: $('victoryModal'),
       victoryStars: $('victoryStars'),
       victoryNewRecord: $('victoryNewRecord'),
+      victoryParCrown: $('victoryParCrown'),
       victoryCoinBadge: $('victoryCoinBadge'),
       victoryCoinText: $('victoryCoinText'),
+      victoryChestText: $('victoryChestText'),
       btnDoubleCoins: $('btnDoubleCoins'),
       victoryStarReason: $('victoryStarReason'),
       victoryTitle: $('victoryTitle'),
@@ -413,18 +525,29 @@ class MobileApp {
       statPar: $('statPar'),
       statTime: $('statTime'),
       statCombo: $('statCombo'),
+      victoryGoalTeaser: $('victoryGoalTeaser'),
+      victoryGoalLabel: $('victoryGoalLabel'),
+      victoryGoalPct: $('victoryGoalPct'),
+      victoryGoalFill: $('victoryGoalFill'),
+      btnCycleVictoryTag: $('btnCycleVictoryTag'),
+      victoryTagText: $('victoryTagText'),
       btnVictoryNext: $('btnVictoryNext'),
       btnPlayRecital: $('btnPlayRecital'),
       btnKeepClearing: $('btnKeepClearing'),
       btnVictoryShare: $('btnVictoryShare'),
+      victoryShareLabel: $('victoryShareLabel'),
+      btnCopyDailyReport: $('btnCopyDailyReport'),
       btnVictoryReplay: $('btnVictoryReplay'),
 
       gameOverModal: $('gameOverModal'),
       gameOverEmoji: $('gameOverEmoji'),
       gameOverTitle: $('gameOverTitle'),
       gameOverSub: $('gameOverSub'),
+      gameOverStreakHint: $('gameOverStreakHint'),
       btnRevive: $('btnRevive'),
       btnRetry: $('btnRetry'),
+      btnTowerOverShare: $('btnTowerOverShare'),
+      btnGameOverHelp: $('btnGameOverHelp'),
 
       levelsModal: $('levelsModal'),
       levelsModalTitle: $('levelsModalTitle'),
@@ -452,6 +575,20 @@ class MobileApp {
     };
   }
 
+  /** 判断当前是否需要驱动 60fps 渲染循环（首页与静态弹窗期间自动休眠省电！） */
+  shouldRunLoop() {
+    if (this._inHome || document.hidden) return false;
+    if (!this.isAnyModalOpen()) return true;
+    const fx = this.engine.state?.effects;
+    return Boolean(Array.isArray(fx) && fx.length > 0);
+  }
+
+  wakeLoop() {
+    if (this._rafId || !this.shouldRunLoop()) return;
+    this.lastFrameTs = performance.now();
+    this._rafId = requestAnimationFrame((ts) => this.loop(ts));
+  }
+
   showHomeScreen() {
     this._inHome = true;
     this.hideAllModals();
@@ -467,6 +604,7 @@ class MobileApp {
     this.dom.gameShell.classList.remove('hidden');
     this.attachAndResizeCanvas();
     this.syncPauseState();
+    this.wakeLoop();
   }
 
   renderHomeScreen() {
@@ -475,7 +613,12 @@ class MobileApp {
     this.dom.homeStars.textContent = String(snap.totalStars);
     this.dom.homeCoins.textContent = String(snap.coins);
 
-    this.dom.btnHomeCheckin.textContent = snap.canCheckinToday ? '🎁 每日签到' : `✓ 已签 ${snap.checkinStreak}天`;
+    const crowns = snap.totalParCrowns || 0;
+    this.dom.homeCrownSep.classList.toggle('hidden', crowns <= 0);
+    this.dom.homeCrownWrap.classList.toggle('hidden', crowns <= 0);
+    this.dom.homeCrowns.textContent = String(crowns);
+
+    this.dom.btnHomeCheckin.textContent = snap.canCheckinToday ? '🎁 签到' : `✓ ${snap.checkinStreak}天`;
     this.dom.btnHomeCheckin.classList.toggle('accent', snap.canCheckinToday);
     this.dom.btnHomeCheckin.classList.toggle('claimed', !snap.canCheckinToday);
 
@@ -485,17 +628,53 @@ class MobileApp {
     this.dom.homePlayMain.textContent = classicIdx === 0 && snap.clearedCount === 0 ? '▶ 开始第 1 关' : `▶ 继续第 ${classicIdx + 1} 关`;
     this.dom.homePlaySub.textContent = `解救蓝箭 · ${classicSpec.name} · ${tier.label}`;
 
+    // 琴心连胜火焰标
+    const streakCur = snap.winStreak?.current || 0;
+    const prePct = streakCur >= 10 ? 65 : streakCur >= 5 ? 45 : streakCur >= 2 ? 25 : 0;
+    this.dom.homeStreakBadge.classList.toggle('hidden', streakCur < 2);
+    if (streakCur >= 2) {
+      this.dom.homeStreakBadge.textContent = `🔥 ${streakCur}连胜 · 预充${prePct}%`;
+    }
+
+    // 主按钮内嵌境界进度条
+    const curNum = classicIdx + 1;
+    const realmIdx = Math.min(REALMS.length - 1, Math.floor((curNum - 1) / 100));
+    const realm = REALMS[realmIdx];
+    const inRealm = ((curNum - 1) % 100) + 1;
+    this.dom.homeRealmFill.style.width = `${Math.max(4, Math.min(100, inRealm))}%`;
+    this.dom.homeRealmText.textContent = `${realm.badge}${realm.short} ${inRealm}/100`;
+
+    // 每日挑战动态日历
     const todayStr = getTodayKey();
-    if (this.dom.homeDailyMonth) this.dom.homeDailyMonth.textContent = `${Number(todayStr.slice(5, 7))}月`;
-    if (this.dom.homeDailyDay) this.dom.homeDailyDay.textContent = String(Number(todayStr.slice(8, 10)));
+    this.dom.homeDailyMonth.textContent = `${Number(todayStr.slice(5, 7))}月`;
+    this.dom.homeDailyDay.textContent = String(Number(todayStr.slice(8, 10)));
     this.dom.homeDailyMeta.textContent = snap.dailyCompletedToday
       ? `✓ 今日已破 · 连签 ${snap.stats.dailyStreak || 1}天`
-      : `连签 ${snap.stats.dailyStreak || 0}天 · 今日同题`;
-    this.dom.homeWeeklyMeta.textContent = snap.weeklyCompletedThisWeek ? '✓ 本周已完成' : '音律大阵 · 首通 +45🎵';
+      : `连签 ${snap.stats.dailyStreak || 0}天 · 距新题 ${getNextDailyCountdownText().slice(0, 5)}`;
+
+    // 清音试炼塔核心卡
+    const towerUnlocked = Boolean(unlocks.modes.tower);
+    const towerInfo = snap.tower || this.engine.getTowerState();
+    this.dom.btnHomeTower.classList.toggle('locked', !towerUnlocked);
+    if (!towerUnlocked) {
+      this.dom.homeTowerMeta.textContent = '🔒 过 3 关解锁';
+    } else if (towerInfo.activeRun) {
+      this.dom.homeTowerMeta.textContent = `▶ 继续第 ${towerInfo.activeRun.floor} 层 · ❤️${towerInfo.activeRun.lives}`;
+    } else if (towerInfo.bestFloor > 0) {
+      this.dom.homeTowerMeta.textContent = `本周最高 F${towerInfo.bestFloor} · 余 ${getNextWeeklyCountdownText()}`;
+    } else {
+      this.dom.homeTowerMeta.textContent = `周同塔爬层 · 6 祝福流派`;
+    }
+
     const unlockedSongCnt = SONGS.filter((s) => this.engine.isSongUnlocked(s.id)).length;
     this.dom.homeAlbumMeta.textContent = `已收藏 ${unlockedSongCnt}/${SONGS.length} 首名曲`;
+
     const claimableGoals = this.engine.getNewcomerGoalStatuses().filter((g) => g.done && !g.claimed).length;
-    this.dom.homeGoalsMeta.textContent = claimableGoals > 0 ? `🎁 ${claimableGoals} 项奖励可领!` : `成就 ${snap.achievementsCount}/${snap.achievementsTotal}`;
+    const totalClaimable = (snap.dailyQuestClaimable || 0) + claimableGoals;
+    this.dom.homeGoalsMeta.textContent =
+      totalClaimable > 0
+        ? `🎁 ${totalClaimable} 项奖励可领!`
+        : `成就 ${snap.achievementsCount}/${snap.achievementsTotal} · 月历`;
 
     this.dom.homeModesGrid.innerHTML = '';
     HOME_MODE_CARDS.forEach((m) => {
@@ -503,22 +682,26 @@ class MobileApp {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'home-mode-btn' + (unlocked ? '' : ' locked');
+      let hint = unlocked ? '点击进入' : m.reqText;
+      if (unlocked && m.id === 'custom') hint = '22款剪影';
+      if (unlocked && m.id === 'weekly') hint = snap.weeklyCompletedThisWeek ? '✓ 本周已破' : '首通 +45🎵';
       btn.innerHTML = `
         <span class="hm-ico">${unlocked ? m.icon : '🔒'}</span>
         <span class="hm-name">${m.name}</span>
-        <span class="hm-hint">${unlocked ? (m.id === 'custom' ? '22款剪影' : '点击进入') : m.reqText}</span>
+        <span class="hm-hint">${hint}</span>
       `;
       btn.addEventListener('click', () => {
         if (!unlocked) {
           this.showToast(`🔒 ${m.name}：${m.reqText}（也可在设置中一键全开）`);
           return;
         }
+        this.audio.ensureContext();
         this.enterGameView();
         if (m.id === 'custom') {
           this.openLevelsModal();
           this.setLevelsTab('custom');
         } else {
-          const resumeIdx = m.id === 'rush' ? 0 : this.engine.getSavedLevelIdx(m.id);
+          const resumeIdx = m.id === 'rush' || m.id === 'weekly' ? 0 : this.engine.getSavedLevelIdx(m.id);
           this.engine.startLevel(m.id, resumeIdx);
         }
       });
@@ -530,6 +713,7 @@ class MobileApp {
     return [
       this.dom.victoryModal,
       this.dom.gameOverModal,
+      this.dom.towerBlessingModal,
       this.dom.levelsModal,
       this.dom.helpModal,
       this.dom.musicModal,
@@ -546,6 +730,7 @@ class MobileApp {
 
   syncPauseState() {
     this.engine.setPaused(this._inHome || document.hidden || this.isAnyModalOpen());
+    this.wakeLoop();
   }
 
   attachAndResizeCanvas() {
@@ -556,6 +741,7 @@ class MobileApp {
     this.dom.canvas.style.width = `${cssW}px`;
     this.dom.canvas.style.height = `${cssH}px`;
     this.engine.attachCanvas(this.dom.canvas, this.dom.canvas.getContext('2d'), cssW, cssH, dpr);
+    this.engine.renderer.render(this.engine.state, 0.016, performance.now() / 1000);
   }
 
   registerServiceWorker() {
@@ -584,23 +770,48 @@ class MobileApp {
     setTimeout(() => el.classList.remove('breaking'), 380);
   }
 
+  animateShieldBreak() {
+    this.audio.playShieldBreak();
+    const el = this.dom.hudShieldBadge;
+    if (!el) return;
+    el.classList.remove('hidden');
+    el.classList.add('breaking');
+    setTimeout(() => {
+      el.classList.remove('breaking');
+      if (!this.engine.state?.towerShieldReady) {
+        el.classList.add('hidden');
+      }
+    }, 450);
+  }
+
   renderHud(snap) {
     document.body.setAttribute('data-theme', snap.themeId);
     this.dom.iconSoundOn.classList.toggle('hidden', snap.muted);
     this.dom.iconSoundOff.classList.toggle('hidden', !snap.muted);
     this.dom.hudCoins.textContent = `🎵 ${snap.coins}`;
 
+    const claimableNewcomer = this.engine.getNewcomerGoalStatuses().filter((g) => g.done && !g.claimed).length;
+    const hasRedDot = Boolean(snap.canCheckinToday || (snap.dailyQuestClaimable || 0) > 0 || claimableNewcomer > 0);
+    this.dom.statsRedDot.classList.toggle('hidden', !hasRedDot);
+
     const unlocks = snap.unlocks;
     this.dom.modePills.querySelectorAll('.mode-pill').forEach((p) => {
       const m = p.dataset.mode;
-      const unlocked = Boolean(unlocks.modes[m]);
+      // 每日挑战与首页保持一致始终开放，其余模式严格对齐 unlocks.modes
+      const unlocked = m === 'daily' ? true : Boolean(unlocks.modes[m]);
       p.classList.toggle('active', m === snap.mode);
       p.classList.toggle('locked', !unlocked);
-      // 前 2 关仅展示简洁模式栏，渐进开放其他模式！
-      p.classList.toggle('hidden', !unlocked && unlocks.clears < 2 && m !== 'classic');
+      p.classList.toggle('hidden', !unlocked && unlocks.clears < 2 && m !== 'classic' && m !== 'daily');
     });
 
-    this.dom.bannerTitle.textContent = snap.isShareChallenge ? '⚔️ 好友同题挑战' : snap.modeInfo.banner;
+    if (snap.isShareChallenge && snap.challengeMeta?.isHelpRequest) {
+      this.dom.bannerTitle.textContent = '🆘 好友求援破阵';
+    } else if (snap.isShareChallenge) {
+      this.dom.bannerTitle.textContent = '⚔️ 好友同题挑战';
+    } else {
+      this.dom.bannerTitle.textContent = snap.modeInfo.banner;
+    }
+
     const [c1, c2] = BANNER_GRADIENTS[snap.mode] || BANNER_GRADIENTS.classic;
     this.dom.cardBanner.style.background = `linear-gradient(180deg, ${c1} 0%, ${c2} 100%)`;
 
@@ -611,11 +822,14 @@ class MobileApp {
 
     const tierLabel = snap.diffTier?.label || formatDifficultyTier(snap.spec?.difficulty).label;
     if (snap.mode === 'daily') {
-      const doneTag = snap.dailyCompletedToday ? ' ✓今日已破' : '';
+      const doneTag = snap.dailyCompletedToday && !snap.isShareChallenge ? ' ✓今日已破' : '';
       this.dom.levelMeta.textContent = `📅 ${snap.spec.name}${doneTag} · ${tierLabel}`;
     } else if (snap.mode === 'weekly') {
-      const doneTag = snap.weeklyCompletedThisWeek ? ' ✓本周已破' : '';
+      const doneTag = snap.weeklyCompletedThisWeek && !snap.isShareChallenge ? ' ✓本周已破' : '';
       this.dom.levelMeta.textContent = `📆 ${snap.spec.name}${doneTag} · ${tierLabel}`;
+    } else if (snap.mode === 'tower') {
+      const bossTag = snap.spec?.isTowerBoss ? ' · 👑塔主回血' : '';
+      this.dom.levelMeta.textContent = `🗼 试炼塔 F${snap.towerFloor || snap.spec?.floor || 1}${bossTag} · ${tierLabel}`;
     } else if (snap.mode === 'rush') {
       this.dom.levelMeta.textContent = `⚡ ${snap.spec.name} · 积分 ${snap.rushScore}`;
     } else if (snap.mode === 'concert') {
@@ -631,6 +845,8 @@ class MobileApp {
 
     if (snap.mode === 'concert') {
       this.dom.statsMeta.textContent = `剩余 ${snap.remainingArrows}/${snap.totalArrows} · 乐分 ${snap.concertScore}`;
+    } else if (snap.mode === 'tower' && snap.tower?.activeRun) {
+      this.dom.statsMeta.textContent = `步数 ${snap.moves} · 塔分 ${snap.tower.activeRun.score}`;
     } else if (snap.objective === 'clear_all') {
       this.dom.statsMeta.textContent = `剩余 ${snap.remainingArrows}/${snap.totalArrows} · 步数 ${snap.moves}`;
     } else {
@@ -638,6 +854,9 @@ class MobileApp {
     }
 
     this.dom.hearts.forEach((el, idx) => el.classList.toggle('lost', idx >= snap.lives));
+    if (!this.dom.hudShieldBadge.classList.contains('breaking')) {
+      this.dom.hudShieldBadge.classList.toggle('hidden', !(snap.mode === 'tower' && snap.towerShieldReady));
+    }
 
     this.dom.rushTimer.classList.toggle('hidden', snap.mode !== 'rush');
     if (snap.mode === 'rush') {
@@ -648,7 +867,59 @@ class MobileApp {
     }
 
     this.dom.comboPill.classList.toggle('hidden', snap.combo < 3);
-    if (snap.combo >= 3) this.dom.comboPill.textContent = `连击 ×${snap.combo}`;
+    if (snap.combo >= 3) this.dom.comboPill.textContent = `×${snap.combo}`;
+
+    const showStreakHud =
+      !snap.isShareChallenge &&
+      ['classic', 'clear_all', 'twist', 'concert'].includes(snap.mode) &&
+      (snap.winStreak?.current || 0) >= 2;
+    this.dom.hudStreakPill.classList.toggle('hidden', !showStreakHud);
+    if (showStreakHud) {
+      this.dom.hudStreakPill.textContent = `🔥${snap.winStreak.current}`;
+    }
+
+    // 局内顶部居中 Ghost PK 标尺 / 好友求援 / 往期练习悬浮胶囊
+    const pkEl = this.dom.pkStatusPill;
+    pkEl.classList.remove('is-ahead', 'is-tied', 'is-behind', 'is-help', 'is-past');
+    if (snap.isShareChallenge && snap.challengeMeta?.isHelpRequest) {
+      pkEl.textContent = '🆘 好友求援 · 帮TA破局!';
+      pkEl.classList.add('is-help');
+      pkEl.classList.remove('hidden');
+    } else if (snap.isShareChallenge && snap.challengeMeta?.friendMoves) {
+      const fm = Number(snap.challengeMeta.friendMoves);
+      pkEl.textContent = `⚔ 好友 ${fm}步 · 当前 ${snap.moves}步`;
+      pkEl.classList.add(snap.moves < fm ? 'is-ahead' : snap.moves === fm ? 'is-tied' : 'is-behind');
+      pkEl.classList.remove('hidden');
+    } else if (snap.isShareChallenge && snap.challengeMeta?.isPastPeriod) {
+      pkEl.textContent = '📅 往期练习态（不发币 · 不上榜）';
+      pkEl.classList.add('is-past');
+      pkEl.classList.remove('hidden');
+    } else {
+      pkEl.classList.add('hidden');
+    }
+
+    // 试炼塔已持有祝福徽标条
+    const tBar = this.dom.towerBlessingsBar;
+    const isTowerActive = snap.mode === 'tower' && !snap.isShareChallenge;
+    const hasTowerBadges =
+      isTowerActive &&
+      ((snap.towerBlessings && snap.towerBlessings.length > 0) || snap.towerShieldReady || (snap.eagleEyeRemainingSec || 0) > 0);
+    tBar.classList.toggle('hidden', !hasTowerBadges);
+    if (hasTowerBadges) {
+      const chips = [];
+      if (snap.towerShieldReady) {
+        chips.push('<span class="tower-hud-chip shield-on">🛡 护盾就绪</span>');
+      }
+      if ((snap.eagleEyeRemainingSec || 0) > 0) {
+        const secTxt = Math.ceil(snap.eagleEyeRemainingSec);
+        this._lastEagleText = String(secTxt);
+        chips.push(`<span class="tower-hud-chip">🔦 透视 ${secTxt}s</span>`);
+      }
+      (snap.towerBlessings || []).slice(0, 5).forEach((b) => {
+        chips.push(`<span class="tower-hud-chip" title="${b.name}：${b.shortDesc}">${b.icon} ${b.name.slice(0, 2)}</span>`);
+      });
+      tBar.innerHTML = chips.join('');
+    }
 
     // 🎵 实时音律条、乐句进度与共鸣充能槽
     this.dom.beatDot.classList.toggle('hidden', snap.mode !== 'concert');
@@ -671,15 +942,15 @@ class MobileApp {
     } else if (snap.isOnboarding) {
       this.dom.subBanner.textContent = '👆 点击「前方无遮挡」的黑色箭头飞出，清空通道解救中央蓝箭！';
       this.dom.subBanner.classList.remove('hidden', 'reverse-active');
-    } else if (snap.mode === 'daily' && snap.dailyCompletedToday && snap.dailyTodayRecord) {
+    } else if (snap.mode === 'daily' && !snap.isShareChallenge && snap.dailyCompletedToday && snap.dailyTodayRecord) {
       const r = snap.dailyTodayRecord;
       this.dom.subBanner.textContent = `✓ 今日已破（${'★'.repeat(r.stars)} · ${r.moves}步）· 距明日新题 ${getNextDailyCountdownText()}`;
       this.dom.subBanner.classList.remove('hidden', 'reverse-active');
-    } else if (snap.spec && snap.spec.desc) {
-      this.dom.subBanner.textContent = snap.spec.desc;
-      this.dom.subBanner.classList.remove('hidden', 'reverse-active');
     } else if (snap.bonusClearing) {
       this.dom.subBanner.textContent = '✨ 蓝箭已脱困！现在可全向自由拨弦扫飞剩余箭头，拿追加 +15🎵！';
+      this.dom.subBanner.classList.remove('hidden', 'reverse-active');
+    } else if (snap.spec && snap.spec.desc) {
+      this.dom.subBanner.textContent = snap.spec.desc;
       this.dom.subBanner.classList.remove('hidden', 'reverse-active');
     } else {
       this.dom.subBanner.classList.add('hidden');
@@ -718,34 +989,135 @@ class MobileApp {
           : snap.mode === 'concert'
             ? '下乐章 ›'
             : '下一关 ›'
-        : snap.mode === 'rush'
-          ? '重冲'
-          : snap.mode === 'custom'
-            ? '新种子'
-            : '重玩';
+        : snap.mode === 'tower'
+          ? '重爬 F1'
+          : snap.mode === 'rush'
+            ? '重冲'
+            : snap.mode === 'custom'
+              ? '新种子'
+              : '重玩';
 
-    if (this._inHome) this.renderHomeScreen();
+    if (this._inHome) {
+      this.renderHomeScreen();
+    } else if (this.shouldRunLoop()) {
+      this.wakeLoop();
+    } else if (this.engine.renderer?.ctx) {
+      this.engine.renderer.render(this.engine.state, 0, performance.now() / 1000);
+    }
+  }
+
+  /** 🗼 清音试炼塔 · 三选一祝福弹窗（3 行横向精致卡） */
+  openTowerBlessingModal(payload) {
+    if (!payload) return;
+    this._lastTowerPayload = payload;
+    this.dom.towerModalFloorPill.textContent = payload.isBoss
+      ? `👑 F${payload.floor} 塔主破阵`
+      : `🗼 F${payload.floor} 通关`;
+    this.dom.towerModalScorePill.textContent = `总分 ${payload.score || 0}${payload.coinsEarned > 0 ? ` · +${payload.coinsEarned}🎵` : ''}`;
+    this.dom.towerModalTitle.textContent = `选择 1 项音律祝福（冲向 F${payload.nextFloor}）`;
+
+    const parts = [`❤️ ${payload.lives}/3`];
+    if (payload.shieldReady) parts.push('🛡 圣盾就绪');
+    if (payload.healedBoss) parts.push('👑 塔主回血 +1');
+    if (payload.nextFloor % 5 === 0) parts.push(`下一层 F${payload.nextFloor} 👑塔主`);
+    else parts.push(`下一层 F${payload.nextFloor}`);
+    this.dom.towerModalStatus.textContent = parts.join(' · ');
+
+    this._renderTowerChoiceCards(payload.choices || []);
+
+    const owned = payload.blessings || [];
+    this.dom.towerOwnedStrip.classList.toggle('hidden', owned.length === 0);
+    if (owned.length > 0) {
+      this.dom.towerOwnedStrip.innerHTML =
+        `<span class="tower-owned-chip">✦ ${payload.buildTitle || '清音流'}</span>` +
+        owned.map((b) => `<span class="tower-owned-chip">${b.icon} ${b.name}</span>`).join('');
+    }
+
+    const rerollsLeft = payload.rerollsLeft ?? 0;
+    const cost = payload.rerollCost ?? TOWER_REROLL_COST;
+    this.dom.btnTowerReroll.disabled = rerollsLeft <= 0;
+    this.dom.btnTowerReroll.textContent =
+      rerollsLeft > 0 ? `🎲 换一批 (${cost}🎵 · 剩${rerollsLeft}次)` : '🎲 本轮重掷已用完';
+
+    this.dom.towerBlessingModal.classList.remove('hidden');
+    this.syncPauseState();
+  }
+
+  _renderTowerChoiceCards(choices) {
+    this.dom.towerChoicesList.innerHTML = '';
+    choices.forEach((b) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'tower-choice-card';
+      btn.style.setProperty('--choice-color', b.color || '#2563EB');
+      btn.innerHTML = `
+        <span class="tc-icon">${b.icon}</span>
+        <span class="tc-body">
+          <span class="tc-top">
+            <strong class="tc-name">${b.name}</strong>
+            <span class="tc-tag">${b.tag}</span>
+          </span>
+          <small class="tc-desc">${b.desc}</small>
+        </span>
+      `;
+      btn.addEventListener('click', () => {
+        this.audio.ensureContext();
+        const res = this.engine.chooseTowerBlessing(b.id);
+        if (res.ok) {
+          this.dom.towerBlessingModal.classList.add('hidden');
+          this._lastTowerPayload = null;
+          this.syncPauseState();
+        }
+      });
+      this.dom.towerChoicesList.appendChild(btn);
+    });
+  }
+
+  _updateVictoryTagUi() {
+    if (this._selectedTagIdx == null) {
+      this.dom.victoryTagText.textContent = '战书签：默认邀请（点击挑选 6 款安全战书）';
+    } else {
+      const txt = getSafeChallengeTag(this._selectedTagIdx);
+      this.dom.victoryTagText.textContent = `战书签 ${this._selectedTagIdx + 1}/6：${txt}`;
+    }
   }
 
   openVictoryModal(data) {
     this._lastVictoryData = data;
     this._lastVictoryRecital = data.recital || null;
+    this._selectedTagIdx = null;
+    this._updateVictoryTagUi();
+
     this.dom.victoryNewRecord.classList.toggle('hidden', !data.isNewRecord);
-    this.dom.victoryCoinBadge.classList.toggle('hidden', !(data.coinsEarned > 0));
-    this.dom.victoryCoinText.textContent = `+${data.coinsEarned || 0} 🎵 音符币`;
-    // P0-3 / P1-15 修复：未接入真实激励广告 SDK 时隐藏「双倍领取」，杜绝免费双倍导致音符币通胀！
-    const showDouble = Boolean(data.canDoubleCoins && hasWebRewardedAd());
+    this.dom.victoryParCrown.classList.toggle('hidden', !data.earnedPar);
+
+    // 清晰拆分 baseCoins 与百关 chestCoins（宝箱绝不混入双倍显示！）
+    const baseCoins = data.baseCoins != null ? data.baseCoins : data.coinsEarned || 0;
+    const chestCoins = data.chestCoins || 0;
+    const hasAnyCoins = baseCoins > 0 || chestCoins > 0;
+    this.dom.victoryCoinBadge.classList.toggle('hidden', !hasAnyCoins);
+    this.dom.victoryCoinText.textContent = baseCoins > 0 ? `+${baseCoins} 🎵 音符币` : '通关奖励';
+    this.dom.victoryChestText.classList.toggle('hidden', chestCoins <= 0);
+    if (chestCoins > 0) {
+      this.dom.victoryChestText.textContent = `🎁 章节宝箱 +${chestCoins}🎵`;
+    }
+
+    const showDouble = Boolean(data.canDoubleCoins && baseCoins > 0 && hasWebRewardedAd());
     this.dom.btnDoubleCoins.classList.toggle('hidden', !showDouble);
     this.dom.btnDoubleCoins.disabled = false;
     this.dom.btnDoubleCoins.textContent = '📺 广告双倍';
 
     this.dom.victoryTitle.textContent = data.isBonusClearSummary
       ? '全图完美清场！'
-      : data.mode === 'concert'
-        ? `乐章完成 · ${data.concertGrade || 'S'} 级！`
-        : data.isAllCleared
-          ? '全图完美清空！'
-          : '蓝箭成功逃脱！';
+      : data.isHelpSolved
+        ? '🆘 破局救援成功！'
+        : data.pkWon
+          ? `⚔️ 反杀好友省 ${data.pkSavedMoves} 步！`
+          : data.mode === 'concert'
+            ? `乐章完成 · ${data.concertGrade || 'S'} 级！`
+            : data.isAllCleared
+              ? '全图完美清空！'
+              : '蓝箭成功逃脱！';
     this.dom.victorySub.textContent = `乐句完美收束 ·《${data.songName}》`;
 
     this.dom.victoryStarReason.textContent = data.starHint || '❤️ 满血通关可得 ★★★';
@@ -753,6 +1125,17 @@ class MobileApp {
     this.dom.statPar.textContent = String(data.parMoves);
     this.dom.statTime.textContent = `${data.elapsedSec.toFixed(1)}秒`;
     this.dom.statCombo.textContent = `×${data.maxCombo}`;
+
+    // U4 临门一脚进度条
+    const teaser = data.nextGoalTeaser || this.engine.getNextGoalTeaser();
+    this._currentGoalTeaser = teaser;
+    this.dom.victoryGoalTeaser.classList.toggle('hidden', !teaser);
+    if (teaser) {
+      const pct = Math.max(5, Math.min(100, Math.round((teaser.ratio || 0) * 100)));
+      this.dom.victoryGoalLabel.textContent = `${teaser.icon || '🎯'} ${teaser.label}`;
+      this.dom.victoryGoalPct.textContent = pct >= 100 ? '可领!' : `${pct}%`;
+      this.dom.victoryGoalFill.style.width = `${pct}%`;
+    }
 
     const stars = this.dom.victoryStars.querySelectorAll('.star');
     stars.forEach((el, i) => {
@@ -764,26 +1147,51 @@ class MobileApp {
     this.dom.btnPlayRecital.classList.toggle('hidden', !hasRecital);
     this.dom.btnPlayRecital.innerHTML = '🎧<span>回放</span>';
 
-    const canKeep = !data.isAllCleared && !data.isBonusClearSummary && data.remaining > 0;
+    const canKeep = !data.isAllCleared && !data.isBonusClearSummary && data.remaining > 0 && data.mode !== 'tower';
     this.dom.btnKeepClearing.classList.toggle('hidden', !canKeep);
+
+    this.dom.victoryShareLabel.textContent = data.pkWon ? '回敬战书' : data.isHelpSolved ? '晒破局' : '战绩图';
+    this.dom.btnCopyDailyReport.classList.toggle('hidden', data.mode !== 'daily');
     this.dom.btnVictoryNext.textContent = data.nextLabel;
     this.dom.victoryModal.classList.remove('hidden');
     this.syncPauseState();
   }
 
   openGameOverModal(data) {
+    this._lastGameOverData = data;
     const isTimeout = data.cause === 'timeout';
-    this.dom.gameOverEmoji.textContent = isTimeout ? '⏰' : '💔';
-    this.dom.gameOverTitle.textContent = isTimeout ? `限时结束 · 连闯 ${data.rushStage} 关！` : '红心耗尽';
+    const isTower = data.mode === 'tower';
+    this.dom.gameOverEmoji.textContent = isTimeout ? '⏰' : isTower ? '🗼' : '💔';
+    this.dom.gameOverTitle.textContent = isTimeout
+      ? `限时结束 · 连闯 ${data.rushStage} 关！`
+      : isTower
+        ? `止步试炼塔 F${data.towerFloor || 1}`
+        : '红心耗尽';
     this.dom.gameOverSub.textContent = isTimeout
       ? `本局总分 ${data.rushScore}（历史最高连闯 ${data.bestRush} 关），再来冲刺！`
       : hasWebRewardedAd()
         ? '观看赞助短片即可续命 +1 ❤️ 并保留当前棋盘，也可重新挑战本关！'
         : `消耗 ${COIN_REVIVE_COST} 🎵 音符币即可续命 +1 ❤️ 并保留当前棋盘（当前余额 ${this.engine.save.coins}🎵）`;
+
+    // 连胜保连胜柔和提示 / 试炼塔流派战绩小结
+    if (isTower) {
+      this.dom.gameOverStreakHint.textContent = `✦ ${data.towerBuild || '纯技破塔流'} · 本轮总分 ${data.towerScore || 0}`;
+      this.dom.gameOverStreakHint.classList.remove('hidden');
+    } else if (!isTimeout && data.canRevive && (data.winStreak || 0) >= 2) {
+      this.dom.gameOverStreakHint.textContent = `🔥 当前 ${data.winStreak} 连胜！续命即可保住连胜`;
+      this.dom.gameOverStreakHint.classList.remove('hidden');
+    } else {
+      this.dom.gameOverStreakHint.classList.add('hidden');
+    }
+
     this.dom.btnRevive.textContent = hasWebRewardedAd()
       ? '📺 看广告续命 (+1 ❤️)'
       : `🎵 ${COIN_REVIVE_COST} 币续命复活 (+1 ❤️)`;
     this.dom.btnRevive.classList.toggle('hidden', !data.canRevive);
+    this.dom.btnRetry.textContent = isTower ? '从 F1 重新爬塔' : '重新挑战本关';
+    this.dom.btnTowerOverShare.classList.toggle('hidden', !isTower);
+    // 🆘 发群考大家：纯自愿弱化次按钮，严禁任何金币/复活利诱
+    this.dom.btnGameOverHelp.classList.toggle('hidden', isTimeout || isTower || data.mode === 'rush');
     this.dom.gameOverModal.classList.remove('hidden');
     this.syncPauseState();
   }
@@ -861,7 +1269,6 @@ class MobileApp {
       this.dom.songList.appendChild(item);
     });
 
-    // 乐器音色库
     const curTimbre = this.engine.save.settings?.timbreOverride || 'auto';
     this.dom.timbreList.innerHTML = '';
     TIMBRE_CATALOG.forEach((tb) => {
@@ -926,7 +1333,6 @@ class MobileApp {
       this.dom.themeGrid.appendChild(btn);
     });
 
-    // 箭头外观皮肤列表（整百章节免费解锁或用音符币收藏）
     const curSkin = snap.arrowSkin || 'classic';
     this.dom.skinGrid.innerHTML = '';
     ARROW_SKIN_CATALOG.forEach((sk) => {
@@ -964,12 +1370,22 @@ class MobileApp {
     this.syncPauseState();
   }
 
-  openStatsModal() {
+  setStatsTab(tab) {
+    this._activeStatsTab = tab;
+    this.dom.tabStatsQuests.classList.toggle('active', tab === 'quests');
+    this.dom.tabStatsCalendar.classList.toggle('active', tab === 'calendar');
+    this.dom.tabStatsCareer.classList.toggle('active', tab === 'career');
+    this.dom.statsQuestsPanel.classList.toggle('hidden', tab !== 'quests');
+    this.dom.statsCalendarPanel.classList.toggle('hidden', tab !== 'calendar');
+    this.dom.statsCareerPanel.classList.toggle('hidden', tab !== 'career');
+  }
+
+  openStatsModal(defaultTab = this._activeStatsTab) {
     const snap = this.engine.getHudSnapshot();
     const st = this.engine.save.stats;
     const unlocked = new Set(this.engine.save.achievements || []);
 
-    // 每日签到 7 日视图
+    // === Tab 1: 每日签到 + 今日三阶悬赏 ===
     const canCheckin = this.engine.canClaimDailyCheckin();
     const streak = snap.checkinStreak || 0;
     this.dom.btnClaimCheckin.textContent = canCheckin ? '立即签到' : '今日已签 ✓';
@@ -982,10 +1398,70 @@ class MobileApp {
       return `<div class="checkin-day ${done ? 'done' : isNext ? 'today' : ''}">D${dayNum}<br>+${rew}</div>`;
     }).join('');
 
-    // 断签补签按钮
+    const dq = this.engine.getDailyQuestStatuses();
+    this.dom.dailyQuestsProgress.textContent = `${dq.claimedCount} / ${dq.items.length}`;
+    this.dom.dailyQuestsList.innerHTML = '';
+    dq.items.forEach((q) => {
+      const row = document.createElement('div');
+      row.className = 'goal-row' + (q.claimed ? ' claimed' : '');
+      row.innerHTML = `
+        <span class="quest-row-meta">
+          <strong>${q.icon} ${q.title}</strong>
+          <small>进度 ${q.current}/${q.target}</small>
+        </span>
+        <button class="goal-btn" type="button" ${q.claimed || !q.done ? 'disabled' : ''}>
+          ${q.claimed ? '已领取' : q.done ? `领 +${q.reward}🎵` : `+${q.reward}🎵`}
+        </button>
+      `;
+      row.querySelector('.goal-btn').addEventListener('click', () => {
+        if (this.engine.claimDailyQuest(q.id).ok) this.openStatsModal('quests');
+      });
+      this.dom.dailyQuestsList.appendChild(row);
+    });
+    this.dom.btnClaimQuestBonus.disabled = !dq.canClaimBonus;
+    this.dom.btnClaimQuestBonus.textContent = dq.bonusClaimed
+      ? '✓ 今日 3/3 悬赏礼盒已领取'
+      : dq.canClaimBonus
+        ? `🎁 开启今日 3/3 悬赏礼盒 (+${dq.bonusReward}🎵)`
+        : `🎁 领取全部 3 项悬赏可开礼盒 (+${dq.bonusReward}🎵)`;
+
+    // === Tab 2: 月度 7 列每日手账日历 + 月里程碑 + 补签 ===
+    const cal = this.engine.getMonthlyCalendarSummary();
+    this.dom.calMonthTitle.textContent = `${cal.year}年${cal.month}月 · 每日同题手账`;
+    this.dom.calMonthCount.textContent = `本月已破 ${cal.completedCount} 天 · 当前连签 ${st.dailyStreak || 0} 天`;
     this.dom.btnRepairStreak.classList.toggle('hidden', !snap.canRepairStreak);
 
-    // 7 日新手目标
+    const completedSet = new Set(cal.completedDays);
+    const calCells = [];
+    for (let b = 0; b < cal.firstWeekday; b++) {
+      calCells.push('<div class="cal-day-cell empty"></div>');
+    }
+    for (let d = 1; d <= cal.daysInMonth; d++) {
+      const cls = ['cal-day-cell'];
+      if (completedSet.has(d)) cls.push('done');
+      if (d === cal.todayDay) cls.push('today');
+      calCells.push(`<div class="${cls.join(' ')}">${completedSet.has(d) ? '✓' : d}</div>`);
+    }
+    this.dom.monthCalendarGrid.innerHTML = calCells.join('');
+    this.dom.calEarnedTitle.textContent = cal.earnedTitle ? `已获【${cal.earnedTitle}】` : '满 7 天解锁月称号';
+
+    this.dom.monthMilestonesList.innerHTML = '';
+    cal.milestones.forEach((ms) => {
+      const row = document.createElement('div');
+      row.className = 'month-ms-row' + (ms.claimed ? ' claimed' : '');
+      row.innerHTML = `
+        <span>${ms.badge} <strong>${ms.title}</strong> <small>(本月 ${Math.min(cal.completedCount, ms.days)}/${ms.days}天)</small></span>
+        <button class="goal-btn" type="button" ${ms.claimed || !ms.done ? 'disabled' : ''}>
+          ${ms.claimed ? '已领取' : ms.done ? `领 +${ms.reward}🎵` : `+${ms.reward}🎵`}
+        </button>
+      `;
+      row.querySelector('.goal-btn').addEventListener('click', () => {
+        if (this.engine.claimMonthlyMilestone(ms.days, cal.monthKey).ok) this.openStatsModal('calendar');
+      });
+      this.dom.monthMilestonesList.appendChild(row);
+    });
+
+    // === Tab 3: 7 日新手目标 + 生涯统计 + 18 项成就 ===
     const goals = this.engine.getNewcomerGoalStatuses();
     this.dom.goalsList.innerHTML = '';
     goals.forEach((g) => {
@@ -998,19 +1474,20 @@ class MobileApp {
         </button>
       `;
       row.querySelector('.goal-btn').addEventListener('click', () => {
-        if (this.engine.claimNewcomerGoal(g.id).ok) this.openStatsModal();
+        if (this.engine.claimNewcomerGoal(g.id).ok) this.openStatsModal('career');
       });
       this.dom.goalsList.appendChild(row);
     });
 
+    const towerBest = snap.tower?.bestFloor || 0;
     const cells = [
       { v: snap.clearedCount, k: '通关总数' },
-      { v: `⭐ ${snap.totalStars}`, k: '累计星数' },
-      { v: `🎵 ${snap.coins}`, k: '音符币' },
+      { v: `⭐ ${snap.totalStars}`, k: '主线星数' },
+      { v: `👑 ${snap.totalParCrowns || 0}`, k: '最优皇冠' },
+      { v: `🔥 ${snap.winStreak?.best || 0}`, k: '最高连胜' },
       { v: `×${st.maxComboEver || 0}`, k: '最高连击' },
       { v: st.perfectThreeStars || 0, k: '满星 ★★★' },
-      { v: st.totalArrowsCleared || 0, k: '放飞箭数' },
-      { v: `${st.dailyStreak || 0}天`, k: `连签(共${st.dailyCompletedDates?.length || 0}天)` },
+      { v: towerBest > 0 ? `F${towerBest}` : '-', k: '本周试炼塔' },
       { v: `${st.songsPlayed?.length || 0}/${SONGS.length}`, k: '已奏曲目' },
     ];
     this.dom.careerGrid.innerHTML = cells
@@ -1029,6 +1506,7 @@ class MobileApp {
       </div>`
     ).join('');
 
+    this.setStatsTab(defaultTab || 'quests');
     this.dom.statsModal.classList.remove('hidden');
     this.syncPauseState();
   }
@@ -1068,10 +1546,7 @@ class MobileApp {
   }
 
   openLevelsModal(forcedChapterIdx = null) {
-    const mode =
-      this.engine.mode === 'daily' || this.engine.mode === 'weekly' || this.engine.mode === 'rush' || this.engine.mode === 'custom'
-        ? 'classic'
-        : this.engine.mode;
+    const mode = ['classic', 'clear_all', 'twist', 'concert'].includes(this.engine.mode) ? this.engine.mode : 'classic';
     const isConcert = mode === 'concert';
     const isTwist = mode === 'twist';
     const maxUnlockedIdx = this.engine.getMaxUnlockedIdx(mode);
@@ -1101,6 +1576,7 @@ class MobileApp {
       jumpLbl.textContent = isTwist ? '快速前往已解锁关卡' : `快速直达已解锁关号（1–${maxUnlockedNum}）`;
     }
 
+    // 1~10 大境界快切行
     this.dom.realmTabs.classList.toggle('hidden', isConcert || isTwist);
     if (!isConcert && !isTwist) {
       this.dom.realmTabs.innerHTML = '';
@@ -1125,14 +1601,16 @@ class MobileApp {
       }
     } else {
       this.dom.tierTabs.classList.remove('hidden');
+      // 音律乐章统一对齐 Core 的 120 关（12 曲 × 10 轮 = 12 章节页）！
+      const totalConcertChaps = Math.max(10, Math.ceil(getCampaignLength('concert') / 10));
       const realmStartChap = isConcert ? 0 : Math.floor(activeChapter / 10) * 10;
-      const chapCount = isConcert ? 5 : 10;
+      const chapCount = isConcert ? totalConcertChaps : 10;
       for (let offset = 0; offset < chapCount; offset++) {
         const cIdx = realmStartChap + offset;
         const sNum = cIdx * 10 + 1;
         const tab = document.createElement('button');
         tab.className = 'tier-tab' + (cIdx === activeChapter ? ' active' : '');
-        tab.textContent = isConcert ? `第${offset + 1}轮` : `${sNum}-${sNum + 9}`;
+        tab.textContent = isConcert ? `第${offset + 1}组` : `${sNum}-${sNum + 9}`;
         tab.addEventListener('click', () => this.openLevelsModal(cIdx));
         this.dom.tierTabs.appendChild(tab);
       }
@@ -1142,22 +1620,26 @@ class MobileApp {
     const countInChapter = isTwist ? Math.min(10, Math.max(1, maxUnlockedIdx - startIdx + 1)) : 10;
     const specs = [];
     let earnedStars = 0;
+    let earnedCrowns = 0;
     for (let i = 0; i < countInChapter; i++) {
       const sp = getLevelSpec(mode, startIdx + i);
       specs.push(sp);
       const rec = this.engine.save.completed[`${mode}:${sp.id}`];
-      if (rec) earnedStars += rec.stars;
+      if (rec) {
+        earnedStars += rec.stars;
+        if (rec.par) earnedCrowns++;
+      }
     }
 
     const chapInfo = getChapterSummary(mode, activeChapter);
     this.dom.tierSummary.innerHTML = isTwist
       ? `
       <span>🧩 机关奇遇 · 逐关解锁挑战</span>
-      <span class="ts-stars">★ ${earnedStars}</span>
+      <span class="ts-stars">★ ${earnedStars}${earnedCrowns > 0 ? ` · 👑${earnedCrowns}` : ''}</span>
     `
       : `
       <span>第 ${chapInfo.chapter} 阶（${chapInfo.range}关）· ${chapInfo.realm.badge}${chapInfo.realm.name}</span>
-      <span class="ts-stars">★ ${earnedStars}/30</span>
+      <span class="ts-stars">★ ${earnedStars}/30${earnedCrowns > 0 ? ` · 👑${earnedCrowns}` : ''}</span>
     `;
 
     this.dom.levelsGrid.innerHTML = '';
@@ -1176,8 +1658,10 @@ class MobileApp {
         ? '<span class="lc-lock-txt">🔒 通关前置解锁</span>'
         : [0, 1, 2].map((i) => `<span class="${i < stars ? 'on' : ''}">★</span>`).join('');
       const bestHtml = !locked && rec ? `<span class="lc-best">最佳 ${rec.moves}步 · ${rec.time}s</span>` : '';
+      const crownHtml = !locked && rec?.par ? '<span class="lc-crown" title="最优步数/完美皇冠">👑</span>' : '';
       const icon = locked ? '🔒' : SHAPES[lvl.shapeId]?.icon || '➔';
       btn.innerHTML = `
+        ${crownHtml}
         <span class="lc-ico">${icon}</span>
         <span class="lc-name">第${lvl.num}关 · ${lvl.name}</span>
         <span class="lc-diff ${this.getDiffClass(lvl.difficulty)}">${diffTier.label}</span>
@@ -1202,61 +1686,115 @@ class MobileApp {
     this.syncPauseState();
   }
 
-  /** 生成动态 5:4 战绩分享图并附带可直达同题 PK 链接！ */
-  async shareCurrentLevel(victoryData = null) {
+  /** 生成动态 5:4 真实箭阵战绩/求援/试炼塔分享图并附带 share-codec 规范化同题链接 */
+  async shareCurrentLevel(victoryData = null, extra = {}) {
     const snap = this.engine.getHudSnapshot();
+    const isHelp = Boolean(extra.isHelpRequest);
+    const towerPayload = extra.towerPayload || null;
+    const goData = extra.gameOverData || null;
+    const mode = towerPayload ? 'tower' : snap.mode;
+    const spec = towerPayload?.spec || goData?.spec || snap.spec;
+    const towerFloor = towerPayload?.floor || goData?.towerFloor || snap.towerFloor || spec?.floor || 1;
+    const towerBuild =
+      towerPayload?.buildTitle ||
+      goData?.towerBuild ||
+      snap.tower?.activeRun?.buildTitle ||
+      '';
+    const initialBoard =
+      victoryData?.initialBoard || towerPayload?.initialBoard || goData?.initialBoard || snap.initialBoard || null;
+    const tagId = !isHelp ? this._selectedTagIdx : null;
+
+    // 统一由 share-codec 编码参数：反杀回敬强制写入我方步数并清除 help=1；daily/weekly/tower 强制带 date/week
+    const dateKey =
+      mode === 'daily'
+        ? spec?.id?.startsWith('daily-')
+          ? spec.id.slice(6)
+          : getTodayKey()
+        : undefined;
+    const weekKey =
+      mode === 'weekly' || mode === 'tower'
+        ? spec?.weekKey || (spec?.id?.startsWith('weekly-') ? spec.id.slice(7) : getWeekKey())
+        : undefined;
+
+    const queryStr = encodeShareQuery({
+      mode,
+      spec,
+      level: spec?.num,
+      floor: towerFloor,
+      date: dateKey,
+      week: weekKey,
+      fm: !isHelp && victoryData ? victoryData.moves : null,
+      fs: !isHelp && victoryData ? victoryData.stars : null,
+      ft: !isHelp && victoryData ? Number(victoryData.elapsedSec.toFixed(1)) : null,
+      help: isHelp,
+      tag: tagId,
+      customSpec: mode === 'custom' ? spec : null,
+    });
+
     const url = new URL(window.location.href);
-    url.search = '';
-    url.searchParams.set('mode', snap.mode);
-    if (snap.mode === 'custom' && snap.spec) {
-      url.searchParams.set('shape', snap.spec.shapeId);
-      url.searchParams.set('diff', String(snap.spec.difficulty));
-      url.searchParams.set('obj', snap.spec.objective || 'free_blue');
-      url.searchParams.set('twist', snap.spec.twistPreset || 'none');
-      url.searchParams.set('seed', String(snap.spec.customSeed || 2026));
-    } else if (snap.mode !== 'daily' && snap.mode !== 'weekly') {
-      url.searchParams.set('level', String(snap.spec.num));
-    }
-    if (victoryData) {
-      url.searchParams.set('fm', String(victoryData.moves));
-      url.searchParams.set('fs', String(victoryData.stars));
-    }
+    url.search = queryStr ? `?${queryStr}` : '';
 
-    const shareText = victoryData
-      ? `我在《箭弦清音》以 ${'★'.repeat(victoryData.stars)}（${victoryData.moves}步 · ${victoryData.elapsedSec.toFixed(1)}秒）通关【${snap.modeInfo.title} · 第${snap.spec.num}关（编号${snap.fingerprint}）】，奏响《${snap.songShortName}》！点链接直接进入这一关和我 PK：${url.toString()}`
-      : `我在《箭弦清音》挑战【${snap.modeInfo.title} · 第${snap.spec.num}关（编号${snap.fingerprint}）】，点链接直接同题 PK：${url.toString()}`;
+    const titleText = formatShareTitle({
+      mode,
+      spec,
+      fingerprint: snap.fingerprint,
+      isHelpRequest: isHelp,
+      towerFloor,
+      towerBuild,
+      victoryData,
+      challengeMeta: snap.challengeMeta,
+      tagId,
+    });
+    const shareText = `${titleText} ${url.toString()}`;
 
-    this.engine.analytics.track('share_click', { mode: snap.mode, levelNum: snap.spec.num, hasVictory: Boolean(victoryData) }, this.engine.save);
+    this.engine.analytics.track(
+      'share_click',
+      { mode, levelNum: spec?.num || 1, hasVictory: Boolean(victoryData), isHelp },
+      this.engine.save
+    );
 
-    // 渲染动态 5:4 战绩卡片
+    // 渲染真实初始箭阵 5:4 战绩/战书/求援卡
     let shareFile = null;
     try {
       const cardCanvas = document.createElement('canvas');
       drawShareCard(cardCanvas, {
+        mode,
+        initialBoard,
         shape: snap.shape,
         modeTitle: snap.modeInfo.title,
-        levelLabel: snap.mode === 'daily' ? snap.spec.name : `第 ${snap.spec.num} 关 · ${snap.spec.name}`,
+        levelLabel: formatShareLevelLabel({ mode, spec, towerFloor, date: dateKey, week: weekKey, rushStage: snap.rushStage }),
         stars: victoryData ? victoryData.stars : 3,
-        moves: victoryData ? victoryData.moves : snap.moves,
+        moves: victoryData ? victoryData.moves : towerPayload ? towerPayload.moves : snap.moves,
         parMoves: snap.parMoves,
-        elapsedSec: victoryData ? victoryData.elapsedSec : 0,
+        totalArrows: snap.totalArrows,
+        elapsedSec: victoryData ? victoryData.elapsedSec : towerPayload ? towerPayload.elapsedSec : 0,
         maxCombo: victoryData ? victoryData.maxCombo : Math.max(1, snap.maxCombo),
         songName: snap.songName,
         fingerprint: snap.fingerprint,
+        isHelpRequest: isHelp,
+        friendMoves: victoryData?.challengeMeta?.friendMoves || null,
+        towerFloor: mode === 'tower' ? towerFloor : null,
+        buildTitle: towerBuild,
+        blessings: towerPayload?.blessings || snap.towerBlessings || [],
+        concertGrade: victoryData?.concertGrade || null,
+        achievedPar: Boolean(victoryData?.earnedPar),
+        dailyStreak: victoryData?.dailyStreak ?? snap.stats?.dailyStreak ?? 0,
+        winStreak: victoryData?.winStreak ?? snap.winStreak?.current ?? 0,
+        tagId,
       });
+
       const blob = await new Promise((res) => cardCanvas.toBlob(res, 'image/png'));
       if (blob) {
         shareFile = new File([blob], `ArrowChime-${snap.fingerprint}.png`, { type: 'image/png' });
-        // 若支持 Web Share Files 则直接弹出系统图文分享；用户取消分享时安静退出不重复弹窗
         if (navigator.canShare && shareFile && navigator.canShare({ files: [shareFile] })) {
           try {
-            await navigator.share({ title: '箭弦清音 · 同题PK', text: shareText, files: [shareFile] });
+            await navigator.share({ title: titleText, text: shareText, files: [shareFile] });
             return;
           } catch (err) {
             if (err && err.name === 'AbortError') return;
           }
         }
-        if (victoryData) {
+        if (victoryData || isHelp || towerPayload || goData) {
           const dlUrl = URL.createObjectURL(blob);
           const a = document.createElement('a');
           a.href = dlUrl;
@@ -1272,16 +1810,23 @@ class MobileApp {
         .writeText(shareText)
         .then(() =>
           this.showToast(
-            victoryData ? `🖼️ 已保存战绩图并复制同题 PK 链接（编号 ${snap.fingerprint}）！` : `📤 已复制同题 PK 链接（好友点开直达本关）！`
+            isHelp
+              ? `🆘 已保存求援图并复制群考链接（#${snap.fingerprint}）！`
+              : victoryData || towerPayload || goData
+                ? `🖼️ 已保存真实箭阵战绩图并复制同题链接（#${snap.fingerprint}）！`
+                : `📤 已复制同题 PK 链接（好友点开直达本关）！`
           )
         )
-        .catch(() => this.showToast(`编号 ${snap.fingerprint} · ${snap.spec.name}`));
+        .catch(() => this.showToast(`编号 ${snap.fingerprint} · ${spec?.name || ''}`));
     } else {
-      this.showToast(`本关编号 ${snap.fingerprint} · ${snap.spec.name}`);
+      this.showToast(`本关编号 ${snap.fingerprint} · ${spec?.name || ''}`);
     }
   }
 
   loop(ts) {
+    this._rafId = 0;
+    if (!this.shouldRunLoop()) return;
+
     const dt = Math.min(0.05, Math.max(0.001, (ts - this.lastFrameTs) / 1000));
     this.lastFrameTs = ts;
     this.engine.step(dt, ts / 1000);
@@ -1301,15 +1846,43 @@ class MobileApp {
         this.dom.rushTimer.classList.toggle('urgent', this.engine.rushTimeLeft <= 12);
       }
     }
-    requestAnimationFrame((nextTs) => this.loop(nextTs));
+
+    if (this.engine.mode === 'tower' && (this.engine.state.eagleEyeRemainingSec || 0) > 0) {
+      const secTxt = String(Math.ceil(this.engine.state.eagleEyeRemainingSec));
+      if (secTxt !== this._lastEagleText) {
+        this._lastEagleText = secTxt;
+        this.renderHud(this.engine.getHudSnapshot());
+      }
+    }
+
+    if (this.shouldRunLoop()) {
+      this._rafId = requestAnimationFrame((nextTs) => this.loop(nextTs));
+    }
   }
 
   bindEvents() {
     window.addEventListener('resize', () => {
       if (!this._inHome) this.attachAndResizeCanvas();
     });
-    window.addEventListener('touchstart', () => this.audio.unlockIOS(), { once: true, passive: true });
-    document.addEventListener('visibilitychange', () => this.syncPauseState());
+    window.addEventListener('touchstart', () => {
+      this.audio.unlockIOS();
+      this.audio.resumeIfNeeded();
+    }, { passive: true });
+    window.addEventListener('pageshow', () => {
+      this.audio.resumeIfNeeded();
+      this.syncPauseState();
+    });
+    window.addEventListener('focus', () => {
+      this.audio.resumeIfNeeded();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) {
+        this.audio.resumeIfNeeded();
+      } else {
+        this.audio.stopRecital();
+      }
+      this.syncPauseState();
+    });
 
     // 首页按钮
     this.dom.btnHomeContinue.addEventListener('click', () => {
@@ -1322,7 +1895,7 @@ class MobileApp {
         this.engine.claimDailyCheckin();
         this.renderHomeScreen();
       } else {
-        this.openStatsModal();
+        this.openStatsModal('quests');
       }
     });
     this.dom.btnHomeSettings.addEventListener('click', () => this.openSettingsModal());
@@ -1331,13 +1904,19 @@ class MobileApp {
       this.enterGameView();
       this.engine.startLevel('daily', 0);
     });
-    this.dom.btnHomeWeekly.addEventListener('click', () => {
+    this.dom.btnHomeTower.addEventListener('click', () => {
+      const unlocks = this.engine.getUnlockState();
+      if (!unlocks.modes.tower) {
+        this.showToast('🔒 清音试炼塔：过 3 关解锁（也可在设置中一键全开）');
+        return;
+      }
       this.audio.ensureContext();
       this.enterGameView();
-      this.engine.startLevel('weekly', 0);
+      const hasActive = Boolean(this.engine.getTowerState().activeRun);
+      this.engine.startTowerRun({ resume: hasActive });
     });
     this.dom.btnHomeAlbum.addEventListener('click', () => this.openMusicModal('songs'));
-    this.dom.btnHomeGoals.addEventListener('click', () => this.openStatsModal());
+    this.dom.btnHomeGoals.addEventListener('click', () => this.openStatsModal('quests'));
     this.dom.btnHomeLevels.addEventListener('click', () => this.openLevelsModal());
     this.dom.btnBackHome.addEventListener('click', () => {
       this.engine.abandonCurrentLevel('return_home');
@@ -1349,12 +1928,18 @@ class MobileApp {
       if (!btn) return;
       const targetMode = btn.dataset.mode;
       const unlocks = this.engine.getUnlockState();
-      if (!unlocks.modes[targetMode]) {
+      if (targetMode !== 'daily' && !unlocks.modes[targetMode]) {
         this.showToast('🔒 继续闯关即可解锁该模式（或在设置中一键全开）');
         return;
       }
+      this.audio.ensureContext();
       this.hideAllModals();
-      const resumeIdx = targetMode === 'daily' || targetMode === 'rush' ? 0 : this.engine.getSavedLevelIdx(targetMode);
+      if (targetMode === 'tower') {
+        const hasActive = Boolean(this.engine.getTowerState().activeRun);
+        this.engine.startTowerRun({ resume: hasActive });
+        return;
+      }
+      const resumeIdx = targetMode === 'daily' || targetMode === 'weekly' || targetMode === 'rush' ? 0 : this.engine.getSavedLevelIdx(targetMode);
       this.engine.startLevel(targetMode, resumeIdx);
     });
 
@@ -1363,13 +1948,17 @@ class MobileApp {
     this.dom.tabSongs.addEventListener('click', () => this.setMusicTab('songs'));
     this.dom.tabTimbres.addEventListener('click', () => this.setMusicTab('timbres'));
 
+    this.dom.tabStatsQuests.addEventListener('click', () => this.setStatsTab('quests'));
+    this.dom.tabStatsCalendar.addEventListener('click', () => this.setStatsTab('calendar'));
+    this.dom.tabStatsCareer.addEventListener('click', () => this.setStatsTab('career'));
+
     this.dom.btnChordBurst.addEventListener('click', () => {
       this.audio.ensureContext();
       this.engine.triggerChordBurst();
     });
     this.dom.btnRecenter.addEventListener('click', () => this.engine.resetCamera());
     this.dom.btnLevels.addEventListener('click', () => this.openLevelsModal());
-    this.dom.btnStats.addEventListener('click', () => this.openStatsModal());
+    this.dom.btnStats.addEventListener('click', () => this.openStatsModal('quests'));
     this.dom.btnTheme.addEventListener('click', () => this.openSettingsModal());
     this.dom.btnMute.addEventListener('click', () => this.engine.toggleMute());
     this.dom.btnHelp.addEventListener('click', () => {
@@ -1380,13 +1969,35 @@ class MobileApp {
 
     this.dom.btnClaimCheckin.addEventListener('click', () => {
       if (this.engine.claimDailyCheckin().ok) {
-        this.openStatsModal();
+        this.openStatsModal('quests');
+      }
+    });
+    this.dom.btnClaimQuestBonus.addEventListener('click', () => {
+      if (this.engine.claimDailyQuestBonus().ok) {
+        this.openStatsModal('quests');
       }
     });
     this.dom.btnRepairStreak.addEventListener('click', () => {
       if (this.engine.repairDailyStreak(true).ok) {
-        this.openStatsModal();
+        this.openStatsModal('calendar');
       }
+    });
+
+    // 试炼塔祝福三选一弹窗按钮
+    this.dom.btnTowerReroll.addEventListener('click', () => {
+      const res = this.engine.rerollTowerBlessings();
+      if (res.ok && this._lastTowerPayload) {
+        this._lastTowerPayload.choices = res.choices;
+        this._lastTowerPayload.rerollsLeft = res.rerollsLeft;
+        this._renderTowerChoiceCards(res.choices);
+        const cost = this._lastTowerPayload.rerollCost ?? TOWER_REROLL_COST;
+        this.dom.btnTowerReroll.disabled = res.rerollsLeft <= 0;
+        this.dom.btnTowerReroll.textContent =
+          res.rerollsLeft > 0 ? `🎲 换一批 (${cost}🎵 · 剩${res.rerollsLeft}次)` : '🎲 本轮重掷已用完';
+      }
+    });
+    this.dom.btnTowerMidShare.addEventListener('click', () => {
+      this.shareCurrentLevel(null, { towerPayload: this._lastTowerPayload });
     });
 
     // 设置弹窗控件绑定
@@ -1485,10 +2096,9 @@ class MobileApp {
         this.showToast('请输入大于等于 1 的有效关号！');
         return;
       }
-      const targetMode =
-        this.engine.mode === 'daily' || this.engine.mode === 'weekly' || this.engine.mode === 'rush' || this.engine.mode === 'custom'
-          ? 'classic'
-          : this.engine.mode;
+      const targetMode = ['classic', 'clear_all', 'twist', 'concert'].includes(this.engine.mode)
+        ? this.engine.mode
+        : 'classic';
       const targetIdx = Math.min(9999, val) - 1;
       if (!this.engine.isLevelUnlocked(targetMode, targetIdx)) {
         const maxNum = this.engine.getMaxUnlockedIdx(targetMode) + 1;
@@ -1504,7 +2114,7 @@ class MobileApp {
       if (e.key === 'Enter') handleJump();
     });
 
-    // 工具栏（提示支持每日免费次数耗尽后用音符币兑换 +3 次）
+    // 工具栏
     this.dom.btnHint.addEventListener('click', () => {
       const res = this.engine.triggerHint();
       if (res && res.needRefill) {
@@ -1553,6 +2163,8 @@ class MobileApp {
         this.engine.startLevel('classic', this.engine.getSavedLevelIdx('classic'));
       } else if (getCampaignLength(this.engine.mode) > 0) {
         this.engine.startLevel(this.engine.mode, this.engine.levelIdx + 1);
+      } else if (this.engine.mode === 'tower') {
+        this.engine.startTowerRun({ resume: false });
       } else if (this.engine.mode === 'custom') {
         const nextSeed = Math.floor(1000 + Math.random() * 98999);
         this.engine.startLevel('custom', { ...(this.engine.customSpec || {}), seed: nextSeed });
@@ -1561,7 +2173,7 @@ class MobileApp {
       }
     });
 
-    // 胜利弹窗按钮（仅接入真实激励广告桥接器时才可双倍领币，彻底防止免费刷币！）
+    // 胜利弹窗交互
     this.dom.btnDoubleCoins.addEventListener('click', async () => {
       const bridge = getExternalAdBridge();
       if (!bridge || !bridge.hasRewardedAd()) return;
@@ -1577,11 +2189,41 @@ class MobileApp {
       }
       this.dom.btnDoubleCoins.disabled = false;
     });
+
+    this.dom.victoryGoalTeaser.addEventListener('click', () => {
+      const kind = this._currentGoalTeaser?.kind;
+      if (kind === 'daily_quest' || kind === 'daily_quest_bonus') {
+        this.hideAllModals();
+        this.openStatsModal('quests');
+      } else if (kind === 'newcomer_goal') {
+        this.hideAllModals();
+        this.openStatsModal('career');
+      } else if (kind === 'song_unlock') {
+        this.hideAllModals();
+        this.openMusicModal('songs');
+      } else if (kind === 'cosmetic') {
+        this.hideAllModals();
+        this.openSettingsModal();
+      }
+    });
+
+    this.dom.btnCycleVictoryTag.addEventListener('click', () => {
+      if (this._selectedTagIdx == null) {
+        this._selectedTagIdx = 0;
+      } else if (this._selectedTagIdx + 1 < SAFE_CHALLENGE_TAGS.length) {
+        this._selectedTagIdx += 1;
+      } else {
+        this._selectedTagIdx = null;
+      }
+      this._updateVictoryTagUi();
+    });
+
     this.dom.btnVictoryNext.addEventListener('click', () => {
       this.hideAllModals();
       const target = this.engine.resolveNextLevelTarget();
       this.engine.startLevel(target.mode, target.arg, target.options);
     });
+
     this.dom.btnPlayRecital.addEventListener('click', () => {
       if (!this._lastVictoryRecital) return;
       this.audio.ensureContext();
@@ -1596,24 +2238,36 @@ class MobileApp {
         }
       );
     });
+
     this.dom.btnVictoryShare.addEventListener('click', () => {
       this.shareCurrentLevel(this._lastVictoryData);
     });
+
+    this.dom.btnCopyDailyReport.addEventListener('click', () => {
+      const report = buildDailyEmojiReport(this._lastVictoryData || {});
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard
+          .writeText(report)
+          .then(() => this.showToast('📋 已复制每日无剧透战报，快去群里接龙！', 2400))
+          .catch(() => window.prompt('长按复制每日战报：', report));
+      } else {
+        window.prompt('长按复制每日战报：', report);
+      }
+    });
+
     this.dom.btnKeepClearing.addEventListener('click', () => {
       this.audio.stopRecital();
       this.dom.victoryModal.classList.add('hidden');
       this.syncPauseState();
       this.engine.continueBonusClearing();
     });
+
     this.dom.btnVictoryReplay.addEventListener('click', () => {
       this.hideAllModals();
-      if (this.engine.mode === 'custom') this.engine.startLevel('custom', this.engine.customSpec);
-      else
-        this.engine.startLevel(this.engine.mode, this.engine.levelIdx, {
-          isShareChallenge: Boolean(this.engine.state.isShareChallenge),
-          challengeMeta: this.engine.state.challengeMeta,
-        });
+      this.engine.restartCurrentLevel('replay');
     });
+
+    // 失败弹窗按钮
     this.dom.btnRevive.addEventListener('click', async () => {
       const bridge = getExternalAdBridge();
       if (bridge && bridge.hasRewardedAd()) {
@@ -1632,9 +2286,18 @@ class MobileApp {
         this.syncPauseState();
       }
     });
+
     this.dom.btnRetry.addEventListener('click', () => {
       this.hideAllModals();
       this.engine.restartCurrentLevel('retry');
+    });
+
+    this.dom.btnTowerOverShare.addEventListener('click', () => {
+      this.shareCurrentLevel(null, { gameOverData: this._lastGameOverData });
+    });
+
+    this.dom.btnGameOverHelp.addEventListener('click', () => {
+      this.shareCurrentLevel(null, { isHelpRequest: true, gameOverData: this._lastGameOverData });
     });
 
     document.querySelectorAll('[data-close]').forEach((btn) => {
@@ -1655,10 +2318,11 @@ class MobileApp {
       }
     );
 
-    // 触控与鼠标交互：点击 + 方向拨弦扫箭 + 缩放后拖拽平移 + 双击空白居中 + 双指捏合缩放
+    // 触控与鼠标交互：点击 + 方向拨弦扫箭 + 缩放后拖拽平移 + 双击空白居中 + 双指捏合重锚防跳变
     const canvas = this.dom.canvas;
     canvas.addEventListener('pointerdown', (e) => {
       this.audio.ensureContext();
+      this.audio.resumeIfNeeded();
       canvas.setPointerCapture(e.pointerId);
       this.pointer.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
@@ -1668,6 +2332,7 @@ class MobileApp {
         this.pointer.pinchZoom = this.engine.renderer.zoom;
         this.pointer.dragging = true;
         this.pointer.strumming = false;
+        this.pointer.movedBeyondTap = true;
         return;
       }
 
@@ -1681,6 +2346,7 @@ class MobileApp {
       this.pointer.panStartX = this.engine.renderer.panX;
       this.pointer.panStartY = this.engine.renderer.panY;
       this.engine.beginStrum(e.clientX - rect.left, e.clientY - rect.top);
+      this.wakeLoop();
     });
 
     canvas.addEventListener('pointermove', (e) => {
@@ -1728,11 +2394,28 @@ class MobileApp {
       const wasStrum = this.pointer.strumming;
       const movedFar = this.pointer.movedBeyondTap;
       this.pointer.touches.delete(e.pointerId);
+
+      // 双指捏合先松开一指时重锚剩余触点，彻底杜绝棋盘瞬移或误拨弦！
+      if (this.pointer.touches.size === 1) {
+        const remain = Array.from(this.pointer.touches.values())[0];
+        this.pointer.pinchDist = 0;
+        this.pointer.startX = remain.x;
+        this.pointer.startY = remain.y;
+        this.pointer.panStartX = this.engine.renderer.panX;
+        this.pointer.panStartY = this.engine.renderer.panY;
+        this.pointer.dragging = true;
+        this.pointer.strumming = false;
+        this.pointer.movedBeyondTap = true;
+        this.engine.endStrum();
+        return;
+      }
+
       if (this.pointer.touches.size === 0) {
         this.pointer.down = false;
         this.pointer.dragging = false;
         this.pointer.strumming = false;
         this.pointer.movedBeyondTap = false;
+        this.pointer.pinchDist = 0;
         this.engine.endStrum();
       }
       if (!wasDrag && !wasStrum && !movedFar && e.type === 'pointerup') {
@@ -1774,7 +2457,7 @@ class MobileApp {
       const k = e.key.toLowerCase();
 
       if (this.isAnyModalOpen()) {
-        if (k === 'escape') {
+        if (k === 'escape' && this.dom.privacyModal.classList.contains('hidden') && this.dom.towerBlessingModal.classList.contains('hidden')) {
           this.hideAllModals();
         } else if (k === 'enter' && !this.dom.victoryModal.classList.contains('hidden')) {
           e.preventDefault();
@@ -1800,7 +2483,7 @@ class MobileApp {
       else if (k === 'r') this.dom.btnRestart.click();
       else if (k === 'm') this.engine.toggleMute();
       else if (k === 'l') this.openLevelsModal();
-      else if (k === 'a') this.openStatsModal();
+      else if (k === 'a') this.openStatsModal('quests');
       else if (e.key === 'ArrowLeft') this.dom.btnPrevLevel.click();
       else if (e.key === 'ArrowRight') this.dom.btnNextLevelQuick.click();
     });

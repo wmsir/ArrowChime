@@ -593,6 +593,12 @@ export class MelodyDirector {
     };
   }
 
+  truncateRecordedNotes(len) {
+    if (typeof len === 'number' && len >= 0 && len < this.recordedNotes.length) {
+      this.recordedNotes.length = len;
+    }
+  }
+
   _nextImprovRand() {
     let x = this.improvState | 0;
     x ^= x << 13;
@@ -605,6 +611,7 @@ export class MelodyDirector {
   /** 根据点击速度与连击数返回本次演奏事件 */
   nextEvent(nowSec, combo = 1, isBlue = false, options = {}) {
     const song = this.getCurrentSong();
+    const comboWindow = Math.max(2.6, Number(options.comboWindow) || 2.6);
 
     // 维护最近 6 次点击窗口，计算手速
     this.recentTaps.push(nowSec);
@@ -612,7 +619,7 @@ export class MelodyDirector {
 
     const prevTap = this.recentTaps.length >= 2 ? this.recentTaps[this.recentTaps.length - 2] : nowSec - 9;
     const delta = nowSec - prevTap;
-    if (delta > 2.6) {
+    if (delta > comboWindow) {
       this.recentTaps = [nowSec];
     }
 
@@ -621,7 +628,7 @@ export class MelodyDirector {
       const span = this.recentTaps[this.recentTaps.length - 1] - this.recentTaps[0];
       avgInterval = Math.max(0.08, span / (this.recentTaps.length - 1));
     }
-    this.tapsPerSec = avgInterval < 2.2 ? Math.min(9.9, 1 / avgInterval) : 0;
+    this.tapsPerSec = avgInterval < Math.max(2.2, comboWindow) ? Math.min(9.9, 1 / avgInterval) : 0;
 
     // 速度 + 连击双维度评定合奏层次
     let tier = 0;
@@ -635,7 +642,8 @@ export class MelodyDirector {
     if (isBlue || options.forceRich) tier = Math.max(tier, 2);
     this.ensembleTier = tier;
 
-    const beatInfo = this.getBeatInfo(nowSec);
+    const beatClockSec = typeof options.beatClockSec === 'number' ? options.beatClockSec : nowSec;
+    const beatInfo = this.getBeatInfo(beatClockSec);
 
     const step = this.noteCursor++;
     const chordIdx = Math.floor(step / song.chordSpan) % song.chords.length;

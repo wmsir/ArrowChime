@@ -23,6 +23,7 @@ import {
 } from './generator.js';
 import { SONGS } from './melodies.js';
 import { verifyPuzzle } from './solver.js';
+import { buildTowerFloorSpec } from './tower.js';
 
 export const CAMPAIGN_LEVEL_COUNT = 1000;
 
@@ -81,6 +82,13 @@ export const MODE_INFO = {
     banner: '自定义工坊试炼',
     title: '自定义试炼',
     subtitle: '自由组合 22 种棋盘剪影、难度、机关与种子，一键分享好友同题PK！',
+    objective: 'free_blue',
+  },
+  tower: {
+    id: 'tower',
+    banner: '清音试炼塔',
+    title: '清音试炼塔',
+    subtitle: '每周全球同塔 · 3心跨层续航 · 过层抽取音律祝福冲击更高楼层！',
     objective: 'free_blue',
   },
 };
@@ -398,11 +406,12 @@ export function getLevelSpec(mode, levelIndex) {
   const realm = getRealmInfo(num);
   const wave = WAVE_PROFILE[pos];
 
-  // 音律乐章模式：10 首名曲轮回乐章（每曲对应专属美学剪影与节拍难度）
+  // 音律乐章模式：12 首名曲轮回乐章（每曲对应专属美学剪影与节拍难度）
   if (mode === 'concert') {
-    const song = SONGS[(num - 1) % SONGS.length];
-    const cycle = Math.floor((num - 1) / SONGS.length);
-    const difficulty = Math.round((2.0 + ((num - 1) % SONGS.length) * 0.35 + cycle * 1.4) * 10) / 10;
+    const songCount = SONGS.length;
+    const song = SONGS[(num - 1) % songCount];
+    const cycle = Math.floor((num - 1) / songCount);
+    const difficulty = Math.round((2.0 + ((num - 1) % songCount) * 0.35 + cycle * 1.4) * 10) / 10;
     const normD = Math.min(1, (difficulty - 1.0) / 9.0);
     const shapeId = CONCERT_SHAPES[(num - 1) % CONCERT_SHAPES.length];
     const scale = Math.round((1.0 + Math.min(0.28, normD * 0.3)) * 100) / 100;
@@ -415,8 +424,8 @@ export function getLevelSpec(mode, levelIndex) {
       id: `m${num}`,
       num,
       chapter: cycle + 1,
-      pos: (num - 1) % SONGS.length,
-      realm: { id: cycle, range: `${cycle * 10 + 1}-${(cycle + 1) * 10}`, name: '音律乐章', short: '乐章', badge: '🎼' },
+      pos: (num - 1) % songCount,
+      realm: { id: cycle, range: `${cycle * songCount + 1}-${(cycle + 1) * songCount}`, name: '音律乐章', short: '乐章', badge: '🎼' },
       tier: cycle + 1,
       tierName: `${cycleLabel} · ${song.shortName}`,
       difficulty,
@@ -615,7 +624,7 @@ export function getChapterSummary(mode, chapterIdx) {
       realm: first.realm,
       minDiff: first.difficulty,
       maxDiff: last.difficulty,
-      summary: `🎼 十首名曲完整乐章 · 难度 ${first.difficulty.toFixed(1)}~${last.difficulty.toFixed(1)} · 节拍连奏`,
+      summary: `🎼 ${SONGS.length}首名曲完整乐章 · 难度 ${first.difficulty.toFixed(1)}~${last.difficulty.toFixed(1)} · 节拍连奏`,
     };
   }
 
@@ -677,8 +686,18 @@ export function buildLevel(mode, levelIndexOrSpec) {
       levelIndexOrSpec && typeof levelIndexOrSpec === 'object' && levelIndexOrSpec.shapeId
         ? buildCustomSpec(levelIndexOrSpec)
         : buildCustomSpec({});
+  } else if (mode === 'tower') {
+    const isObj = levelIndexOrSpec && typeof levelIndexOrSpec === 'object';
+    const wk = isObj && typeof levelIndexOrSpec.weekKey === 'string' && levelIndexOrSpec.weekKey ? levelIndexOrSpec.weekKey : getWeekKey();
+    const fl = isObj ? levelIndexOrSpec.floor : Math.max(1, (Number(levelIndexOrSpec) || 0) + (Number(levelIndexOrSpec) === 0 ? 1 : 0));
+    spec = buildTowerFloorSpec(wk, fl, formatDifficultyTier);
   } else if (mode === 'daily') {
-    const today = typeof levelIndexOrSpec === 'string' ? levelIndexOrSpec : getTodayKey();
+    const today =
+      typeof levelIndexOrSpec === 'string' && levelIndexOrSpec
+        ? levelIndexOrSpec
+        : levelIndexOrSpec && typeof levelIndexOrSpec === 'object' && levelIndexOrSpec.date
+          ? levelIndexOrSpec.date
+          : getTodayKey();
     const h = hashString(`${GENERATOR_VERSION}:daily:${today}`);
     const shapeId = ALL_SHAPE_IDS[h % ALL_SHAPE_IDS.length];
     const hasTwist = h % 2 === 0;
@@ -708,7 +727,12 @@ export function buildLevel(mode, levelIndexOrSpec) {
       variant: h % 2,
     };
   } else if (mode === 'weekly') {
-    const week = typeof levelIndexOrSpec === 'string' ? levelIndexOrSpec : getWeekKey();
+    const week =
+      typeof levelIndexOrSpec === 'string' && levelIndexOrSpec
+        ? levelIndexOrSpec
+        : levelIndexOrSpec && typeof levelIndexOrSpec === 'object' && levelIndexOrSpec.week
+          ? levelIndexOrSpec.week
+          : getWeekKey();
     const h = hashString(`${GENERATOR_VERSION}:weekly:${week}`);
     const shapeId = ALL_SHAPE_IDS[(h + 7) % ALL_SHAPE_IDS.length];
     const difficulty = 5.2;
@@ -840,10 +864,12 @@ export function buildLevel(mode, levelIndexOrSpec) {
 }
 
 /** 胜利弹窗期间异步预热下一关缓存，彻底消除大棋盘进关卡顿！ */
-export function prewarmLevel(mode, levelIndex) {
+export function prewarmLevel(mode, levelIndexOrSpec) {
   try {
     if (mode === 'classic' || mode === 'clear_all' || mode === 'twist' || mode === 'concert') {
-      buildLevel(mode, Math.max(0, levelIndex | 0));
+      buildLevel(mode, Math.max(0, levelIndexOrSpec | 0));
+    } else if (mode === 'tower' && levelIndexOrSpec && typeof levelIndexOrSpec === 'object') {
+      buildLevel('tower', levelIndexOrSpec);
     }
   } catch {}
 }

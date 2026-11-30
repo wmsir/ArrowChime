@@ -3,7 +3,8 @@
  * 支持双榜切换：
  *  1. 闯关总榜（arrowchime_score：按主线通关数与总星数排行）
  *  2. 今日同题榜（arrowchime_daily：按今日每日挑战最少步数与最快用时排行）
- * 全文件采用 100% 纯 ES5 语法、零 U+FE0F/U+200D，零白屏兜底。
+ * 修复：通过 wx.getUserInfo(selfOpenId) 真实识别 isSelf 并高亮本人行 + 底部固定展示本人排名条。
+ * 全文件严格采用 100% 纯 ES5 语法、零 U+FE0E/U+FE0F/U+200D、纯 arcTo 圆角绘制。
  */
 
 /* eslint-disable no-var, prefer-arrow-callback */
@@ -18,11 +19,14 @@
   var state = {
     visible: false,
     loading: false,
-    tab: 'campaign', // 'campaign' | 'daily'
+    tab: 'campaign',
     todayKey: '',
     statusHint: '',
     errorCode: '',
+    selfProfile: { openId: '', nickName: '', avatarUrl: '', fetched: false },
     selfInfo: { cleared: 0, stars: 0, bestRush: 0, dailyMoves: 0, dailyTime: 0, dailyStars: 0 },
+    selfRank: 0,
+    selfEntry: null,
     items: [],
     rafId: 0,
     dirty: true,
@@ -52,6 +56,49 @@
     var m = d.getUTCMonth() + 1;
     var day = d.getUTCDate();
     return y + '-' + (m < 10 ? '0' + m : String(m)) + '-' + (day < 10 ? '0' + day : String(day));
+  }
+
+  function fetchSelfProfile(cb) {
+    if (state.selfProfile.fetched || typeof api.getUserInfo !== 'function') {
+      if (cb) cb();
+      return;
+    }
+    try {
+      api.getUserInfo({
+        openIdList: ['selfOpenId'],
+        lang: 'zh_CN',
+        success: function (res) {
+          var list = (res && res.data) || [];
+          var me = list.length > 0 ? list[0] : null;
+          if (me) {
+            state.selfProfile.openId = String(me.openId || me.openid || '');
+            state.selfProfile.nickName = cleanText(me.nickName || me.nickname || '');
+            state.selfProfile.avatarUrl = String(me.avatarUrl || '');
+          }
+          state.selfProfile.fetched = true;
+          if (cb) cb();
+        },
+        fail: function () {
+          state.selfProfile.fetched = true;
+          if (cb) cb();
+        },
+      });
+    } catch (e) {
+      state.selfProfile.fetched = true;
+      if (cb) cb();
+    }
+  }
+
+  function checkIsSelfEntry(u) {
+    if (!u || typeof u !== 'object') return false;
+    var sp = state.selfProfile;
+    var uId = String(u.openid || u.openId || '');
+    if (sp.openId && uId && uId === sp.openId) return true;
+    var uAvatar = String(u.avatarUrl || '');
+    if (sp.avatarUrl && uAvatar && uAvatar === sp.avatarUrl) return true;
+    var uName = cleanText(u.nickname || u.nickName || '');
+    if (sp.nickName && uName && uName === sp.nickName) return true;
+    return false;
   }
 
   function loadAvatar(url) {
@@ -104,11 +151,12 @@
       }
     }
     return {
-      name: cleanText((u && u.nickname) || '清音旅人'),
+      openid: String((u && (u.openid || u.openId)) || ''),
+      name: cleanText((u && (u.nickname || u.nickName)) || '清音旅人'),
       avatarUrl: (u && u.avatarUrl) || '',
       cleared: cleared,
       stars: stars,
-      isSelf: false,
+      isSelf: checkIsSelfEntry(u),
     };
   }
 
@@ -124,12 +172,13 @@
       var stars = Number(obj.stars || 0) || 0;
       if (moves <= 0) return null;
       return {
-        name: cleanText((u && u.nickname) || '清音旅人'),
+        openid: String((u && (u.openid || u.openId)) || ''),
+        name: cleanText((u && (u.nickname || u.nickName)) || '清音旅人'),
         avatarUrl: (u && u.avatarUrl) || '',
         moves: moves,
         time: time,
         stars: stars,
-        isSelf: false,
+        isSelf: checkIsSelfEntry(u),
       };
     } catch (e) {
       return null;
@@ -167,29 +216,85 @@
   }
 
   function drawMedal(c, rankNum, cx, cy) {
-    if (rankNum <= 3) {
+    if (rankNum > 0 && rankNum <= 3) {
       var bg = rankNum === 1 ? '#F59E0B' : rankNum === 2 ? '#94A3B8' : '#C27803';
       c.beginPath();
-      c.arc(cx, cy, 16, 0, Math.PI * 2);
+      c.arc(cx, cy, 15, 0, Math.PI * 2);
       c.fillStyle = bg;
       c.fill();
       c.fillStyle = '#FFFFFF';
-      c.font = 'bold 18px sans-serif';
+      c.font = 'bold 17px sans-serif';
       c.textAlign = 'center';
       c.textBaseline = 'middle';
       c.fillText(String(rankNum), cx, cy + 1);
     } else {
       c.fillStyle = '#64748B';
-      c.font = 'bold 20px sans-serif';
+      c.font = 'bold 18px sans-serif';
       c.textAlign = 'center';
       c.textBaseline = 'middle';
-      c.fillText(String(rankNum), cx, cy + 1);
+      c.fillText(rankNum > 0 ? String(rankNum) : '-', cx, cy + 1);
+    }
+  }
+
+  function drawSelfFooterBar(W, H, isDaily) {
+    var barH = 58;
+    var barY = H - barH - 26;
+    rrect(ctx, 14, barY, W - 28, barH, 14);
+    ctx.fillStyle = '#EFF6FF';
+    ctx.fill();
+    ctx.strokeStyle = '#3B82F6';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    var midY = barY + barH * 0.5;
+    var rankNum = state.selfRank || 0;
+    drawMedal(ctx, rankNum, 46, midY);
+
+    var selfName = state.selfEntry
+      ? state.selfEntry.name
+      : state.selfProfile.nickName || '我';
+    var selfAvatar = state.selfEntry
+      ? state.selfEntry.avatarUrl
+      : state.selfProfile.avatarUrl || '';
+    drawAvatar(ctx, 94, midY, 19, selfName, selfAvatar, 0);
+
+    ctx.fillStyle = '#1D4ED8';
+    ctx.font = 'bold 19px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    var showName = selfName.length > 7 ? selfName.slice(0, 7) + '...' : selfName;
+    var rankTag = rankNum > 0 ? ' · 第' + rankNum + '名' : ' · 本机';
+    ctx.fillText(showName + ' (我)' + rankTag, 126, midY - 10);
+
+    ctx.fillStyle = '#475569';
+    ctx.font = '14px sans-serif';
+    if (isDaily) {
+      var dMoves = state.selfEntry ? state.selfEntry.moves : state.selfInfo.dailyMoves;
+      var dTime = state.selfEntry ? state.selfEntry.time : state.selfInfo.dailyTime;
+      var dStars = state.selfEntry ? state.selfEntry.stars : state.selfInfo.dailyStars;
+      ctx.fillText(
+        dMoves > 0 ? dTime + '秒 · ★ ' + dStars : '今日尚未完成每日同题',
+        126,
+        midY + 13
+      );
+      ctx.fillStyle = '#1D4ED8';
+      ctx.font = 'bold 20px sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText(dMoves > 0 ? dMoves + ' 步' : '未挑战', W - 28, midY);
+    } else {
+      var cCleared = state.selfEntry ? state.selfEntry.cleared : state.selfInfo.cleared;
+      var cStars = state.selfEntry ? state.selfEntry.stars : state.selfInfo.stars;
+      ctx.fillText('我的累计 ★ ' + cStars + ' 星', 126, midY + 13);
+      ctx.fillStyle = '#1D4ED8';
+      ctx.font = 'bold 20px sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText('已通 ' + cCleared + ' 关', W - 28, midY);
     }
   }
 
   function renderBoard() {
     var W = sharedCanvas.width || 600;
-    var H = sharedCanvas.height || 500;
+    var H = sharedCanvas.height || 460;
     var isDaily = state.tab === 'daily';
     ctx.clearRect(0, 0, W, H);
     ctx.fillStyle = '#FFFFFF';
@@ -226,15 +331,18 @@
       rrect(ctx, 20, 18, W - 40, 84, 18);
       ctx.fillStyle = '#EFF6FF';
       ctx.fill();
+      ctx.strokeStyle = '#93C5FD';
+      ctx.lineWidth = 2;
+      ctx.stroke();
       drawMedal(ctx, 1, 56, 60);
-      drawAvatar(ctx, 108, 60, 24, '我', '', 0);
-      ctx.fillStyle = '#1E293B';
-      ctx.font = 'bold 22px sans-serif';
+      drawAvatar(ctx, 108, 60, 24, state.selfProfile.nickName || '我', state.selfProfile.avatarUrl || '', 0);
+      ctx.fillStyle = '#1D4ED8';
+      ctx.font = 'bold 21px sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.fillText(isDaily ? '我（今日同题）' : '我（闯关战绩）', 148, 48);
       ctx.fillStyle = '#64748B';
-      ctx.font = '17px sans-serif';
+      ctx.font = '16px sans-serif';
       if (isDaily) {
         ctx.fillText(
           state.selfInfo.dailyMoves > 0
@@ -248,7 +356,7 @@
       }
 
       ctx.fillStyle = '#2563EB';
-      ctx.font = 'bold 24px sans-serif';
+      ctx.font = 'bold 23px sans-serif';
       ctx.textAlign = 'right';
       ctx.fillText(
         isDaily
@@ -260,86 +368,91 @@
         60
       );
 
-      rrect(ctx, 20, 126, W - 40, H - 150, 18);
+      rrect(ctx, 20, 122, W - 40, H - 144, 18);
       ctx.fillStyle = '#F8FAFC';
       ctx.fill();
 
       ctx.fillStyle = '#334155';
-      ctx.font = 'bold 22px sans-serif';
+      ctx.font = 'bold 21px sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(
         state.statusHint || (isDaily ? '今日还没有好友完成每日同题' : '还没有好友加入《箭弦清音》'),
         W * 0.5,
-        220
+        214
       );
 
       ctx.fillStyle = '#64748B';
-      ctx.font = '19px sans-serif';
+      ctx.font = '18px sans-serif';
       if (state.errorCode) {
-        ctx.fillText('开启微信好友关系权限后', W * 0.5, 268);
-        ctx.fillText('即可在此查看好友的实时成绩排名！', W * 0.5, 304);
+        ctx.fillText('开启微信好友关系权限后', W * 0.5, 260);
+        ctx.fillText('即可在此查看好友的实时成绩排名！', W * 0.5, 294);
       } else if (isDaily) {
-        ctx.fillText('每天全球同一套箭阵题，比拼最少步数与用时', W * 0.5, 268);
-        ctx.fillText('点击下方「邀请」叫好友一起挑战今日同题！', W * 0.5, 304);
+        ctx.fillText('每天全球同一套箭阵题，比拼最少步数与用时', W * 0.5, 260);
+        ctx.fillText('点击下方「邀请」叫好友一起挑战今日同题！', W * 0.5, 294);
       } else {
-        ctx.fillText('点击下方「邀请」转发给微信好友', W * 0.5, 268);
-        ctx.fillText('好友通关后即可在此实时同榜 PK！', W * 0.5, 304);
+        ctx.fillText('点击下方「邀请」转发给微信好友', W * 0.5, 260);
+        ctx.fillText('好友通关后即可在此实时同榜 PK！', W * 0.5, 294);
       }
 
       if (state.errorCode) {
         ctx.fillStyle = '#94A3B8';
         ctx.font = '15px sans-serif';
-        ctx.fillText(state.errorCode, W * 0.5, H - 52);
+        ctx.fillText(state.errorCode, W * 0.5, H - 48);
       }
       return;
     }
 
-    var rowH = 66;
-    var startY = 12;
-    var maxRows = Math.min(list.length, Math.floor((H - 48) / rowH));
+    // 预留底部本人排名卡片（64px）与状态提示（26px），绝不遮挡
+    var listBottom = H - 92;
+    var rowH = 58;
+    var startY = 10;
+    var maxRows = Math.max(1, Math.min(list.length, Math.floor((listBottom - startY) / rowH)));
     for (var idx = 0; idx < maxRows; idx++) {
       var item = list[idx];
       var ry = startY + idx * rowH;
-      rrect(ctx, 14, ry, W - 28, rowH - 8, 14);
+      rrect(ctx, 14, ry, W - 28, rowH - 6, 13);
       ctx.fillStyle = item.isSelf ? '#EFF6FF' : idx % 2 === 0 ? '#F8FAFC' : '#FFFFFF';
       ctx.fill();
       if (item.isSelf) {
-        ctx.strokeStyle = '#93C5FD';
+        ctx.strokeStyle = '#3B82F6';
         ctx.lineWidth = 2;
         ctx.stroke();
       }
 
-      var midY = ry + (rowH - 8) * 0.5;
+      var midY = ry + (rowH - 6) * 0.5;
       drawMedal(ctx, idx + 1, 46, midY);
-      drawAvatar(ctx, 96, midY, 21, item.name, item.avatarUrl, idx);
+      drawAvatar(ctx, 94, midY, 19, item.name, item.avatarUrl, idx);
 
       ctx.fillStyle = item.isSelf ? '#1D4ED8' : '#1E293B';
-      ctx.font = 'bold 21px sans-serif';
+      ctx.font = 'bold 19px sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       var showName = item.name.length > 8 ? item.name.slice(0, 8) + '...' : item.name;
-      ctx.fillText(showName, 132, midY - 10);
+      ctx.fillText(item.isSelf ? showName + ' (我)' : showName, 126, midY - 9);
 
-      ctx.fillStyle = '#94A3B8';
-      ctx.font = '15px sans-serif';
+      ctx.fillStyle = '#64748B';
+      ctx.font = '14px sans-serif';
       if (isDaily) {
-        ctx.fillText(item.time + '秒 · ★ ' + item.stars, 132, midY + 14);
+        ctx.fillText(item.time + '秒 · ★ ' + item.stars, 126, midY + 12);
       } else {
-        ctx.fillText('★ ' + item.stars + ' 星', 132, midY + 14);
+        ctx.fillText('★ ' + item.stars + ' 星', 126, midY + 12);
       }
 
-      ctx.fillStyle = '#2563EB';
-      ctx.font = 'bold 22px sans-serif';
+      ctx.fillStyle = item.isSelf ? '#1D4ED8' : '#2563EB';
+      ctx.font = 'bold 20px sans-serif';
       ctx.textAlign = 'right';
       ctx.fillText(isDaily ? item.moves + ' 步' : '已通 ' + item.cleared + ' 关', W - 28, midY);
     }
 
+    // 底部固定展示本人排名条（哪怕本人排名在可见列表之外也一眼可见！）
+    drawSelfFooterBar(W, H, isDaily);
+
     if (state.statusHint) {
       ctx.fillStyle = '#94A3B8';
-      ctx.font = '16px sans-serif';
+      ctx.font = '14px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(state.statusHint, W * 0.5, H - 20);
+      ctx.fillText(state.statusHint, W * 0.5, H - 13);
     }
   }
 
@@ -351,7 +464,7 @@
         state.rafId = 0;
         return;
       }
-      if (state.dirty || ticks < 24 || ticks % 10 === 0) {
+      if (state.dirty || ticks < 20 || ticks % 12 === 0) {
         renderBoard();
         state.dirty = false;
       }
@@ -369,16 +482,12 @@
     state.rafId = 0;
   }
 
-  function fetchFriends() {
-    state.loading = true;
-    state.statusHint = '';
-    state.errorCode = '';
-    state.dirty = true;
-    renderBoard();
-
+  function queryFriendStorage() {
     if (typeof api.getFriendCloudStorage !== 'function') {
       state.loading = false;
       state.items = [];
+      state.selfRank = 0;
+      state.selfEntry = null;
       state.statusHint = '当前环境暂不支持微信好友榜';
       state.dirty = true;
       renderBoard();
@@ -409,17 +518,56 @@
               if (a.time !== b.time) return a.time - b.time;
               return b.stars - a.stars;
             });
-            state.items = parsed.slice(0, 7);
-            state.statusHint =
-              parsed.length === 0
-                ? '今日 ' + targetDate + ' 尚无好友完赛'
-                : '今日同题 (' + targetDate + ') 按最少步数与用时排行';
           } else {
             parsed.sort(function (a, b) {
               if (b.cleared !== a.cleared) return b.cleared - a.cleared;
               return b.stars - a.stars;
             });
-            state.items = parsed.slice(0, 7);
+          }
+
+          // 在完整排序表中识别本人真实排名与条目
+          var selfRank = 0;
+          var selfEntry = null;
+          for (var k = 0; k < parsed.length; k++) {
+            if (parsed[k].isSelf) {
+              selfRank = k + 1;
+              selfEntry = parsed[k];
+              break;
+            }
+          }
+          // 若微信接口未返回 openId/头像导致未能直接匹配，且存在与本机精确一致成绩的唯一条目则回退匹配
+          if (!selfEntry && parsed.length > 0) {
+            var matchedIdx = -1;
+            for (var m = 0; m < parsed.length; m++) {
+              var p = parsed[m];
+              var matchVal = isDaily
+                ? state.selfInfo.dailyMoves > 0 && p.moves === state.selfInfo.dailyMoves && p.stars === state.selfInfo.dailyStars
+                : state.selfInfo.cleared > 0 && p.cleared === state.selfInfo.cleared && p.stars === state.selfInfo.stars;
+              if (matchVal) {
+                if (matchedIdx === -1) matchedIdx = m;
+                else {
+                  matchedIdx = -2;
+                  break;
+                }
+              }
+            }
+            if (matchedIdx >= 0) {
+              parsed[matchedIdx].isSelf = true;
+              selfRank = matchedIdx + 1;
+              selfEntry = parsed[matchedIdx];
+            }
+          }
+
+          state.selfRank = selfRank;
+          state.selfEntry = selfEntry;
+          state.items = parsed.slice(0, 10);
+
+          if (isDaily) {
+            state.statusHint =
+              parsed.length === 0
+                ? '今日 ' + targetDate + ' 尚无好友完赛'
+                : '今日同题 (' + targetDate + ') 按最少步数与用时排行';
+          } else {
             state.statusHint =
               parsed.length <= 1 ? '邀请更多微信好友一起闯关 PK 吧！' : '仅展示微信好友主线通关进度';
           }
@@ -431,6 +579,8 @@
           var msg = err && err.errMsg ? String(err.errMsg) : '';
           state.loading = false;
           state.items = [];
+          state.selfRank = 0;
+          state.selfEntry = null;
           if (msg.indexOf('privacy') !== -1) {
             state.statusHint = '隐私指引更新好友关系链后自动开启';
             state.errorCode = '需在微信后台隐私指引勾选「微信好友关系」';
@@ -448,10 +598,21 @@
     } catch (e) {
       state.loading = false;
       state.items = [];
+      state.selfRank = 0;
+      state.selfEntry = null;
       state.statusHint = '暂时无法读取好友排行，已展示本机战绩';
       state.dirty = true;
       renderBoard();
     }
+  }
+
+  function fetchFriends() {
+    state.loading = true;
+    state.statusHint = '';
+    state.errorCode = '';
+    state.dirty = true;
+    renderBoard();
+    fetchSelfProfile(queryFriendStorage);
   }
 
   renderBoard();
@@ -472,8 +633,10 @@
         };
       }
       if (msg.type === 'init') {
-        state.dirty = true;
-        renderBoard();
+        fetchSelfProfile(function () {
+          state.dirty = true;
+          renderBoard();
+        });
       } else if (msg.type === 'show_friend_rank') {
         state.visible = true;
         startLoop();

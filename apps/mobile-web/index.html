@@ -14,7 +14,7 @@
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body data-theme="classic">
-  <!-- 🏠 极简启幕首页（告别首屏信息过载，大按钮直入关卡 + 每日/每周 + 唱片收藏馆） -->
+  <!-- 🏠 极简启幕首页（精简层级，667px 短屏首屏零滚动直达主线、每日、试炼塔与悬赏手账） -->
   <section class="home-screen" id="homeScreen" aria-label="箭弦清音首页">
     <div class="home-card">
       <div class="home-top-bar">
@@ -22,22 +22,29 @@
           <span>⭐ <strong id="homeStars">0</strong></span>
           <span class="wallet-sep">·</span>
           <span>🎵 <strong id="homeCoins">30</strong></span>
+          <span class="wallet-sep hidden" id="homeCrownSep">·</span>
+          <span class="hidden" id="homeCrownWrap">👑 <strong id="homeCrowns">0</strong></span>
         </div>
         <div class="home-top-btns">
-          <button class="home-chip-btn accent" id="btnHomeCheckin" type="button">🎁 每日签到</button>
+          <button class="home-chip-btn accent" id="btnHomeCheckin" type="button">🎁 签到</button>
           <button class="home-chip-btn" id="btnHomeSettings" type="button" title="设置与外观">⚙️</button>
         </div>
       </div>
 
       <div class="home-hero">
-        <img class="home-logo" src="./icons/icon-192.png" alt="箭弦清音" width="84" height="84" />
+        <img class="home-logo" src="./icons/icon-192.png" alt="箭弦清音" width="64" height="64" />
         <h1 class="home-title">箭弦清音</h1>
         <p class="home-sub">指尖方向拨弦 · 箭头破局奏响十二名曲</p>
       </div>
 
       <button class="home-play-btn" id="btnHomeContinue" type="button">
+        <span class="home-streak-badge hidden" id="homeStreakBadge">🔥 3连胜 · 预充25%</span>
         <span class="hp-main" id="homePlayMain">▶ 开始第 1 关</span>
         <span class="hp-sub" id="homePlaySub">解救蓝箭 · 入门 ★</span>
+        <span class="home-realm-bar">
+          <span class="home-realm-track"><i id="homeRealmFill"></i></span>
+          <em id="homeRealmText">初弦 1/100</em>
+        </span>
       </button>
 
       <div class="home-quick-grid">
@@ -49,10 +56,10 @@
           <strong class="hq-title">每日挑战</strong>
           <small class="hq-meta" id="homeDailyMeta">今日全球同题</small>
         </button>
-        <button class="home-quick-card" id="btnHomeWeekly" type="button">
-          <span class="hq-ico">📆</span>
-          <strong class="hq-title">每周试炼</strong>
-          <small class="hq-meta" id="homeWeeklyMeta">首通 +45🎵</small>
+        <button class="home-quick-card tower-card" id="btnHomeTower" type="button">
+          <span class="hq-ico">🗼</span>
+          <strong class="hq-title">清音试炼塔</strong>
+          <small class="hq-meta" id="homeTowerMeta">周同种子轻肉鸽</small>
         </button>
         <button class="home-quick-card" id="btnHomeAlbum" type="button">
           <span class="hq-ico">💿</span>
@@ -61,20 +68,20 @@
         </button>
         <button class="home-quick-card" id="btnHomeGoals" type="button">
           <span class="hq-ico">🎯</span>
-          <strong class="hq-title">目标与成就</strong>
-          <small class="hq-meta" id="homeGoalsMeta">7 日新手礼遇</small>
+          <strong class="hq-title">悬赏与手账</strong>
+          <small class="hq-meta" id="homeGoalsMeta">每日悬赏 · 月历</small>
         </button>
       </div>
 
       <div class="home-modes-head">
-        <span>玩法模式（随闯关渐进解锁）</span>
+        <span>更多玩法（随闯关渐进解锁）</span>
         <button class="home-link-btn" id="btnHomeLevels" type="button">🗺️ 选关 / 工坊</button>
       </div>
       <div class="home-modes-grid" id="homeModesGrid"></div>
     </div>
   </section>
 
-  <!-- 🎮 主游戏视图（合并顶部横幅与红心，棋盘可视面积提升至 ~64%！） -->
+  <!-- 🎮 主游戏视图 -->
   <div class="app-shell hidden" id="gameShell">
     <nav class="mode-strip compact-top" aria-label="顶部导航栏">
       <div class="top-left-cluster">
@@ -86,7 +93,7 @@
           <button class="mode-pill" data-mode="clear_all" title="全图清空">
             <span class="pill-dot slate"></span>全清
           </button>
-          <button class="mode-pill" data-mode="twist" title="五大机关烧脑模式">
+          <button class="mode-pill" data-mode="twist" title="六大机关烧脑模式">
             <span class="pill-dot purple"></span>机关
           </button>
           <button class="mode-pill" data-mode="concert" title="音律乐章：真节拍演奏">
@@ -94,6 +101,12 @@
           </button>
           <button class="mode-pill" data-mode="daily" title="每日全球同题挑战">
             <span class="pill-dot cyan"></span>每日
+          </button>
+          <button class="mode-pill" data-mode="weekly" title="每周音律大阵试炼">
+            <span class="pill-dot indigo"></span>每周
+          </button>
+          <button class="mode-pill" data-mode="tower" title="清音试炼塔：周同种子轻肉鸽爬塔">
+            <span class="pill-dot gold"></span>试炼塔
           </button>
           <button class="mode-pill" data-mode="rush" title="60秒限时极速冲刺">
             <span class="pill-dot amber"></span>限时
@@ -108,8 +121,9 @@
         <button class="icon-btn" id="btnLevels" title="选关与自定义工坊 [L]">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
         </button>
-        <button class="icon-btn" id="btnStats" title="签到、目标与成就勋章 [A]">
+        <button class="icon-btn has-dot-host" id="btnStats" title="每日悬赏、月度手账与成就 [A]">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
+          <i class="btn-red-dot hidden" id="statsRedDot"></i>
         </button>
         <button class="icon-btn" id="btnTheme" title="画纸主题、色弱模式与设置">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
@@ -126,7 +140,7 @@
 
     <!-- 主游戏卡片 -->
     <main class="game-card" id="gameCard">
-      <!-- 紧凑合一顶栏：关卡档位 + 标题 + 红心 + 步数一步呈现，释放大片棋盘空间 -->
+      <!-- 紧凑合一顶栏：流式布局彻底消除倒计时/连击与标题/红心重叠 -->
       <header class="card-banner slim-banner" id="cardBanner">
         <div class="banner-meta">
           <span class="meta-badge" id="levelMeta">第 1 关 · 经典爱心 · 入门 ★</span>
@@ -134,19 +148,23 @@
         </div>
         <div class="banner-inline-row">
           <h1 class="banner-title" id="bannerTitle">解救蓝色箭头</h1>
-          <div class="hearts-bar inline-hearts" id="heartsBar" aria-label="剩余生命">
-            <span class="heart" data-idx="0">
-              <svg viewBox="0 0 32 30" width="20" height="18"><path d="M16 28.2C16 28.2 2 19.6 2 9.6C2 4.6 5.9 1 10.6 1C13.3 1 15.2 2.4 16 4.2C16.8 2.4 18.7 1 21.4 1C26.1 1 30 4.6 30 9.6C30 19.6 16 28.2 16 28.2Z"/></svg>
-            </span>
-            <span class="heart" data-idx="1">
-              <svg viewBox="0 0 32 30" width="20" height="18"><path d="M16 28.2C16 28.2 2 19.6 2 9.6C2 4.6 5.9 1 10.6 1C13.3 1 15.2 2.4 16 4.2C16.8 2.4 18.7 1 21.4 1C26.1 1 30 4.6 30 9.6C30 19.6 16 28.2 16 28.2Z"/></svg>
-            </span>
-            <span class="heart" data-idx="2">
-              <svg viewBox="0 0 32 30" width="20" height="18"><path d="M16 28.2C16 28.2 2 19.6 2 9.6C2 4.6 5.9 1 10.6 1C13.3 1 15.2 2.4 16 4.2C16.8 2.4 18.7 1 21.4 1C26.1 1 30 4.6 30 9.6C30 19.6 16 28.2 16 28.2Z"/></svg>
-            </span>
+          <div class="banner-right-cluster">
+            <div class="rush-timer hidden" id="rushTimer">60.0秒</div>
+            <div class="combo-pill hidden" id="comboPill">×3</div>
+            <div class="streak-pill hidden" id="hudStreakPill" title="当前琴心连胜">🔥3</div>
+            <div class="hearts-bar inline-hearts" id="heartsBar" aria-label="剩余生命">
+              <span class="shield-badge hidden" id="hudShieldBadge" title="清音护盾已就绪，可抵挡 1 次失误">🛡</span>
+              <span class="heart" data-idx="0">
+                <svg viewBox="0 0 32 30" width="19" height="17"><path d="M16 28.2C16 28.2 2 19.6 2 9.6C2 4.6 5.9 1 10.6 1C13.3 1 15.2 2.4 16 4.2C16.8 2.4 18.7 1 21.4 1C26.1 1 30 4.6 30 9.6C30 19.6 16 28.2 16 28.2Z"/></svg>
+              </span>
+              <span class="heart" data-idx="1">
+                <svg viewBox="0 0 32 30" width="19" height="17"><path d="M16 28.2C16 28.2 2 19.6 2 9.6C2 4.6 5.9 1 10.6 1C13.3 1 15.2 2.4 16 4.2C16.8 2.4 18.7 1 21.4 1C26.1 1 30 4.6 30 9.6C30 19.6 16 28.2 16 28.2Z"/></svg>
+              </span>
+              <span class="heart" data-idx="2">
+                <svg viewBox="0 0 32 30" width="19" height="17"><path d="M16 28.2C16 28.2 2 19.6 2 9.6C2 4.6 5.9 1 10.6 1C13.3 1 15.2 2.4 16 4.2C16.8 2.4 18.7 1 21.4 1C26.1 1 30 4.6 30 9.6C30 19.6 16 28.2 16 28.2Z"/></svg>
+              </span>
+            </div>
           </div>
-          <div class="rush-timer hidden" id="rushTimer">60.0秒</div>
-          <div class="combo-pill hidden" id="comboPill">连击 ×3</div>
         </div>
       </header>
 
@@ -164,7 +182,7 @@
             <span class="phrase-tag" id="phraseProgress">0/8</span>
             <span class="music-tier" id="musicTier">清音独奏</span>
           </button>
-          <button class="chord-burst-btn hidden" id="btnChordBurst" title="共鸣已满！一键和弦扫飞最多 3 支自由箭头 [Space]">
+          <button class="chord-burst-btn hidden" id="btnChordBurst" title="共鸣已满！一键和弦扫飞自由箭头 [Space]">
             ✨ 共鸣齐飞
           </button>
         </div>
@@ -172,12 +190,16 @@
         <!-- 高清交互画布 -->
         <div class="canvas-wrap" id="canvasWrap">
           <canvas id="gameCanvas" aria-label="箭弦清音棋盘"></canvas>
+          <!-- 局内 Ghost PK 标尺 / 好友求援 / 往期练习悬浮胶囊（顶部居中，与居中键零重叠） -->
+          <div class="stage-float-pill hidden" id="pkStatusPill"></div>
+          <!-- 试炼塔已持有祝福徽标条 -->
+          <div class="tower-hud-bar hidden" id="towerBlessingsBar"></div>
           <button class="recenter-btn hidden" id="btnRecenter" title="重置缩放并居中棋盘 [C]">⌖ 居中</button>
           <div class="sub-banner hidden" id="subBanner"></div>
           <div class="toast-msg hidden" id="toastMsg"></div>
         </div>
 
-        <!-- 底部手游触控道具栏（新手期渐进展示，提示显示每日免费次数） -->
+        <!-- 底部手游触控道具栏（Flex 自适应居中，新手 2 键绝不偏左） -->
         <footer class="tool-dock" aria-label="游戏工具栏">
           <button class="tool-btn" id="btnHint" title="提示下一步最佳可飞箭头 [H]">
             <span class="tool-ico">💡</span>
@@ -213,7 +235,7 @@
           <span class="brand-sub" id="progressFooter">剩余 37 箭 · 编号 687859 · 已过 0 关</span>
         </div>
         <div class="level-nav">
-          <button class="nav-chip" id="btnShare" title="生成战绩分享图或复制同题PK链接">分享</button>
+          <button class="nav-chip" id="btnShare" title="生成真实箭阵分享图或复制同题PK链接">分享</button>
           <button class="nav-chip" id="btnPrevLevel" title="上一关 [←]">‹</button>
           <button class="nav-chip primary" id="btnNextLevelQuick" title="下一关 [→]">下一关 ›</button>
         </div>
@@ -238,46 +260,110 @@
     </div>
   </div>
 
-  <!-- 🏆 每日签到、7 日新手目标与生涯成就弹窗 -->
+  <!-- 🏆 每日悬赏、月度手账与生涯成就弹窗（3 Tab 清晰分流，告别超长滚动） -->
   <div class="modal-backdrop hidden" id="statsModal" role="dialog" aria-modal="true">
     <div class="modal-box stats-box">
       <div class="modal-head">
-        <h2 class="modal-title">🎯 礼遇签到与生涯成就</h2>
+        <h2 class="modal-title">🎯 悬赏 · 手账 · 成就</h2>
         <button class="close-btn" data-close="statsModal" aria-label="关闭">✕</button>
       </div>
-      <div class="checkin-card" id="checkinCard">
-        <div class="checkin-top">
-          <div>
-            <strong>🎁 每日清音签到</strong>
-            <small id="checkinSub">连续签到领递增音符币（第 7 天 +100🎵）</small>
+      <div class="sheet-tabs tabs-3">
+        <button class="sheet-tab active" id="tabStatsQuests" type="button">🎯 今日悬赏</button>
+        <button class="sheet-tab" id="tabStatsCalendar" type="button">📅 月度手账</button>
+        <button class="sheet-tab" id="tabStatsCareer" type="button">🏆 目标成就</button>
+      </div>
+
+      <!-- Tab 1: 每日签到 + 今日三阶悬赏 -->
+      <div id="statsQuestsPanel">
+        <div class="checkin-card" id="checkinCard">
+          <div class="checkin-top">
+            <div>
+              <strong>🎁 每日清音签到</strong>
+              <small id="checkinSub">连续签到领递增音符币（第 7 天 +100🎵）</small>
+            </div>
+            <button class="jump-btn" id="btnClaimCheckin" type="button">立即签到</button>
           </div>
-          <button class="jump-btn" id="btnClaimCheckin" type="button">立即签到</button>
+          <div class="checkin-days" id="checkinDays"></div>
         </div>
-        <div class="checkin-days" id="checkinDays"></div>
+        <div class="quests-card">
+          <div class="ach-head">
+            <span>📜 今日三阶清音悬赏（日封顶 55🎵）</span>
+            <strong id="dailyQuestsProgress">0 / 3</strong>
+          </div>
+          <div class="goals-list" id="dailyQuestsList"></div>
+          <button class="quest-bonus-btn" id="btnClaimQuestBonus" type="button" disabled>
+            🎁 完成并领取全部 3 项开启礼盒 (+25🎵)
+          </button>
+        </div>
       </div>
-      <div class="ach-head">
-        <span>🎯 新手 7 日目标</span>
-        <button class="home-link-btn hidden" id="btnRepairStreak" type="button">📅 昨日补签 (30🎵)</button>
+
+      <!-- Tab 2: 月度每日同题手账日历 + 月度称号里程碑 + 补签 -->
+      <div id="statsCalendarPanel" class="hidden">
+        <div class="cal-head-row">
+          <div>
+            <strong id="calMonthTitle">2026年12月 · 每日同题手账</strong>
+            <small id="calMonthCount">本月已破 0 天</small>
+          </div>
+          <button class="home-link-btn hidden" id="btnRepairStreak" type="button">📅 昨日补签 (30🎵)</button>
+        </div>
+        <div class="month-cal-weekdays">
+          <span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span>
+        </div>
+        <div class="month-cal-grid" id="monthCalendarGrid"></div>
+        <div class="ach-head" style="margin-top:10px;">
+          <span>🏅 本月勤勉称号里程碑</span>
+          <strong id="calEarnedTitle">继续打卡解锁</strong>
+        </div>
+        <div class="month-milestones-list" id="monthMilestonesList"></div>
       </div>
-      <div class="goals-list" id="goalsList"></div>
-      <div class="career-grid" id="careerGrid"></div>
-      <div class="ach-head">
-        <span>🏆 成就勋章</span>
-        <strong id="achProgressLabel">0 / 12</strong>
+
+      <!-- Tab 3: 7 日新手目标 + 生涯统计 + 18 项成就 -->
+      <div id="statsCareerPanel" class="hidden">
+        <div class="ach-head">
+          <span>🌱 新手 7 日目标</span>
+        </div>
+        <div class="goals-list" id="goalsList"></div>
+        <div class="career-grid" id="careerGrid"></div>
+        <div class="ach-head">
+          <span>🏆 成就勋章</span>
+          <strong id="achProgressLabel">0 / 18</strong>
+        </div>
+        <div class="ach-list" id="achList"></div>
       </div>
-      <div class="ach-list" id="achList"></div>
     </div>
   </div>
 
-  <!-- 精简通关胜利弹窗（单一大主按钮 + 音符币奖励 + 紧凑图标操作行） -->
+  <!-- 🗼 清音试炼塔 · 音律祝福三选一弹窗（3 行横向精致卡） -->
+  <div class="modal-backdrop hidden" id="towerBlessingModal" role="dialog" aria-modal="true">
+    <div class="modal-box tower-box">
+      <div class="tower-modal-head">
+        <span class="tower-floor-pill" id="towerModalFloorPill">🗼 F1 通关</span>
+        <span class="tower-score-pill" id="towerModalScorePill">得分 180</span>
+      </div>
+      <h2 class="modal-title" id="towerModalTitle">选择一项音律祝福</h2>
+      <p class="modal-sub" id="towerModalStatus">❤️ 3/3 · 下一层 F2</p>
+      <div class="tower-choices-list" id="towerChoicesList"></div>
+      <div class="tower-owned-strip hidden" id="towerOwnedStrip"></div>
+      <div class="tower-modal-actions">
+        <button class="btn-secondary btn-sm" id="btnTowerReroll" type="button">🎲 换一批 (15🎵 · 剩2次)</button>
+        <button class="btn-secondary btn-sm" id="btnTowerMidShare" type="button">🖼️ 晒塔战绩</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 精简通关胜利弹窗（逐星动效 + 宝箱拆分 + 临门一脚进度条 + 6选1安全战书签） -->
   <div class="modal-backdrop hidden" id="victoryModal" role="dialog" aria-modal="true">
     <div class="modal-box victory-box">
       <div class="stars-row" id="victoryStars">
         <span class="star">★</span><span class="star">★</span><span class="star">★</span>
       </div>
-      <div class="new-record-badge hidden" id="victoryNewRecord">🎉 刷新个人新纪录！</div>
+      <div class="victory-badges-row">
+        <div class="new-record-badge hidden" id="victoryNewRecord">🎉 刷新个人新纪录！</div>
+        <div class="par-crown-badge hidden" id="victoryParCrown">👑 最优破阵皇冠</div>
+      </div>
       <div class="coin-reward-badge hidden" id="victoryCoinBadge">
         <span id="victoryCoinText">+20 🎵 音符币</span>
+        <span class="chest-coin-tag hidden" id="victoryChestText">🎁 宝箱 +50🎵</span>
         <button class="mini-double-btn hidden" id="btnDoubleCoins" type="button">✨ 双倍领取</button>
       </div>
       <div class="star-reason" id="victoryStarReason">❤️ 满血 + 🎯 最优步数</div>
@@ -301,27 +387,45 @@
           <span class="stat-key">最高连击</span>
         </div>
       </div>
+      <!-- 临门一脚元进度条 -->
+      <div class="goal-teaser-bar hidden" id="victoryGoalTeaser" role="button" tabindex="0">
+        <div class="goal-teaser-top">
+          <span id="victoryGoalLabel">💿 再攒 2 ★ 解锁新名曲</span>
+          <small id="victoryGoalPct">80%</small>
+        </div>
+        <div class="goal-teaser-track"><i id="victoryGoalFill"></i></div>
+      </div>
+      <!-- 6 选 1 安全战书签循环胶囊 -->
+      <button class="tag-cycle-btn" id="btnCycleVictoryTag" type="button" title="点击切换分享海报上的安全战书签">
+        <span class="tag-cycle-ico">🏷</span>
+        <span class="tag-cycle-txt" id="victoryTagText">战书签：点击挑选个性战书</span>
+        <em class="tag-cycle-swap">↻</em>
+      </button>
       <div class="modal-actions">
         <button class="btn-primary" id="btnVictoryNext">下一关 →</button>
         <div class="victory-icon-row">
           <button class="v-icon-btn hidden" id="btnPlayRecital" type="button" title="回放本局演奏">🎧<span>回放</span></button>
           <button class="v-icon-btn hidden" id="btnKeepClearing" type="button" title="继续自由拨弦清空剩余箭头">✨<span>清场</span></button>
-          <button class="v-icon-btn" id="btnVictoryShare" type="button" title="生成战绩图并分享好友同题PK">🖼️<span>战绩图</span></button>
+          <button class="v-icon-btn" id="btnVictoryShare" type="button" title="生成真实箭阵战绩图并分享好友同题PK">🖼️<span id="victoryShareLabel">战绩图</span></button>
+          <button class="v-icon-btn hidden" id="btnCopyDailyReport" type="button" title="复制每日同题极简无剧透战报">📋<span>战报</span></button>
           <button class="v-icon-btn" id="btnVictoryReplay" type="button" title="重玩本关">↻<span>重玩</span></button>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- 失败弹窗 -->
+  <!-- 失败弹窗（主按钮复活/重玩；连胜柔和提示；纯自愿弱化次按钮求援，零利诱） -->
   <div class="modal-backdrop hidden" id="gameOverModal" role="dialog" aria-modal="true">
     <div class="modal-box">
       <div class="modal-emoji" id="gameOverEmoji">💔</div>
       <h2 class="modal-title" id="gameOverTitle">红心耗尽</h2>
       <p class="modal-sub" id="gameOverSub">别灰心，观察前方没有阻挡的箭头再点击！</p>
+      <div class="gameover-streak-hint hidden" id="gameOverStreakHint">🔥 当前 3 连胜！续命即可保住连胜</div>
       <div class="modal-actions">
         <button class="btn-primary" id="btnRevive">🎵 25 币续命复活 (+1 ❤️)</button>
         <button class="btn-secondary" id="btnRetry">重新挑战本关</button>
+        <button class="btn-secondary hidden" id="btnTowerOverShare" type="button">🖼️ 生成试炼塔战绩图</button>
+        <button class="btn-help-subtle" id="btnGameOverHelp" type="button">🆘 发群考大家（谁能破这关？）</button>
       </div>
     </div>
   </div>
@@ -494,25 +598,27 @@
           <ul>
             <li><strong>点击飞出</strong>：只要箭头正前方直线上没有任何其他箭头阻挡，点击即可顺轨道丝滑飞出！</li>
             <li><strong>✋ 方向拨弦（技巧手感）</strong>：按住手指<strong>顺着无遮挡箭头的指向</strong>滑过，即可如拨琴弦般连扫飞出；蓝箭脱困进入清场阶段后更可全向畅快扫弦！</li>
-            <li><strong>🔍 大棋盘护眼保护</strong>：高关大棋盘自动舒适放大，若缩小至极小格子，本关首次误触仅高亮提示、绝不扣心。</li>
+            <li><strong>🔍 全览视角护眼保护</strong>：高关大棋盘以 100% 全览视角完整展示，可随时双指捏合或点击「缩放」查看细节；若格子偏小，本关首次误触仅高亮提示、绝不扣心。</li>
+            <li><strong>🔥 琴心连胜 &amp; 👑 最优皇冠</strong>：主线首通或提星累计连胜，开局获 25%~65% 预充能；满血达成最优步数或乐章 SSS 即摘得选关金冠！</li>
           </ul>
         </div>
         <div class="help-section">
-          <h3>🎵 十二名曲唱片馆 · 真节拍乐章</h3>
+          <h3>🎵 十二名曲 · 试炼塔 · 音律狂想</h3>
           <ul>
-            <li>内置 <strong>12 首零版权古典与国风名曲</strong>（含春节《金蛇狂舞》、中秋《彩云追月》），每关通关自动补完乐句收尾，还可在唱片馆收藏切换 <strong>6 种乐器音色</strong>！</li>
+            <li>内置 <strong>12 首零版权古典与国风名曲</strong> 与 <strong>6 种乐器音色</strong>，触发【华彩和声 / 音律狂想】可自动放宽连击节奏窗并点亮下一支自由箭微光！</li>
+            <li><strong>🗼 清音试炼塔</strong>：每周全球同种子轻肉鸽爬塔，3 心跨层继承，每层通关三选一音律祝福，每 5 层塔主关回血！</li>
             <li><strong>🎼 音律乐章</strong>：附带轻柔伴奏与视觉节拍落点环，精准踩拍判定 <strong>PERFECT / GOOD</strong>，冲刺 <strong>SSS</strong> 演奏评级！</li>
           </ul>
         </div>
         <div class="help-section">
           <h3>🧩 六大特色机关</h3>
           <div class="legend-grid">
-            <div class="legend-item"><span class="swatch key">🔑</span><div><strong>金钥 & 锁门</strong><small>先放飞金色钥匙箭解锁锁门箭</small></div></div>
+            <div class="legend-item"><span class="swatch key">🔑</span><div><strong>金钥 &amp; 锁门</strong><small>先放飞金色钥匙箭解锁锁门箭</small></div></div>
             <div class="legend-item"><span class="swatch ice">❄️</span><div><strong>冰封箭头</strong><small>每放飞 1 支箭数字 -1，归零破冰</small></div></div>
             <div class="legend-item"><span class="swatch bomb">💣</span><div><strong>引信炸弹</strong><small>每次操作倒数 -1，归零前放飞</small></div></div>
             <div class="legend-item"><span class="swatch twin">◆</span><div><strong>双子连动</strong><small>两支紫箭同步起飞，须两侧畅通</small></div></div>
             <div class="legend-item"><span class="swatch chime">♪</span><div><strong>铃音共鸣箭</strong><small>全体冰封 -2、炸弹引信 +2 并充能</small></div></div>
-            <div class="legend-item"><span class="swatch pitch">1</span><div><strong>音高音阶箭</strong><small>按 1→2→3 顺序放飞获 +5🎵 与充能</small></div></div>
+            <div class="legend-item"><span class="swatch pitch">1</span><div><strong>音高音阶箭</strong><small>按 1→2→3 顺序放飞首通 +5🎵 与充能</small></div></div>
           </div>
         </div>
       </div>

@@ -57,10 +57,18 @@ export class WebAudioMusicEngine {
       this.ctx = new AudioCtx();
       this._buildMasterBus();
     }
-    if (this.ctx.state === 'suspended') {
+    if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') {
       this.ctx.resume().catch(() => {});
     }
     return this.ctx;
+  }
+
+  /** 来电中断或应用切回前台时稳健恢复 Web Audio 上下文（兼容 iOS WKWebView interrupted 态） */
+  resumeIfNeeded() {
+    if (this.muted || !this.ctx) return;
+    if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') {
+      this.ctx.resume().catch(() => {});
+    }
   }
 
   _buildMasterBus() {
@@ -578,6 +586,17 @@ export class WebAudioMusicEngine {
     [523.25, 659.25, 783.99, 987.77, 1046.5, 1318.51].forEach((f, i) => {
       this._playTimbreNote(ctx, f, now + i * 0.065, 'harp', 0.14, 0.65, (i - 2.5) * 0.18);
     });
+  }
+
+  playShieldBreak() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // 晶莹清音圣盾抵挡音效：清脆高音玻璃共鸣 + 温暖五度回响
+    [1318.51, 987.77, 1567.98].forEach((f, i) => {
+      this._playTimbreNote(ctx, f, now + i * 0.032, 'celesta', 0.14, 0.42, (i - 1) * 0.25);
+    });
+    this._playSoftPulse(ctx, now, 0.09);
   }
 
   playGameOver() {

@@ -1,16 +1,17 @@
 /**
- * 《箭弦清音 · ArrowChime》v2.0 全套自动化验收脚本
- *  1. 跨端核心同步一致性检查（packages/core === mobile-web/core === miniprogram/core）
- *  2. 确定性固定种子、1–1000 关锯齿曲线 & 1001+ 无尽神域难度修复校验
- *  3. 22 款棋盘剪影 + 6 大模式（含音律乐章 & 自定义试炼）+ 铃音箭 100% 可解性验证
- *  4. 零版权速度响应旋律引擎（10 首曲目 + 4 档合奏升级 + 通关演奏录谱）验证
- *  5. 引擎核心玩法回归测试（全图清空 L1 无蓝箭、防死锁反转、撤回、共鸣齐飞、复活 +1 心、成就统计）
- *  6. 手游版 DOM 绑定完整性 + 微信小程序工程配置文件完整性校验
+ * 《箭弦清音 · ArrowChime》v1.0.4 全套自动化验收脚本（含 T1–T16 全量回归与防刷/合规门禁）
+ *  1. 跨端核心同步一致性 + PWA sw.js 全核心覆盖 + 全端语法与 ESM 导入校验 (T1)
+ *  2. 确定性固定种子、36/36 千关指纹零漂移回归、1–1000 关锯齿曲线 & 1001+ 无尽神域校验 (T3)
+ *  3. 22 款棋盘剪影 + 9 大模式（含音律乐章、自定义试炼 & 清音试炼塔 F1–F30）100% 可解性验证
+ *  4. 零版权速度响应旋律引擎（12 首曲目 + 4 档合奏升级 + Fever 同步窗 + 通关演奏录谱）验证
+ *  5. 引擎核心玩法、防刷经济、Undo 铁律、连胜防 SL、悬赏手账、试炼塔 6 祝福与存档清洗全套回归 (T4–T15)
+ *  6. 全目录微信合规红线扫描、纯 ES5 开放数据域、多屏布局零重叠、小游戏 mock-wx 冒烟与 Web DOM 完整性 (T2, T16)
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { APP_VERSION, APP_VERSION_CODE } from '../packages/core/version.js';
 import {
   ACHIEVEMENTS,
@@ -18,18 +19,44 @@ import {
   ArrowChimeEngine,
   buildLaunchQueryKey,
   computeConsecutiveStreak,
+  MAX_DAILY_QUEST_COINS,
   MAX_DAILY_REPLAY_COINS,
+  MAX_DAILY_TOWER_COINS,
   THEME_ORDER,
+  TOWER_BLESSINGS,
+  TOWER_REROLL_COST,
 } from '../packages/core/engine.js';
 import { ALL_SHAPE_IDS, buildLevel, getLevelSpec, getTodayKey } from '../packages/core/levels.js';
 import { generateShapePuzzle } from '../packages/core/generator.js';
 import { SHAPES, getScaledShape } from '../packages/core/shapes.js';
 import { checkArrowEscape, getFreeArrows, validateReverseMove, verifyPuzzle } from '../packages/core/solver.js';
 import { MelodyDirector, SONGS } from '../packages/core/melodies.js';
+import {
+  buildDailyEmojiReport,
+  buildShareEntrancePath,
+  encodeShareQuery,
+  formatShareLevelLabel,
+  parseShareQuery,
+  SAFE_CHALLENGE_TAGS,
+} from '../packages/core/share-codec.js';
 import { MAX_DAILY_AD_FALLBACK, MiniGameAdManager } from '../apps/minigame/utils/mg-ad.js';
+import { computeHomeLayout } from '../apps/minigame/ui/home.js';
+import { ArrowChimeMiniGame } from '../apps/minigame/game.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '..');
+
+function walkJsFiles(dir) {
+  let out = [];
+  if (!fs.existsSync(dir)) return out;
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (ent.name === 'node_modules' || ent.name === '.git' || ent.name === 'upload-materials') continue;
+    const full = path.join(dir, ent.name);
+    if (ent.isDirectory()) out = out.concat(walkJsFiles(full));
+    else if (ent.name.endsWith('.js') || ent.name.endsWith('.mjs')) out.push(full);
+  }
+  return out;
+}
 
 let failures = 0;
 function assert(cond, msg) {
@@ -50,6 +77,7 @@ assert(Number.isInteger(APP_VERSION_CODE) && APP_VERSION_CODE >= 10000, `Invalid
 
 const coreDir = path.join(root, 'packages', 'core');
 const coreFiles = fs.readdirSync(coreDir).filter((f) => f.endsWith('.js'));
+assert(coreFiles.length >= 12, `T1: Expected >= 12 core modules (incl. share-codec & tower), got ${coreFiles.length}`);
 for (const target of ['apps/mobile-web/core', 'apps/miniprogram/core', 'apps/minigame/core']) {
   for (const f of coreFiles) {
     const a = fs.readFileSync(path.join(coreDir, f), 'utf8');
@@ -61,10 +89,68 @@ for (const target of ['apps/mobile-web/core', 'apps/miniprogram/core', 'apps/min
     }
   }
 }
-console.log(`[1/6] Core sync integrity checked (${coreFiles.length} modules x 3 targets)`);
+// [T1] PWA sw.js ASSETS must include every core module (prevents offline white screen)
+for (const f of coreFiles) {
+  assert(swText.includes(`./core/${f}`), `T1: apps/mobile-web/sw.js ASSETS missing ./core/${f}`);
+}
+// [T1] Syntax check all JS modules across core, minigame, mobile-web, and miniprogram
+const allSourceJs = [
+  ...walkJsFiles(path.join(root, 'packages/core')),
+  ...walkJsFiles(path.join(root, 'apps/minigame')),
+  ...walkJsFiles(path.join(root, 'apps/mobile-web')),
+  ...walkJsFiles(path.join(root, 'apps/miniprogram')),
+];
+for (const jsFile of allSourceJs) {
+  try {
+    execFileSync(process.execPath, ['--check', jsFile], { stdio: 'pipe' });
+  } catch (e) {
+    assert(false, `T1: Syntax error in ${path.relative(root, jsFile)}: ${e.stderr?.toString()?.trim() || e.message}`);
+  }
+}
+// [T1] Verify Mobile-Web & legacy MiniProgram ESM imports against synced core exports
+const checkCoreImports = async (entryRel) => {
+  const entryFull = path.join(root, entryRel);
+  const src = fs.readFileSync(entryFull, 'utf8');
+  for (const m of src.matchAll(/import\s*\{([^}]+)\}\s*from\s*'([^']*\/core\/[^']+)'/g)) {
+    const resolved = path.resolve(path.dirname(entryFull), m[2]);
+    const mod = await import(pathToFileURL(resolved).href);
+    const syms = m[1].split(',').map((s) => s.trim().split(/\s+as\s+/)[0]).filter(Boolean);
+    for (const sym of syms) {
+      assert(sym in mod, `T1: Missing export "${sym}" imported by ${entryRel} from ${m[2]}`);
+    }
+  }
+};
+await checkCoreImports('apps/mobile-web/src/main.js');
+await checkCoreImports('apps/miniprogram/pages/index/index.js');
+console.log(`[1/6] Core sync (${coreFiles.length} modules x 3 targets), SW 12/12 coverage & ${allSourceJs.length} JS syntax checks verified`);
 
-// 2. Determinism, sawtooth curve, Endless 1001+ curve & clear_all L1 fix
+// 2. Determinism, 36/36 v1.0.3 baseline fingerprints zero-drift (T3), sawtooth curve, Endless 1001+ & clear_all L1 fix
+const BASELINE_FINGERPRINTS_V103 = {
+  classic: {
+    1: '687859', 10: '586126', 21: '864959', 50: '526144', 100: '601607', 328: '605804',
+    500: '658337', 995: '922798', 996: '094656', 1000: '103219', 1001: '836104', 1088: '271987',
+  },
+  clear_all: {
+    1: '562842', 10: '511261', 21: '824795', 50: '535997', 100: '495696', 328: '406776',
+    500: '721839', 995: '880484', 996: '143689', 1000: '776406', 1001: '193362', 1088: '138110',
+  },
+  twist: {
+    1: '429571', 10: '552116', 21: '325894', 50: '060779', 100: '178690', 328: '854912',
+    500: '455778', 995: '858460', 996: '624826', 1000: '299946', 1001: '091805', 1088: '794675',
+  },
+};
 const milestones = [1, 10, 21, 50, 100, 328, 500, 995, 996, 1000, 1001, 1088];
+for (const mode of ['classic', 'clear_all', 'twist']) {
+  for (const n of milestones) {
+    const lvl = buildLevel(mode, n - 1);
+    const rep = verifyPuzzle(lvl.arrows, lvl.width, lvl.height);
+    assert(rep.allClearable && rep.blueClearable, `T3: Milestone ${mode} L${n} not solvable`);
+    assert(
+      lvl.fingerprint === BASELINE_FINGERPRINTS_V103[mode][n],
+      `T3: Fingerprint drift on ${mode} L${n} (expected ${BASELINE_FINGERPRINTS_V103[mode][n]}, got ${lvl.fingerprint})`
+    );
+  }
+}
 for (const n of milestones) {
   const lvl = buildLevel('classic', n - 1);
   const rep = verifyPuzzle(lvl.arrows, lvl.width, lvl.height);
@@ -99,7 +185,7 @@ assert(getLevelSpec('classic', 1000).difficulty >= 9.5, `Endless L1001 should st
 const clearL1 = buildLevel('clear_all', 0);
 assert(!clearL1.arrows.some((a) => a.kind === 'blue'), 'clear_all L1 must NOT contain a blue hero arrow');
 assert(verifyPuzzle(clearL1.arrows, clearL1.width, clearL1.height).allClearable, 'clear_all L1 not solvable');
-console.log(`[2/6] Determinism, Endless curve & clear_all L1 verified (${milestones.length} milestones)`);
+console.log('[2/6] Determinism, 36/36 v1.0.3 baseline fingerprints (0 drift), Endless curve & clear_all L1 verified');
 
 // 3. All 22 shapes + 6 modes + custom sandbox solvability
 assert(ALL_SHAPE_IDS.length === 22, `Expected 22 shapes, got ${ALL_SHAPE_IDS.length}`);
@@ -251,7 +337,7 @@ console.log('[4/6] All 12 royalty-free songs, Tier 3 escalation, cadence & recit
   eng.save.unlockedLevelByMode.classic = 30;
   eng.startLevel('classic', 25);
   assert(eng.getSavedLevelIdx('classic') === 25, 'lastLevelByMode should persist level 26 (idx 25)');
-  assert(ACHIEVEMENTS.length === 12, 'Expected 12 achievement definitions');
+  assert(ACHIEVEMENTS.length === 18, `T15: Expected 18 achievement definitions, got ${ACHIEVEMENTS.length}`);
 
   // Test pause freezes rush countdown & elapsed timer
   eng.startLevel('rush', 0);
@@ -602,15 +688,404 @@ console.log('[4/6] All 12 royalty-free songs, Tier 3 escalation, cadence & recit
     );
     anEng._clearTimers();
   }
-}
-console.log('[5/6] Engine mechanics, Economy anti-farm, Ads, Clock guard, Streak repair & Analytics verified');
 
-// 6. Mobile Web DOM binding & WeChat Mini Program config integrity
+  // === v1.0.4 T4–T15 Anti-Farm, Undo Iron Law, Share-Codec, WinStreak, DailyQuests, Tower & Fever Suite ===
+
+  // [T4] Pitch arrow coin reward credited ONCE on first clear, NEVER mid-level or on restart
+  {
+    const pitchEng = new ArrowChimeEngine({ storage: { load: () => null, save: () => {} } });
+    pitchEng.startLevel('weekly', 0, { suppressMechanicIntro: true });
+    const startCoins = pitchEng.save.coins;
+    const pitches = pitchEng.state.arrows.filter((a) => a.kind === 'pitch').sort((a, b) => a.pitchOrder - b.pitchOrder);
+    assert(pitches.length === 3, `T4: weekly must contain 3 pitch arrows (got ${pitches.length})`);
+    for (const p of pitches) {
+      const am = new Map(pitchEng.getActiveArrows().map((a) => [a.id, a]));
+      pitchEng.launchArrowEscape(p, am);
+    }
+    assert(pitchEng.save.coins === startCoins, `T4: Pitch arrows must NOT credit save.coins mid-level (delta=${pitchEng.save.coins - startCoins})`);
+    assert(pitchEng.state.pitchBonusEarned === 15, `T4: pitchBonusEarned should accumulate to 15 (got ${pitchEng.state.pitchBonusEarned})`);
+    pitchEng.restartCurrentLevel('restart');
+    assert(pitchEng.save.coins === startCoins, 'T4: Restarting after pitch arrows must yield 0 coins');
+
+    const pitches2 = pitchEng.state.arrows.filter((a) => a.kind === 'pitch').sort((a, b) => a.pitchOrder - b.pitchOrder);
+    for (const p of pitches2) {
+      const am = new Map(pitchEng.getActiveArrows().map((a) => [a.id, a]));
+      pitchEng.launchArrowEscape(p, am);
+    }
+    pitchEng.handleVictory('blue_freed');
+    const afterWin = pitchEng.save.coins;
+    assert(afterWin >= startCoins + 15 + 20, `T4: First clear must credit accumulated pitch bonus + level reward (delta=${afterWin - startCoins})`);
+
+    pitchEng.startLevel('weekly', 0, { suppressMechanicIntro: true });
+    const pitches3 = pitchEng.state.arrows.filter((a) => a.kind === 'pitch').sort((a, b) => a.pitchOrder - b.pitchOrder);
+    for (const p of pitches3) {
+      const am = new Map(pitchEng.getActiveArrows().map((a) => [a.id, a]));
+      pitchEng.launchArrowEscape(p, am);
+    }
+    assert(pitchEng.state.pitchBonusEarned === 0, 'T4: Replaying completed level must not accumulate pitchBonusEarned');
+    pitchEng._clearTimers();
+  }
+
+  // [T5] Undo restores perfectCount/goodCount/nextPitchOrder/recordedNotes/stats/dailyQuests (NEVER hearts or shield)
+  {
+    const uEng = new ArrowChimeEngine({ storage: { load: () => null, save: () => {} } });
+    uEng.save.unlockedLevelByMode.concert = 2;
+    assert(uEng.startLevel('concert', 2, { suppressMechanicIntro: true }) === true, 'T5: Enter unlocked concert L3');
+    const arrows0 = uEng.save.stats.totalArrowsCleared;
+    const p1 = uEng.state.arrows.find((a) => a.kind === 'pitch' && a.pitchOrder === 1);
+    assert(Boolean(p1), 'T5: Concert L3 must have pitch arrow 1');
+    if (p1) {
+      uEng.state.elapsedSec = 0; // beat 0 -> PERFECT
+      const am = new Map(uEng.getActiveArrows().map((a) => [a.id, a]));
+      uEng.launchArrowEscape(p1, am);
+      assert(uEng.state.nextPitchOrder === 2 && uEng.state.perfectCount >= 1 && uEng.melody.recordedNotes.length >= 1, 'T5: Launch must advance pitch/perfect/recordedNotes');
+      assert((uEng.save.dailyQuests?.progress?.arrows || 0) >= 1, 'T5: Launch must record dailyQuest arrows');
+      uEng.undo();
+      assert(uEng.state.nextPitchOrder === 1, 'T5: Undo must restore nextPitchOrder');
+      assert(uEng.state.perfectCount === 0 && uEng.state.goodCount === 0, 'T5: Undo must restore perfectCount & goodCount');
+      assert(uEng.melody.recordedNotes.length === 0, 'T5: Undo must truncate recordedNotes');
+      assert(uEng.save.stats.totalArrowsCleared === arrows0, 'T5: Undo must rollback totalArrowsCleared');
+      assert((uEng.save.dailyQuests?.progress?.arrows || 0) === 0, 'T5: Undo must rollback dailyQuest arrows');
+    }
+    uEng._clearTimers();
+  }
+
+  // [T6] L100 chapter chest excluded from double coins + setTheme/selectSong/cycleSong enforce unlock
+  {
+    const lockEng = new ArrowChimeEngine({ storage: { load: () => null, save: () => {} } });
+    assert(lockEng.setTheme('starry') === false && lockEng.save.theme === 'classic', 'T6: setTheme must reject locked theme');
+    assert(lockEng.selectSong('turkish') === false && lockEng.save.songMode === 'auto', 'T6: selectSong must reject locked song');
+    for (let i = 0; i < 15; i++) {
+      const r = lockEng.cycleSong();
+      assert(r.mode === 'auto' || lockEng.isSongUnlocked(r.mode), `T6: cycleSong must not land on locked song (${r.mode})`);
+    }
+    lockEng.save.unlockedLevelByMode.classic = 99;
+    lockEng.startLevel('classic', 99, { suppressMechanicIntro: true });
+    lockEng.state.moves = lockEng.state.parMoves;
+    lockEng.handleVictory('blue_freed');
+    const coinsAfterL100 = lockEng.save.coins;
+    assert(lockEng._lastVictoryCoins === 30, `T6: _lastVictoryCoins on L100 must exclude 50 chest coins (got ${lockEng._lastVictoryCoins})`);
+    const doubled = lockEng.claimDoubleVictoryCoins({ source: 'ad' });
+    assert(doubled === 30 && lockEng.save.coins === coinsAfterL100 + 30, `T6: Double victory coins must grant base only (30), got ${doubled}`);
+    lockEng._clearTimers();
+  }
+
+  // [T7] bonusClearing immune to heart loss + revive() state guard + MiniGameAdManager re-entrancy lock
+  {
+    const bcEng = new ArrowChimeEngine({ storage: { load: () => null, save: () => {} } });
+    bcEng.startLevel('classic', 0, { suppressMechanicIntro: true });
+    assert(bcEng.revive({ source: 'ad' }) === false && bcEng.state.lives === 3 && bcEng.reviveUsed === false, 'T7: revive() during playing must be rejected');
+    bcEng.state.lives = 1;
+    bcEng.handleVictory('blue_freed');
+    bcEng.continueBonusClearing();
+    bcEng.deductHeart();
+    assert(bcEng.state.lives === 1 && bcEng.state.status === 'playing', 'T7: bonusClearing must NOT deduct heart or enter gameover');
+    bcEng._clearTimers();
+
+    let closeHandler = null;
+    let showCalls = 0;
+    const mockReentryApi = {
+      createRewardedVideoAd: () => ({
+        onError: () => {},
+        onClose: (fn) => { closeHandler = fn; },
+        show: () => { showCalls++; return Promise.resolve(); },
+        load: () => Promise.resolve(),
+      }),
+    };
+    const adLockMgr = new MiniGameAdManager({ enabled: true, rewardedUnitId: 'adunit-lock' }, { api: mockReentryApi });
+    adLockMgr.init();
+    const pFirst = adLockMgr.showRewardedVideo('revive');
+    const pSecond = adLockMgr.showRewardedVideo('revive');
+    const rSecond = await pSecond;
+    assert(rSecond.rewarded === false && rSecond.reason === 'busy' && showCalls === 1, 'T7: Concurrent showRewardedVideo must return busy without overwriting resolver');
+    closeHandler({ isEnded: true });
+    const rFirst = await pFirst;
+    assert(rFirst.rewarded === true && rFirst.source === 'ad', 'T7: Original resolver must resolve cleanly on close');
+  }
+
+  // [T8] v1.0.3 save backward compatibility & malicious JSON import whitelist sanitization
+  {
+    const migEng = new ArrowChimeEngine({ storage: { load: () => null, save: () => {} } });
+    const v103Json = JSON.stringify({
+      completed: { 'classic:c1': { stars: 3, moves: 5, time: 6.2 } },
+      theme: 'paper',
+      coins: 88,
+      unlockedLevelByMode: { classic: 1, clear_all: 0, twist: 0, concert: 0 },
+    });
+    assert(migEng.importSaveJson(v103Json, { skipStartLevel: true }) === true, 'T8: v1.0.3 legacy save import must succeed');
+    assert(
+      migEng.save.coins === 88 && migEng.save.winStreak?.current === 0 && Boolean(migEng.save.tower) && Array.isArray(migEng.save.claimedMonthMilestones),
+      'T8: v1.0.3 legacy save must hydrate v1.0.4 fields cleanly'
+    );
+
+    const maliciousJson = JSON.stringify({
+      coins: -500,
+      theme: 'hacked_theme',
+      arrowSkin: 'hacked_skin',
+      songMode: 'hacked_song',
+      unlockedLevelByMode: { classic: 99999999 },
+      completed: { 'classic:c1': { stars: 999, moves: -10, time: -5 } },
+      settings: { volume: NaN, timbreOverride: 'hacked_timbre' },
+      evilExtra: 'drop_me',
+    });
+    assert(migEng.importSaveJson(maliciousJson, { skipStartLevel: true }) === true, 'T8: Malicious JSON must sanitize cleanly');
+    assert(migEng.save.coins === 0, 'T8: Negative coins must clamp to 0');
+    assert(migEng.save.theme === 'classic' && !migEng.save.unlockedThemes.includes('hacked_theme'), 'T8: Invalid theme must be rejected');
+    assert(migEng.save.completed['classic:c1'].stars === 3, 'T8: Inflated stars must clamp to 3');
+    assert(migEng.save.unlockedLevelByMode.classic <= 9999, 'T8: unlockedLevelByMode must be capped <= 9999');
+    assert(Number.isFinite(migEng.save.settings.volume) && migEng.save.settings.volume >= 0 && migEng.save.settings.volume <= 1, 'T8: NaN volume must sanitize');
+    assert(migEng.save.evilExtra === undefined, 'T8: Unknown fields must be stripped by whitelist');
+    migEng._clearTimers();
+  }
+
+  // [T9] share-codec.js anti-injection, past-period, custom/tower round-trips & zero-FE0F daily report
+  {
+    assert(SAFE_CHALLENGE_TAGS.length === 6 && SAFE_CHALLENGE_TAGS.every((t) => !/[\uFE0E\uFE0F\u200D]/.test(t)), 'T9: 6 SAFE_CHALLENGE_TAGS must have zero variation selectors');
+    const evilParsed = parseShareQuery('mode=classic&level=99999999&fm=-5&fs=99&tag=<script>alert(1)</script>&help=1', { todayKey: '2026-12-01', weekKey: '2026-W49' });
+    assert(evilParsed.valid && evilParsed.levelNum === 9999, 'T9: Oversized level must clamp to 9999');
+    assert(evilParsed.challengeMeta?.friendMoves === null && evilParsed.challengeMeta?.tagId === null && evilParsed.challengeMeta?.tagText === '', 'T9: Negative fm & injected tag must be rejected');
+    assert(evilParsed.isHelpRequest === true, 'T9: help=1 preserved when fm invalid');
+
+    const pastDaily = parseShareQuery('mode=daily&date=2026-11-20&fm=8&fs=3', { todayKey: '2026-12-01', weekKey: '2026-W49' });
+    assert(pastDaily.valid && pastDaily.isPastPeriod === true && pastDaily.isChallenge === true, 'T9: Past daily date must enter past-period challenge mode');
+
+    const pastTower = parseShareQuery('mode=tower&week=2026-W40&floor=12&tag=2', { todayKey: '2026-12-01', weekKey: '2026-W49' });
+    assert(pastTower.valid && pastTower.floor === 12 && pastTower.isPastPeriod === true && pastTower.challengeMeta.tagId === 2, 'T9: Past tower query must parse cleanly');
+
+    const customQ = encodeShareQuery({ mode: 'custom', customSpec: { shapeId: 'lantern', difficulty: 6.5, objective: 'clear_all', twistPreset: 'all', customSeed: 7777 }, fm: 14, fs: 3, help: true, tag: 1 });
+    assert(!customQ.includes('help=1') && customQ.includes('shape=lantern') && customQ.includes('seed=7777'), 'T9: Counter-challenge with fm must clear help=1 and preserve custom params');
+    const customPath = buildShareEntrancePath({ mode: 'custom', customSpec: { shapeId: 'lantern', difficulty: 6.5, objective: 'clear_all', twistPreset: 'all', customSeed: 7777 } });
+    assert(customPath.startsWith('?mode=custom') && customPath.includes('shape=lantern') && customPath.includes('seed=7777'), 'T9: Custom poster entrancePath must preserve all custom params');
+
+    const dailyLbl = formatShareLevelLabel({ mode: 'daily', date: '2026-12-01' });
+    const customLbl = formatShareLevelLabel({ mode: 'custom', spec: { name: '灯笼 #7777', customSeed: 7777 } });
+    assert(!dailyLbl.includes('第 1 关') && !customLbl.includes('第 7777 关'), 'T9: formatShareLevelLabel must not mislabel daily/custom levels');
+
+    const emojiReport = buildDailyEmojiReport({ date: '2026-12-01', stars: 3, moves: 9, parMoves: 9, elapsedSec: 18.4, maxCombo: 7, dailyStreak: 5, fingerprint: '123456' });
+    assert(!/[\uFE0E\uFE0F\u200D]/.test(emojiReport) && emojiReport.includes('2026-12-01'), 'T9: Daily emoji report must contain zero variation selectors');
+  }
+
+  // [T10] Beginner L1 auto-enter + dual grace mutual exclusion (>=16px vs <16px) + L1-L3 charge x2
+  {
+    const begEng = new ArrowChimeEngine({ storage: { load: () => null, save: () => {} } });
+    assert(begEng.shouldAutoEnterFirstLevel() === true, 'T10: Fresh save must satisfy shouldAutoEnterFirstLevel()');
+    begEng.renderer.setViewport(375, 520, 2, 19, 17); // cellSize >= 16
+    begEng.startLevel('classic', 0, { suppressMechanicIntro: true });
+    assert(begEng.renderer.cellSize >= 16, 'T10: Expected cellSize >= 16 on 375x520 L1');
+    const dummy = begEng.getActiveArrows()[0];
+    begEng.onBounceImpact(dummy);
+    begEng.onBounceImpact(dummy);
+    assert(begEng.state.lives === 3, 'T10: First 2 mistakes on L1 (>=16px) must be free onboarding grace');
+    begEng.onBounceImpact(dummy);
+    assert(begEng.state.lives === 2, 'T10: 3rd mistake on L1 must deduct heart');
+
+    const chgEng = new ArrowChimeEngine({ storage: { load: () => null, save: () => {} } });
+    chgEng.startLevel('classic', 0, { suppressMechanicIntro: true });
+    for (let i = 0; i < 4; i++) {
+      const frees = getFreeArrows(chgEng.getActiveArrows(), chgEng.state.width, chgEng.state.height);
+      const pick = frees.find((a) => a.kind !== 'blue') || frees[0];
+      if (!pick || chgEng.state.status !== 'playing') break;
+      chgEng.handleArrowTap(pick);
+    }
+    assert(chgEng.state.chordReady === true || chgEng.state.status === 'victory', 'T10: Classic L1 x2 charge must reach chordReady within 4 taps');
+    assert(chgEng.state.moves >= 1, 'T10: Moves must stay >= 1');
+    assert(chgEng.shouldAutoEnterFirstLevel() === false, 'T10: After clearing arrows, shouldAutoEnterFirstLevel() becomes false');
+    begEng._clearTimers();
+    chgEng._clearTimers();
+  }
+
+  // [T11] WinStreak anti-SL (atRisk on FIRST heart loss!) + revive preserves + campaign-only pre-charge
+  {
+    let streakBlob = null;
+    const streakStore = { load: () => streakBlob, save: (d) => { streakBlob = JSON.parse(JSON.stringify(d)); } };
+    const wsEng = new ArrowChimeEngine({ storage: streakStore });
+    wsEng.startLevel('classic', 0, { suppressMechanicIntro: true });
+    wsEng.handleVictory('blue_freed');
+    assert(wsEng.save.winStreak.current === 1, 'T11: First clear L1 sets winStreak=1');
+    wsEng.startLevel('classic', 0, { suppressMechanicIntro: true });
+    wsEng.handleVictory('blue_freed');
+    assert(wsEng.save.winStreak.current === 1, 'T11: Same-star replay must NOT increment winStreak');
+    wsEng.startLevel('classic', 1, { suppressMechanicIntro: true });
+    wsEng.handleVictory('blue_freed');
+    assert(wsEng.save.winStreak.current === 2, 'T11: Clear L2 sets winStreak=2');
+    wsEng.startLevel('classic', 2, { suppressMechanicIntro: true });
+    assert(wsEng.state.harmonyCharge === 25, 'T11: winStreak=2 grants 25% pre-charge on campaign');
+    wsEng.startLevel('daily', 0, { suppressMechanicIntro: true });
+    assert(wsEng.state.harmonyCharge === 0, 'T11: Daily mode must NOT receive winStreak pre-charge');
+    wsEng.startLevel('classic', 2, { suppressMechanicIntro: true });
+    wsEng.deductHeart();
+    assert(wsEng.save.winStreak.atRisk === true, 'T11: First heart loss must immediately persist winStreak.atRisk=true');
+    const wsReloaded = new ArrowChimeEngine({ storage: streakStore });
+    assert(wsReloaded.save.winStreak.current === 0 && wsReloaded.save.winStreak.atRisk === false, 'T11: Reloading while atRisk=true must reset winStreak to 0');
+
+    wsReloaded.save.winStreak = { current: 5, best: 5, atRisk: false };
+    wsReloaded.startLevel('classic', 2, { suppressMechanicIntro: true });
+    wsReloaded.deductHeart();
+    wsReloaded.deductHeart();
+    wsReloaded.deductHeart();
+    wsReloaded.revive({ source: 'ad' });
+    assert(wsReloaded.save.winStreak.current === 5 && wsReloaded.save.winStreak.atRisk === false, 'T11: Revive must preserve winStreak and clear atRisk');
+    wsEng._clearTimers();
+    wsReloaded._clearTimers();
+  }
+
+  // [T12] Daily Quests 55 cap + excludes custom/share + clockGuard + Monthly Calendar Milestones
+  {
+    let qNow = Date.UTC(2026, 11, 1, 4, 0, 0);
+    const qEng = new ArrowChimeEngine({ now: () => qNow, storage: { load: () => null, save: () => {} } });
+    qEng.startLevel('custom', { shapeId: 'heart', difficulty: 2.0, objective: 'free_blue', twistPreset: 'none', seed: 101 });
+    const cf = getFreeArrows(qEng.getActiveArrows(), qEng.state.width, qEng.state.height)[0];
+    qEng.handleArrowTap(cf);
+    assert((qEng.save.dailyQuests?.progress?.arrows || 0) === 0, 'T12: Custom mode must NOT increment daily quests');
+
+    const qs = qEng.getDailyQuestStatuses();
+    assert(qs.items.length === 3, 'T12: Daily quests must offer 3 deterministic items');
+    for (const item of qs.items) qEng.save.dailyQuests.progress[item.metric] = item.target;
+    const c0 = qEng.save.coins;
+    for (const item of qs.items) {
+      assert(qEng.claimDailyQuest(item.id).ok === true, `T12: Claim quest ${item.id} should succeed`);
+      assert(qEng.claimDailyQuest(item.id).ok === false, `T12: Duplicate claim ${item.id} must fail`);
+    }
+    assert(qEng.claimDailyQuestBonus().ok === true && qEng.claimDailyQuestBonus().ok === false, 'T12: 3/3 quest bonus must claim once');
+    assert(qEng.save.coins - c0 === MAX_DAILY_QUEST_COINS, `T12: Daily quests total must equal ${MAX_DAILY_QUEST_COINS}`);
+
+    qNow = Date.UTC(2026, 10, 25, 4, 0, 0); // clock rollback
+    qEng.save.stats.dailyCompletedDates = ['2026-11-01', '2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07'];
+    assert(qEng.claimMonthlyMilestone(7, '2026-11').ok === false, 'T12: Clock rollback must block monthly milestone claim');
+    qNow = Date.UTC(2026, 11, 2, 4, 0, 0);
+    assert(qEng.claimMonthlyMilestone(7, '2026-11').ok === true && qEng.claimMonthlyMilestone(7, '2026-11').ok === false, 'T12: Monthly 7-day milestone must claim idempotently');
+    qEng._clearTimers();
+  }
+
+  // [T13] Tower Mode F1-F30 solvable + 6 blessings + shield NOT restored by Undo + reroll 15x2 + 60 cap + cross-week isolation
+  {
+    assert(TOWER_BLESSINGS.length === 6, `T13: Expected exactly 6 locked tower blessings, got ${TOWER_BLESSINGS.length}`);
+    for (let fl = 1; fl <= 30; fl++) {
+      const lvl = buildLevel('tower', { weekKey: '2026-W49', floor: fl });
+      const rep = verifyPuzzle(lvl.arrows, lvl.width, lvl.height);
+      assert(rep.allClearable && rep.blueClearable, `T13: Tower F${fl} not solvable`);
+    }
+    const f1W49 = buildLevel('tower', { weekKey: '2026-W49', floor: 1 }).fingerprint;
+    const f1W50 = buildLevel('tower', { weekKey: '2026-W50', floor: 1 }).fingerprint;
+    assert(f1W49 !== f1W50, 'T13: Tower seed should differ across weeks');
+
+    let tNow = Date.UTC(2026, 11, 1, 4, 0, 0);
+    let shieldBroken = 0;
+    const tEvents = [];
+    const tEng = new ArrowChimeEngine({
+      now: () => tNow,
+      storage: { load: () => null, save: () => {} },
+      analyticsHandler: (name) => tEvents.push(name),
+      ui: { onShieldBreak: () => { shieldBroken++; } },
+    });
+    tEng.save.coins = 200;
+    tEng.startTowerRun({ resume: false });
+    assert(tEng.mode === 'tower' && tEng.state.spec.floor === 1, 'T13: Tower starts at F1');
+
+    // aegis_shield blocks heart loss & MUST NOT be restored by undo()
+    tEng.save.tower.activeRun.blessings.push('aegis_shield');
+    tEng.save.tower.activeRun.shieldReady = true;
+    tEng.state.towerShieldReady = true;
+    const tFree = getFreeArrows(tEng.getActiveArrows(), tEng.state.width, tEng.state.height).find((a) => a.kind !== 'blue');
+    if (tFree) tEng.handleArrowTap(tFree);
+    tEng.deductHeart();
+    assert(tEng.state.lives === 3 && tEng.state.towerShieldReady === false && shieldBroken === 1, 'T13: aegis_shield must block heart loss');
+    tEng.undo();
+    assert(tEng.state.towerShieldReady === false && tEng.save.tower.activeRun.shieldReady === false, 'T13: Undo MUST NOT restore consumed aegis_shield');
+
+    // Clear F1 -> zero star pollution, blocks continueBonusClearing, reroll 15x2 max
+    tEng.handleVictory('blue_freed');
+    assert(tEng.getTotalStars() === 0 && Object.keys(tEng.save.completed).length === 0, 'T13: Tower must NOT write save.completed');
+    assert(tEng.continueBonusClearing() === false, 'T13: Tower must block continueBonusClearing()');
+    const cBeforeReroll = tEng.save.coins;
+    assert(tEng.rerollTowerBlessings().ok === true && tEng.rerollTowerBlessings().ok === true && tEng.rerollTowerBlessings().ok === false, 'T13: Reroll max 2 per run');
+    assert(cBeforeReroll - tEng.save.coins === TOWER_REROLL_COST * 2, 'T13: Two rerolls must deduct 30 coins');
+
+    // eagle_eye enables 6s sightlines + +1 undo, pauses cleanly, restores original setting after 6s
+    tEng.save.tower.activeRun.pendingChoices = ['eagle_eye', 'spring_thaw', 'calm_fuse'];
+    tEng.state.showSightlines = false;
+    const quitBeforeFloor2 = tEvents.filter((e) => e === 'level_quit').length;
+    assert(tEng.chooseTowerBlessing('eagle_eye').ok === true && tEng.state.spec.floor === 2, 'T13: Choose eagle_eye advances to F2');
+    assert(tEvents.filter((e) => e === 'level_quit').length === quitBeforeFloor2, 'T13: Advancing tower floor must NOT fire level_quit');
+    assert(tEng.state.showSightlines === true && tEng.state.undoCharges === 3, 'T13: eagle_eye enables sightlines and +1 undo');
+    tEng.setPaused(true);
+    tEng.step(0.05, 1.0);
+    assert(tEng.state.eagleEyeRemainingSec === 6, 'T13: eagle_eye timer must freeze while paused');
+    tEng.setPaused(false);
+    for (let i = 0; i < 125; i++) tEng.step(0.05, 1.05 + i * 0.05);
+    assert(tEng.state.showSightlines === false && tEng.state.eagleEyeRemainingSec === 0, 'T13: eagle_eye must restore showSightlines after 6s');
+
+    // Daily tower coin cap 60
+    tEng.save.tower.dailyCoinsEarned = MAX_DAILY_TOWER_COINS;
+    const cAtCap = tEng.save.coins;
+    tEng.handleVictory('blue_freed');
+    assert(tEng.save.coins === cAtCap, `T13: Tower must respect daily cap ${MAX_DAILY_TOWER_COINS}`);
+
+    // Restart in tower resets to F1; cross-week run does not pollute new week bestFloor
+    tEng.restartCurrentLevel('restart');
+    assert(tEng.state.spec.floor === 1, 'T13: Tower restart must reset to F1');
+    tEng.save.tower.activeRun.weekKey = '2026-W48';
+    tEng.save.tower.activeRun.floor = 12;
+    tEng.save.tower.weekKey = '2026-W49';
+    tEng.save.tower.bestFloor = 0;
+    tEng.startLevel('tower', { weekKey: '2026-W48', floor: 12 }, { skipAbandon: true });
+    tEng.handleVictory('blue_freed');
+    assert(tEng.save.tower.bestFloor === 0, 'T13: Cross-week tower run must NOT pollute new week bestFloor');
+    tEng._clearTimers();
+  }
+
+  // [T14] Fever dynamic combo window (2.4/2.8/3.2s) + Concert elapsedSec pause freeze
+  {
+    const fvEng = new ArrowChimeEngine({ storage: { load: () => null, save: () => {} } });
+    fvEng.startLevel('concert', 0, { suppressMechanicIntro: true });
+    fvEng.step(0.05, 100.0);
+    const p1 = fvEng.state.beatPhase;
+    fvEng.setPaused(true);
+    fvEng.step(0.05, 105.0); // wall clock jumps +5s while paused
+    fvEng.setPaused(false);
+    fvEng.step(0.001, 105.001);
+    assert(Math.abs(fvEng.state.beatPhase - p1) < 0.05, 'T14: Concert beatPhase must freeze on pause using elapsedSec');
+
+    fvEng.state.musicTier = 3;
+    fvEng.state.combo = 9;
+    fvEng.state.lastEscapeTime = 10.0;
+    fvEng.step(0.02, 13.0);
+    assert(fvEng.state.combo === 9 && fvEng.state.musicTier === 3, 'T14: Tier 3 Fever combo must survive 3.0s (< 3.2s)');
+    fvEng.step(0.02, 13.5);
+    assert(fvEng.state.combo === 0 && fvEng.state.musicTier === 0, 'T14: Tier 3 Fever combo must expire after 3.2s');
+    fvEng._clearTimers();
+  }
+
+  // [T15] 18 Achievements + differentiated par crown rules + getNextGoalTeaser()
+  {
+    const parEng = new ArrowChimeEngine({ storage: { load: () => null, save: () => {} } });
+    parEng.startLevel('clear_all', 0, { suppressMechanicIntro: true });
+    parEng.state.maxCombo = 2;
+    parEng.handleVictory('all_cleared');
+    assert(!parEng.save.completed['clear_all:c1']?.par, 'T15: clear_all with combo < 6 must NOT earn par crown');
+    parEng.startLevel('clear_all', 0, { suppressMechanicIntro: true });
+    parEng.state.maxCombo = 7;
+    parEng.handleVictory('all_cleared');
+    assert(parEng.save.completed['clear_all:c1']?.par === true, 'T15: clear_all full hearts + 0 hints + combo>=6 must earn par crown');
+    const teaser = parEng.getNextGoalTeaser();
+    assert(Boolean(teaser && teaser.label && teaser.target > 0), 'T15: getNextGoalTeaser() must return valid teaser object');
+    parEng._clearTimers();
+  }
+}
+console.log('[5/6] Engine mechanics, v1.0.4 T4-T15 Anti-Farm, Undo Iron Law, Share-Codec, WinStreak, Quests, Tower & Fever verified');
+
+// 6. Mobile Web DOM binding, full-directory compliance scan (T2), layouts & mock-wx smoke (T16)
 const html = fs.readFileSync(path.join(root, 'apps/mobile-web/index.html'), 'utf8');
 const mainJs = fs.readFileSync(path.join(root, 'apps/mobile-web/src/main.js'), 'utf8');
+const allHtmlIds = [...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+const seenHtmlIds = new Set();
+for (const id of allHtmlIds) {
+  assert(!seenHtmlIds.has(id), `T16: Duplicate DOM id="${id}" in apps/mobile-web/index.html`);
+  seenHtmlIds.add(id);
+}
 const domIds = [...mainJs.matchAll(/\$\('([^']+)'\)/g)].map((m) => m[1]);
 for (const id of domIds) {
-  assert(html.includes(`id="${id}"`), `Missing DOM element id="${id}" in mobile-web/index.html`);
+  assert(seenHtmlIds.has(id), `Missing DOM element id="${id}" in mobile-web/index.html`);
 }
 for (const jsonRel of [
   'apps/mobile-web/manifest.webmanifest',
@@ -636,6 +1111,9 @@ for (const mpRel of [
   'apps/miniprogram/pages/index/index.wxss',
   'apps/miniprogram/pages/index/index.js',
   'apps/minigame/game.js',
+  'apps/minigame/ui/home.js',
+  'apps/minigame/ui/play-hud.js',
+  'apps/minigame/ui/modals.js',
   'apps/minigame/utils/mg-audio.js',
   'apps/minigame/utils/mg-ad.js',
   'apps/minigame/utils/mg-social.js',
@@ -667,34 +1145,74 @@ assert(
     mgProjCfg.packOptions.ignore.some((e) => e.type === 'folder' && e.value === 'upload-materials'),
   'apps/minigame/project.config.json must ignore upload-materials so WeChat 4MB code bundle stays small'
 );
+
+// [T2] Recursive compliance scan across ALL packages/core/**/*.js and apps/minigame/**/*.js
+const strictComplianceFiles = [
+  ...walkJsFiles(path.join(root, 'packages/core')),
+  ...walkJsFiles(path.join(root, 'apps/minigame')),
+];
+for (const filePath of strictComplianceFiles) {
+  const rel = path.relative(root, filePath).replace(/\\/g, '/');
+  const src = fs.readFileSync(filePath, 'utf8');
+  assert(!/[\uFE0E\uFE0F\u200D]/.test(src), `T2: ${rel} must contain zero U+FE0E/U+FE0F/U+200D variation selectors`);
+  assert(!/\bctx\.roundRect\b/.test(src), `T2: ${rel} must not call ctx.roundRect (breaks WeChat Canvas 2D)`);
+  if (rel.startsWith('apps/minigame/') && !rel.startsWith('apps/minigame/core/')) {
+    assert(
+      !src.includes('age_rating') && !src.includes('适龄提示'),
+      `T2: ${rel} MUST NOT hand-draw custom CADPA 8+ badge`
+    );
+  }
+}
+
 const mgGameSrc = fs.readFileSync(path.join(root, 'apps/minigame/game.js'), 'utf8');
+const mgHomeSrc = fs.readFileSync(path.join(root, 'apps/minigame/ui/home.js'), 'utf8');
+const mgHudSrc = fs.readFileSync(path.join(root, 'apps/minigame/ui/play-hud.js'), 'utf8');
+const mgModalsSrc = fs.readFileSync(path.join(root, 'apps/minigame/ui/modals.js'), 'utf8');
 assert(
-  mgGameSrc.includes('抵制不良游戏，拒绝盗版游戏。注意自我保护，谨防受骗上当。') &&
-    mgGameSrc.includes('适度游戏益脑，沉迷游戏伤身。合理安排时间，享受健康生活。') &&
-    !mgGameSrc.includes('age_rating') &&
-    !mgGameSrc.includes('适龄提示'),
-  'apps/minigame/game.js must display exact official health notice and MUST NOT hand-draw custom CADPA 8+ badge (WeChat renders official CADPA badge on launch)'
+  mgHomeSrc.includes('抵制不良游戏，拒绝盗版游戏。注意自我保护，谨防受骗上当。') &&
+    mgHomeSrc.includes('适度游戏益脑，沉迷游戏伤身。合理安排时间，享受健康生活。') &&
+    mgHudSrc.includes('HEALTH_NOTICE_LINE1') &&
+    mgHudSrc.includes('HEALTH_NOTICE_LINE2'),
+  'T2: MiniGame home.js and play-hud.js (L1 cold-launch) must both render full official 32-char health notice'
 );
 assert(
-  mgGameSrc.includes('drawVectorHeart') && !/[\uFE0E\uFE0F\u200D]/.test(mgGameSrc),
-  'apps/minigame/game.js must use vector hearts and contain zero U+FE0F/U+200D variation selectors (prevents Android Canvas tofu boxes)'
-);
-assert(
-  mgGameSrc.includes('_initOpenDataContext') &&
+  mgGameSrc.includes('drawVectorHeart') &&
+    mgGameSrc.includes('_initOpenDataContext') &&
     mgGameSrc.includes('_openFriendRank') &&
     mgGameSrc.includes('scope.WxFriendInteraction') &&
     mgGameSrc.includes('_lastHandledLaunchKey') &&
+    mgGameSrc.includes('onTouchCancel') &&
+    mgGameSrc.includes('onWindowResize') &&
     mgGameSrc.includes('fitCanvasText'),
-  'apps/minigame/game.js must pre-warm openDataContext, handle scope.WxFriendInteraction, deduplicate onShow launch query, and truncate titles cleanly'
+  'T16: apps/minigame/game.js must handle openDataContext, scope.WxFriendInteraction, onShow dedup, onTouchCancel, onWindowResize, and fitCanvasText'
 );
-const odcSrc = fs.readFileSync(path.join(root, 'apps/minigame/openDataContext/index.js'), 'utf8');
 assert(
-  !/[\uFE0E\uFE0F\u200D]/.test(odcSrc) &&
-    !/\?\./.test(odcSrc) &&
-    !/=>/.test(odcSrc) &&
-    odcSrc.includes('arrowchime_daily'),
-  'apps/minigame/openDataContext/index.js must be pure ES5 with daily challenge leaderboard support'
+  mgModalsSrc.includes("selectSong('auto')"),
+  'T6: apps/minigame/ui/modals.js album modal must support switching back to auto song mode'
 );
+
+// [T2] Strict comment/string-stripped ES5 check on apps/minigame/openDataContext/index.js
+const odcSrc = fs.readFileSync(path.join(root, 'apps/minigame/openDataContext/index.js'), 'utf8');
+const odcStripped = odcSrc
+  .replace(/\/\*[\s\S]*?\*\//g, '')
+  .replace(/\/\/.*$/gm, '')
+  .replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g, '""');
+for (const [label, re] of [
+  ['const', /\bconst\b/],
+  ['let', /\blet\b/],
+  ['arrow', /=>/],
+  ['optchain', /\?\./],
+  ['nullish', /\?\?/],
+  ['template', /`/],
+  ['class', /\bclass\b/],
+]) {
+  assert(!re.test(odcStripped), `T2: openDataContext/index.js must be pure ES5 (found ${label})`);
+}
+assert(
+  odcSrc.includes('arrowchime_daily') && odcSrc.includes('isSelf'),
+  'T2: apps/minigame/openDataContext/index.js must support daily leaderboard & isSelf highlight'
+);
+
 const mgSocialSrc = fs.readFileSync(path.join(root, 'apps/minigame/utils/mg-social.js'), 'utf8');
 assert(
   mgSocialSrc.includes('createGameClubButton') &&
@@ -702,19 +1220,77 @@ assert(
     mgSocialSrc.includes('RECOMMEND_OPENLINK') &&
     mgSocialSrc.includes('requestSubscribeSystemMessage') &&
     mgSocialSrc.includes('SYS_MSG_TYPE_RANK') &&
-    mgSocialSrc.includes('showShareImageMenu') &&
-    !/[\uFE0E\uFE0F\u200D]/.test(mgSocialSrc),
-  'apps/minigame/utils/mg-social.js must integrate all 4 official WeChat social capabilities with zero U+FE0F'
+    mgSocialSrc.includes('showShareImageMenu'),
+  'apps/minigame/utils/mg-social.js must integrate all 4 official WeChat social capabilities'
 );
 const shareCardSrc = fs.readFileSync(path.join(root, 'packages/core/share-card.js'), 'utf8');
 assert(shareCardSrc.includes('export function drawSharePoster'), 'packages/core/share-card.js must export drawSharePoster');
-for (const coreMod of fs.readdirSync(path.join(root, 'packages/core')).filter((f) => f.endsWith('.js'))) {
-  const src = fs.readFileSync(path.join(root, 'packages/core', coreMod), 'utf8');
+
+// [T16] Multi-viewport MiniGame home layout zero-overlap + always-visible health notice + mock-wx L1 smoke
+for (const [W, H, mb, sb] of [
+  [320, 568, 58, 0],
+  [360, 640, 64, 0],
+  [375, 560, 62, 0],
+  [375, 667, 64, 0],
+  [390, 844, 88, 34],
+]) {
+  const L = computeHomeLayout(W, H, mb, sb);
+  assert(L.footY + L.noticeH <= H + 0.5, `T16: Health notice overflows ${W}x${H}`);
+  assert(L.heroY + L.heroH <= L.playY && L.playY + L.playH <= L.gridY, `T16: Upper home sections overlap at ${W}x${H}`);
+  assert(L.gridY + L.cardH * 2 + L.cardGap <= L.modeStripY && L.modeStripY + L.modeStripH <= L.utilY, `T16: Middle home sections overlap at ${W}x${H}`);
+  assert(L.utilY + L.utilH <= L.barY && L.barY + L.socialH <= L.footY, `T16: Social bar overlaps health notice at ${W}x${H}`);
+}
+{
+  const drawn = [];
+  const makeMockCtx = () => {
+    const grad = { addColorStop() {} };
+    return {
+      save() {}, restore() {}, translate() {}, rotate() {}, scale() {}, setTransform() {},
+      beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arc() {}, arcTo() {},
+      bezierCurveTo() {}, quadraticCurveTo() {}, fill() {}, stroke() {}, clip() {},
+      fillRect() {}, clearRect() {}, strokeRect() {}, drawImage() {}, setLineDash() {},
+      createLinearGradient() { return grad; },
+      createRadialGradient() { return grad; },
+      measureText(t) { return { width: String(t || '').length * 8 }; },
+      fillText(t) { drawn.push(String(t)); },
+      strokeText() {},
+    };
+  };
+  let touchCancelHooked = false;
+  const mockWx = {
+    getWindowInfo: () => ({ windowWidth: 375, windowHeight: 560, pixelRatio: 2, safeArea: { top: 24, bottom: 560 } }),
+    getMenuButtonBoundingClientRect: () => ({ top: 26, height: 32, bottom: 58, left: 281 }),
+    createCanvas: () => ({ width: 750, height: 1120, getContext: makeMockCtx, toTempFilePathSync: () => '/tmp/m.jpg' }),
+    getStorageSync: () => null,
+    setStorageSync: () => {},
+    getLaunchOptionsSync: () => ({}),
+    onShow: () => {},
+    onHide: () => {},
+    onTouchStart: () => {},
+    onTouchMove: () => {},
+    onTouchEnd: () => {},
+    onTouchCancel: () => { touchCancelHooked = true; },
+    onWindowResize: () => {},
+    onAudioInterruptionEnd: () => {},
+    showShareMenu: () => {},
+    onShareAppMessage: () => {},
+    onShareTimeline: () => {},
+    vibrateShort: () => {},
+    getOpenDataContext: () => ({ canvas: { width: 600, height: 460 }, postMessage: () => {} }),
+  };
+  const prevRaf = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = () => 1;
+  const mgApp = new ArrowChimeMiniGame(mockWx);
+  mgApp._render();
+  globalThis.requestAnimationFrame = prevRaf;
+  mgApp.engine._clearTimers();
+  assert(mgApp.screen === 'play' && mgApp.engine.levelIdx === 0 && touchCancelHooked, 'T16: Fresh MiniGame cold launch must enter L1 and hook onTouchCancel');
   assert(
-    !/[\uFE0E\uFE0F\u200D]/.test(src),
-    `packages/core/${coreMod} must not contain U+FE0F/U+200D variation selectors (breaks Android Canvas 2D)`
+    drawn.some((t) => t.includes('抵制不良游戏，拒绝盗版游戏')) && drawn.some((t) => t.includes('适度游戏益脑，沉迷游戏伤身')),
+    'T16: Fresh MiniGame L1 on 375x560 must draw full 32-char health notice'
   );
 }
+
 const listingJson = JSON.parse(
   fs.readFileSync(path.join(root, 'apps/minigame/upload-materials/listing-info.json'), 'utf8')
 );
@@ -727,7 +1303,7 @@ assert(
     !listingJson.privacyMode.includes('不收集任何用户隐私信息'),
   'P0-5: listing-info.json privacy disclosure must match actual WeChat friend-chain / cloud-storage / reportEvent usage'
 );
-console.log(`[6/6] Mobile Web (${domIds.length} DOM hooks), Mini Program, Mini Game & WeChat upload materials verified`);
+console.log(`[6/6] Mobile Web (${domIds.length} DOM hooks, ${seenHtmlIds.size} unique IDs), ${strictComplianceFiles.length} compliance-scanned JS files, Multi-viewport & MiniGame mock-wx verified`);
 
 if (failures > 0) {
   console.error(`\nVERIFICATION FAILED with ${failures} error(s).`);

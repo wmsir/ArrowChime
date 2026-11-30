@@ -1,12 +1,15 @@
 ﻿/**
- * 微信小程序双引擎零版权音律合成器 v2.0
- *  1. 优先使用微信官方 wx.createWebAudioContext() 实时物理合成 10 首零版权名曲 + 9 种音色 + 速度触发和声
- *  2. 自动降级：若旧版微信不支持 WebAudioContext，则使用纯 JS 实时编码 16-bit PCM WAV 并通过 InnerAudioContext 池播放
+ * 微信小程序双引擎零版权音律合成器 v2.1
+ *  1. 优先使用微信官方 wx.createWebAudioContext() 实时物理合成 12 首零版权名曲 + 6 乐器音色 + 速度触发和声
+ *  2. 内置 DynamicsCompressorNode 动态压限防爆音 + 立体声声像 StereoPanner + 回放和声/泛音
+ *  3. 自动监听 wx.onAudioInterruptionEnd 与前台恢复 resume()，来电/切后台后永不哑音
+ *  4. 降级 PCM WAV 文件缓存严格 LRU 上限（最多 32 个），自动清理旧文件避免占用用户目录配额
  */
 
-const api = typeof wx !== 'undefined' ? wx : typeof tt !== 'undefined' ? tt : null;
+const defaultApi = typeof wx !== 'undefined' ? wx : typeof tt !== 'undefined' ? tt : null;
+export const MAX_WAV_CACHE_FILES = 32;
 
-function encodeSineWavBase64(freqHz, durationSec = 0.24, sampleRate = 16000) {
+function encodeSineWavBase64(api, freqHz, durationSec = 0.24, sampleRate = 16000) {
   const numSamples = Math.floor(sampleRate * durationSec);
   const dataSize = numSamples * 2;
   const buf = new ArrayBuffer(44 + dataSize);
@@ -44,20 +47,67 @@ function encodeSineWavBase64(freqHz, durationSec = 0.24, sampleRate = 16000) {
 }
 
 export class MiniGameAudioEngine {
-  constructor() {
+  constructor(options = {}) {
+    this.api = options.api !== undefined ? options.api : defaultApi;
     this.ctx = null;
+    this.masterOut = null;
+    this.compressor = null;
     this.muted = false;
     this.volume = 0.9;
-    this.useWebAudio = Boolean(api && typeof api.createWebAudioContext === 'function');
+    this.useWebAudio = Boolean(this.api && typeof this.api.createWebAudioContext === 'function');
+    this.maxWavCache = Math.max(4, Number(options.maxWavCache) || MAX_WAV_CACHE_FILES);
     this.wavCache = new Map();
     this.innerPool = [];
     this.poolCursor = 0;
     this._recitalTimers = [];
+    this._bindInterruptionRecovery();
+  }
+
+  _bindInterruptionRecovery() {
+    const api = this.api;
+    if (!api) return;
+    try {
+      if (typeof api.onAudioInterruptionEnd === 'function') {
+        api.onAudioInterruptionEnd(() => {
+          this.resume();
+        });
+      }
+      if (typeof api.onAudioInterruptionBegin === 'function') {
+        api.onAudioInterruptionBegin(() => {
+          this.stopRecital();
+        });
+      }
+    } catch {}
   }
 
   /** iOS 微信小游戏须在首次触摸回调内激活 WebAudioContext */
   unlock() {
     this._ensureCtx();
+  }
+
+  /** 前台切回 / 来电中断结束后自动恢复音频上下文 */
+  resume() {
+    if (this.muted || !this.useWebAudio || !this.api) return;
+    if (!this.ctx) {
+      this._ensureCtx();
+      return;
+    }
+    try {
+      if (this.ctx.state === 'closed') {
+        this.ctx = null;
+        this.masterOut = null;
+        this.compressor = null;
+        this._ensureCtx();
+        return;
+      }
+      if (
+        (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') &&
+        typeof this.ctx.resume === 'function'
+      ) {
+        const p = this.ctx.resume();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      }
+    } catch {}
   }
 
   setVolume(vol) {
@@ -70,32 +120,100 @@ export class MiniGameAudioEngine {
   }
 
   _ensureCtx() {
-    if (this.muted || !this.useWebAudio || !api) return null;
+    if (this.muted || !this.useWebAudio || !this.api) return null;
     if (!this.ctx) {
       try {
-        this.ctx = api.createWebAudioContext();
+        this.ctx = this.api.createWebAudioContext();
+        this.compressor = null;
+        this.masterOut = null;
+        if (this.ctx && typeof this.ctx.createDynamicsCompressor === 'function') {
+          try {
+            const comp = this.ctx.createDynamicsCompressor();
+            if (comp.threshold && typeof comp.threshold.setValueAtTime === 'function') {
+              comp.threshold.setValueAtTime(-14, this.ctx.currentTime || 0);
+              comp.knee.setValueAtTime(20, this.ctx.currentTime || 0);
+              comp.ratio.setValueAtTime(6, this.ctx.currentTime || 0);
+              comp.attack.setValueAtTime(0.005, this.ctx.currentTime || 0);
+              comp.release.setValueAtTime(0.12, this.ctx.currentTime || 0);
+            }
+            comp.connect(this.ctx.destination);
+            this.compressor = comp;
+            this.masterOut = comp;
+          } catch {
+            this.masterOut = this.ctx.destination;
+          }
+        } else if (this.ctx) {
+          this.masterOut = this.ctx.destination;
+        }
       } catch {
         this.useWebAudio = false;
+        this.ctx = null;
+        this.masterOut = null;
         return null;
       }
     }
-    if (this.ctx && this.ctx.state === 'suspended' && typeof this.ctx.resume === 'function') {
+    if (
+      this.ctx &&
+      (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') &&
+      typeof this.ctx.resume === 'function'
+    ) {
       try {
-        this.ctx.resume();
+        const p = this.ctx.resume();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
       } catch {}
     }
     return this.ctx;
   }
 
+  _getOutputNode(ctx) {
+    return this.masterOut || ctx.destination;
+  }
+
+  _connectWithPan(ctx, sourceNode, pan = 0) {
+    const dest = this._getOutputNode(ctx);
+    const clampedPan = Math.max(-0.75, Math.min(0.75, Number(pan) || 0));
+    if (Math.abs(clampedPan) > 0.01 && typeof ctx.createStereoPanner === 'function') {
+      try {
+        const panner = ctx.createStereoPanner();
+        if (panner.pan && typeof panner.pan.setValueAtTime === 'function') {
+          panner.pan.setValueAtTime(clampedPan, ctx.currentTime || 0);
+        } else if ('pan' in panner && typeof panner.pan === 'object' && panner.pan) {
+          panner.pan.value = clampedPan;
+        }
+        sourceNode.connect(panner);
+        panner.connect(dest);
+        return;
+      } catch {}
+    }
+    sourceNode.connect(dest);
+  }
+
   _playFallbackTone(freqHz, durationSec = 0.22) {
+    const api = this.api;
     if (this.muted || !api || typeof api.getFileSystemManager !== 'function') return;
     try {
       const key = `${Math.round(freqHz)}_${Math.round(durationSec * 100)}`;
+      const fs = api.getFileSystemManager();
       let filePath = this.wavCache.get(key);
-      if (!filePath) {
-        const fs = api.getFileSystemManager();
-        filePath = `${api.env.USER_DATA_PATH}/ac_${key}.wav`;
-        const b64 = encodeSineWavBase64(freqHz, durationSec);
+      if (filePath) {
+        // LRU 刷新为最新使用
+        this.wavCache.delete(key);
+        this.wavCache.set(key, filePath);
+      } else {
+        // 超出 LRU 上限时淘汰最早的 WAV 临时文件，避免占满用户目录配额
+        while (this.wavCache.size >= this.maxWavCache) {
+          const oldestKey = this.wavCache.keys().next().value;
+          const oldestPath = this.wavCache.get(oldestKey);
+          this.wavCache.delete(oldestKey);
+          if (oldestPath && typeof fs.unlinkSync === 'function') {
+            try {
+              fs.unlinkSync(oldestPath);
+            } catch {}
+          }
+        }
+        const baseDir = (api.env && api.env.USER_DATA_PATH) || '';
+        filePath = `${baseDir}/ac_${key}.wav`;
+        const b64 = encodeSineWavBase64(api, freqHz, durationSec);
         if (!b64) return;
         fs.writeFileSync(filePath, b64, 'base64');
         this.wavCache.set(key, filePath);
@@ -112,7 +230,7 @@ export class MiniGameAudioEngine {
     } catch {}
   }
 
-  _playOsc(ctx, freq, startTime, timbre, vol = 0.16, dur = 0.48) {
+  _playOsc(ctx, freq, startTime, timbre, vol = 0.16, dur = 0.48, pan = 0) {
     try {
       const osc = ctx.createOscillator();
       const osc2 = ctx.createOscillator();
@@ -147,7 +265,7 @@ export class MiniGameAudioEngine {
       }
       osc2.connect(g2);
       g2.connect(g);
-      g.connect(ctx.destination);
+      this._connectWithPan(ctx, g, pan);
 
       osc.start(startTime);
       osc2.start(startTime);
@@ -157,22 +275,24 @@ export class MiniGameAudioEngine {
   }
 
   playMelodyNote(evt, isBlue = false) {
-    if (this.muted) return;
+    if (this.muted || !evt) return;
     const ctx = this._ensureCtx();
     if (!ctx) {
       this._playFallbackTone(evt.melodyHz, 0.24);
       return;
     }
     const now = ctx.currentTime;
-    this._playOsc(ctx, evt.melodyHz, now, evt.timbre, isBlue ? 0.22 : 0.16, evt.tier >= 2 ? 0.55 : 0.42);
+    const pan = Number(evt.pan) || 0;
+    this._playOsc(ctx, evt.melodyHz, now, evt.timbre, isBlue ? 0.22 : 0.16, evt.tier >= 2 ? 0.55 : 0.42, pan);
 
     if (evt.harmonyHz && evt.harmonyHz.length > 0) {
       evt.harmonyHz.forEach((hz, idx) => {
-        this._playOsc(ctx, hz, now + idx * 0.015, 'harp', idx === 0 ? 0.08 : 0.05, 0.65);
+        const spread = (idx - (evt.harmonyHz.length - 1) * 0.5) * 0.22;
+        this._playOsc(ctx, hz, now + idx * 0.015, 'harp', idx === 0 ? 0.08 : 0.05, 0.65, pan * 0.5 + spread);
       });
     }
     if (evt.sparkleHz) {
-      this._playOsc(ctx, evt.sparkleHz, now + 0.025, 'musicbox', 0.07, 0.45);
+      this._playOsc(ctx, evt.sparkleHz, now + 0.025, 'musicbox', 0.07, 0.45, -pan * 0.45);
     }
   }
 
@@ -187,9 +307,12 @@ export class MiniGameAudioEngine {
     cadenceNotes.forEach((n, idx) => {
       const t = now + idx * 0.135;
       const isLast = Boolean(n.isFinal);
-      this._playOsc(ctx, n.hz, t, n.timbre || 'harp', isLast ? 0.2 : 0.14, isLast ? 0.95 : 0.45);
+      const pan = ((idx % 3) - 1) * 0.18;
+      this._playOsc(ctx, n.hz, t, n.timbre || 'harp', isLast ? 0.2 : 0.14, isLast ? 0.95 : 0.45, pan);
       if (n.chordHz && n.chordHz.length > 0) {
-        n.chordHz.forEach((chz, ci) => this._playOsc(ctx, chz, t + ci * 0.018, 'harp', 0.075, 0.95));
+        n.chordHz.forEach((chz, ci) =>
+          this._playOsc(ctx, chz, t + ci * 0.018, 'harp', 0.075, 0.95, (ci - 1) * 0.24)
+        );
       }
     });
   }
@@ -201,13 +324,13 @@ export class MiniGameAudioEngine {
     const now = ctx.currentTime;
     const isDownbeat = beatInBar === 0;
     // 清晰木鱼节拍点击（中高频，确保手机扬声器也能轻松踩拍！）
-    this._playOsc(ctx, isDownbeat ? 880 : 640, now, 'piano', isDownbeat ? 0.085 : 0.048, 0.055);
+    this._playOsc(ctx, isDownbeat ? 880 : 640, now, 'piano', isDownbeat ? 0.085 : 0.048, 0.055, 0);
     if (isDownbeat && Array.isArray(chordMidi) && chordMidi.length > 0) {
       const bassHz = 440 * Math.pow(2, (chordMidi[0] - 69) / 12);
-      this._playOsc(ctx, bassHz, now, timbre === 'pipa' ? 'guzheng' : 'harp', 0.085, 0.58);
+      this._playOsc(ctx, bassHz, now, timbre === 'pipa' ? 'guzheng' : 'harp', 0.085, 0.58, -0.18);
       if (chordMidi.length > 1) {
         const fifthHz = 440 * Math.pow(2, (chordMidi[1] - 69) / 12);
-        this._playOsc(ctx, fifthHz, now + 0.015, 'harp', 0.045, 0.52);
+        this._playOsc(ctx, fifthHz, now + 0.015, 'harp', 0.045, 0.52, 0.18);
       }
     }
   }
@@ -222,10 +345,12 @@ export class MiniGameAudioEngine {
     }
     const now = ctx.currentTime;
     sample.forEach((m, i) => {
-      this._playOsc(ctx, 440 * Math.pow(2, (m - 69) / 12), now + i * 0.13, song.timbre, 0.15, 0.48);
+      const pan = (i - 2) * 0.15;
+      this._playOsc(ctx, 440 * Math.pow(2, (m - 69) / 12), now + i * 0.13, song.timbre, 0.15, 0.48, pan);
     });
   }
 
+  /** 通关音乐盒回放：完整还原主旋律 + 华彩和声伴奏 + 狂想八度泛音 + 立体声像 */
   playRecital(recital, onDone = null) {
     this.stopRecital();
     if (this.muted || !recital || !recital.notes || recital.notes.length === 0) {
@@ -240,7 +365,19 @@ export class MiniGameAudioEngine {
           this._playFallbackTone(n.melodyHz, 0.2);
           return;
         }
-        this._playOsc(ctx, n.melodyHz, ctx.currentTime, n.timbre || recital.timbre, 0.15, 0.48);
+        const now = ctx.currentTime;
+        const pan = Number(n.pan) || 0;
+        const dur = (n.tier || 0) >= 2 ? 0.54 : 0.46;
+        this._playOsc(ctx, n.melodyHz, now, n.timbre || recital.timbre, 0.15, dur, pan);
+        if (Array.isArray(n.harmonyHz) && n.harmonyHz.length > 0) {
+          n.harmonyHz.forEach((hz, hi) => {
+            const spread = (hi - (n.harmonyHz.length - 1) * 0.5) * 0.2;
+            this._playOsc(ctx, hz, now + hi * 0.015, 'harp', hi === 0 ? 0.072 : 0.048, 0.62, pan * 0.4 + spread);
+          });
+        }
+        if (n.sparkleHz) {
+          this._playOsc(ctx, n.sparkleHz, now + 0.022, 'musicbox', 0.062, 0.42, -pan * 0.45);
+        }
       }, idx * stepMs);
       this._recitalTimers.push(id);
     });
@@ -257,12 +394,25 @@ export class MiniGameAudioEngine {
     }
   }
 
+  playShieldBreak() {
+    if (this.muted) return;
+    const ctx = this._ensureCtx();
+    if (!ctx) {
+      this._playFallbackTone(1318.5, 0.18);
+      return;
+    }
+    const now = ctx.currentTime;
+    [1318.5, 987.77, 783.99, 1567.98].forEach((f, i) => {
+      this._playOsc(ctx, f, now + i * 0.032, 'celesta', 0.12, 0.32, (i - 1.5) * 0.25);
+    });
+  }
+
   playChimeWave() {
     const ctx = this._ensureCtx();
     if (!ctx) return;
     const now = ctx.currentTime;
     [587.33, 739.99, 880, 1174.66].forEach((f, i) => {
-      this._playOsc(ctx, f, now + i * 0.045, 'celesta', 0.12, 0.55);
+      this._playOsc(ctx, f, now + i * 0.045, 'celesta', 0.12, 0.55, (i - 1.5) * 0.2);
     });
   }
 
@@ -271,7 +421,7 @@ export class MiniGameAudioEngine {
     if (!ctx) return;
     const now = ctx.currentTime;
     [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
-      this._playOsc(ctx, f, now + i * 0.04, 'harp', 0.13, 0.62);
+      this._playOsc(ctx, f, now + i * 0.04, 'harp', 0.13, 0.62, (i - 1.5) * 0.22);
     });
   }
 
@@ -279,7 +429,7 @@ export class MiniGameAudioEngine {
     const ctx = this._ensureCtx();
     if (!ctx) return;
     const now = ctx.currentTime;
-    [659.25, 523.25].forEach((f, i) => this._playOsc(ctx, f, now + i * 0.055, 'harp', 0.1, 0.24));
+    [659.25, 523.25].forEach((f, i) => this._playOsc(ctx, f, now + i * 0.055, 'harp', 0.1, 0.24, 0));
   }
 
   playBlocked() {
@@ -299,7 +449,7 @@ export class MiniGameAudioEngine {
       g.gain.setValueAtTime(Math.max(0.002, 0.2 * this.volume), now);
       g.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
       osc.connect(g);
-      g.connect(ctx.destination);
+      this._connectWithPan(ctx, g, 0);
       osc.start(now);
       osc.stop(now + 0.14);
     } catch {}
@@ -310,7 +460,7 @@ export class MiniGameAudioEngine {
     if (!ctx) return;
     const now = ctx.currentTime;
     (melted ? [1568, 2093, 2637] : [1760]).forEach((f, i) => {
-      this._playOsc(ctx, f, now + i * 0.035, 'musicbox', 0.09, 0.22);
+      this._playOsc(ctx, f, now + i * 0.035, 'musicbox', 0.09, 0.22, (i - 1) * 0.18);
     });
   }
 
@@ -318,13 +468,15 @@ export class MiniGameAudioEngine {
     const ctx = this._ensureCtx();
     if (!ctx) return;
     const now = ctx.currentTime;
-    [880, 1318.5, 1760].forEach((f, i) => this._playOsc(ctx, f, now + i * 0.055, 'chime', 0.11, 0.32));
+    [880, 1318.5, 1760].forEach((f, i) => {
+      this._playOsc(ctx, f, now + i * 0.055, 'chime', 0.11, 0.32, (i - 1) * 0.2);
+    });
   }
 
   playBombTick(urgent = false) {
     const ctx = this._ensureCtx();
     if (!ctx) return;
-    this._playOsc(ctx, urgent ? 940 : 660, ctx.currentTime, 'piano', 0.06, 0.06);
+    this._playOsc(ctx, urgent ? 940 : 660, ctx.currentTime, 'piano', 0.06, 0.06, 0);
   }
 
   playBombExplode() {
@@ -335,14 +487,14 @@ export class MiniGameAudioEngine {
     const ctx = this._ensureCtx();
     if (!ctx) return;
     const now = ctx.currentTime;
-    [523.25, 783.99].forEach((f, i) => this._playOsc(ctx, f, now + i * 0.05, 'harp', 0.11, 0.24));
+    [523.25, 783.99].forEach((f, i) => this._playOsc(ctx, f, now + i * 0.05, 'harp', 0.11, 0.24, 0));
   }
 
   playHint() {
     const ctx = this._ensureCtx();
     if (!ctx) return;
     const now = ctx.currentTime;
-    [659.25, 987.77].forEach((f, i) => this._playOsc(ctx, f, now + i * 0.07, 'musicbox', 0.1, 0.3));
+    [659.25, 987.77].forEach((f, i) => this._playOsc(ctx, f, now + i * 0.07, 'musicbox', 0.1, 0.3, 0));
   }
 
   playVictory() {
@@ -350,7 +502,7 @@ export class MiniGameAudioEngine {
     if (!ctx) return;
     const now = ctx.currentTime;
     [523.25, 659.25, 783.99, 987.77, 1046.5, 1318.51].forEach((f, i) => {
-      this._playOsc(ctx, f, now + i * 0.065, 'harp', 0.13, 0.55);
+      this._playOsc(ctx, f, now + i * 0.065, 'harp', 0.13, 0.55, (i - 2.5) * 0.16);
     });
   }
 
@@ -359,8 +511,7 @@ export class MiniGameAudioEngine {
     if (!ctx) return;
     const now = ctx.currentTime;
     [392, 349.23, 329.63, 261.63].forEach((f, i) => {
-      this._playOsc(ctx, f, now + i * 0.1, 'piano', 0.11, 0.32);
+      this._playOsc(ctx, f, now + i * 0.1, 'piano', 0.11, 0.32, 0);
     });
   }
 }
-
