@@ -236,7 +236,17 @@ export class ArrowChimeMiniGame {
     this._looksSubTab = 'themes'; // 'themes' | 'skins'
     this._statsTab = 'quests'; // 'quests' | 'calendar' | 'goals' | 'achievements'
     this._achPage = 0;
-    this._rankTab = 'campaign'; // 'campaign' | 'daily'
+    this._rankTab = 'campaign'; // 'campaign' | 'daily' | 'tower'
+    this._rankAuth = {
+      status: 'checking', // 'checking' | 'granted' | 'need_privacy' | 'privacy_undeclared' | 'need_scope' | 'scope_denied' | 'unsupported'
+      errMsg: '',
+      privacyContractName: '',
+      needPrivacy: false,
+      scopeState: undefined,
+    };
+    this._rankBoardRect = null;
+    this._rankDrag = { active: false, lastY: 0 };
+    this._odcReady = false;
     this._levelsTab = 'campaign'; // 'campaign' | 'custom'
     this._levelsMode = 'classic';
     this._levelsChapter = 0;
@@ -344,17 +354,21 @@ export class ArrowChimeMiniGame {
         onTowerBlessingChoice: (payload) => {
           this.modal = { type: 'tower_boon', data: payload };
           this._dirty = true;
+          this._uploadCloudScoreIfAuthorized(null, { mode: 'tower', ...payload });
         },
         onVictory: (data) => {
           this._victoryDoubleClaimed = false;
           this._victoryAnimAge = 0;
           this.modal = { type: 'victory', data };
           this._dirty = true;
-          this._uploadCloudScore(null, data);
+          this._uploadCloudScoreIfAuthorized(null, data);
         },
         onGameOver: (data) => {
           this.modal = { type: 'gameover', data };
           this._dirty = true;
+          if (data && (data.mode === 'tower' || data.mode === 'rush')) {
+            this._uploadCloudScoreIfAuthorized(null, data);
+          }
         },
       },
     });
@@ -372,6 +386,9 @@ export class ArrowChimeMiniGame {
         // 防切后台误重开：仅当本次 onShow 携带了新的有效分享参数时才重新进关！
         if (parsed.valid && nextKey && nextKey !== this._lastHandledLaunchKey) {
           this._handleLaunchOptions(opt, false);
+        } else if (this.modal && this.modal.type === 'rank') {
+          // 从微信设置页或隐私协议页返回排行榜时，自动复检授权并同步最新完整好友榜！
+          this._ensureFriendRankAuth({ interactive: false, forceFetch: true });
         } else if (!this.modal && this.screen === 'play') {
           this.engine.setPaused(false);
         }
@@ -393,8 +410,9 @@ export class ArrowChimeMiniGame {
     this._setupShare();
     this._initOpenDataContext();
     this._initOfficialSocialAbilities();
-    if (this.engine.getClearedCampaignCount() > 0) {
-      this._uploadCloudScore();
+    const selfInit = this._getSelfRankPayload();
+    if (selfInit.cleared > 0 || selfInit.dailyMoves > 0 || selfInit.towerFloor > 0) {
+      this._uploadCloudScoreIfAuthorized();
     }
     this._bindTouch();
     this._lastTs = Date.now();
@@ -747,13 +765,22 @@ export class ArrowChimeMiniGame {
   _getSelfRankPayload() {
     const snap = this.engine.getHudSnapshot();
     const dailyRec = snap.dailyTodayRecord;
+    const towerInfo = snap.tower || this.engine.getTowerState();
     return {
       cleared: this.engine.getClearedCampaignCount(),
       stars: snap.totalStars || 0,
+      parCrowns: snap.totalParCrowns || 0,
+      bestStreak: (snap.winStreak && snap.winStreak.best) || 0,
       bestRush: this.engine.save.bestRush || 0,
+      dailyDate: getTodayKey(),
       dailyMoves: dailyRec ? Number(dailyRec.moves) || 0 : 0,
       dailyTime: dailyRec ? Number(dailyRec.time) || 0 : 0,
       dailyStars: dailyRec ? Number(dailyRec.stars) || 0 : 0,
+      towerWeek: (towerInfo && towerInfo.weekKey) || getWeekKey(),
+      towerFloor: (towerInfo && Number(towerInfo.bestFloor)) || 0,
+      towerScore: (towerInfo && Number(towerInfo.bestScore)) || 0,
+      towerBuild:
+        (towerInfo && towerInfo.activeRun && towerInfo.activeRun.buildTitle) || '',
     };
   }
 
@@ -768,45 +795,88 @@ export class ArrowChimeMiniGame {
       }
       setTimeout(() => {
         if (this._stopped) return;
+        this._odcReady = true;
         try {
           if (this._odc && typeof this._odc.postMessage === 'function') {
             this._odc.postMessage({
               type: 'init',
               tab: this._rankTab,
               todayKey: getTodayKey(),
+              weekKey: getWeekKey(),
+              authState: this._rankAuth.status,
               self: this._getSelfRankPayload(),
             });
           }
         } catch {}
-      }, 260);
+      }, 220);
     } catch {
       this._odc = null;
     }
   }
 
-  _uploadCloudScore(onComplete, victoryData = null) {
+  _uploadCloudScoreIfAuthorized(onComplete = null, victoryData = null) {
     const api = this.api;
     if (!api || typeof api.setUserCloudStorage !== 'function') {
-      if (onComplete) onComplete();
+      if (onComplete) onComplete(false);
+      return;
+    }
+    if (this._rankAuth.status === 'granted') {
+      this._uploadCloudScore(onComplete, victoryData);
+      return;
+    }
+    if (typeof api.getSetting === 'function') {
+      try {
+        api.getSetting({
+          success: (res) => {
+            const auth = (res && res.authSetting) || {};
+            if (auth['scope.WxFriendInteraction'] === true) {
+              this._rankAuth.status = 'granted';
+              this._rankAuth.scopeState = true;
+              this._uploadCloudScore(onComplete, victoryData);
+            } else if (onComplete) {
+              onComplete(false);
+            }
+          },
+          fail: () => {
+            if (onComplete) onComplete(false);
+          },
+        });
+        return;
+      } catch {}
+    }
+    if (onComplete) onComplete(false);
+  }
+
+  _uploadCloudScore(onComplete = null, victoryData = null) {
+    const api = this.api;
+    if (!api || typeof api.setUserCloudStorage !== 'function') {
+      if (onComplete) onComplete(false);
       return;
     }
     const info = this._getSelfRankPayload();
     const todayKey = getTodayKey();
+    const weekKey = info.towerWeek || getWeekKey();
+    const nowSec = Math.floor(Date.now() / 1000);
     const kvList = [
       {
         key: 'arrowchime_score',
         value: JSON.stringify({
-          wxgame: { score: info.cleared, update_time: Math.floor(Date.now() / 1000) },
+          wxgame: { score: info.cleared, update_time: nowSec },
           cleared: info.cleared,
           stars: info.stars,
+          parCrowns: info.parCrowns,
+          bestStreak: info.bestStreak,
           bestRush: info.bestRush,
+          towerFloor: info.towerFloor,
+          towerScore: info.towerScore,
+          towerWeek: weekKey,
         }),
       },
     ];
     if (info.dailyMoves > 0 || (victoryData && victoryData.mode === 'daily')) {
-      const dm = info.dailyMoves || (victoryData ? victoryData.moves : 0);
+      const dm = info.dailyMoves || (victoryData ? Number(victoryData.moves) || 0 : 0);
       const dt = info.dailyTime || (victoryData ? Number((victoryData.elapsedSec || 0).toFixed(1)) : 0);
-      const ds = info.dailyStars || (victoryData ? victoryData.stars : 3);
+      const ds = info.dailyStars || (victoryData ? Number(victoryData.stars) || 3 : 3);
       if (dm > 0) {
         kvList.push({
           key: 'arrowchime_daily',
@@ -815,101 +885,341 @@ export class ArrowChimeMiniGame {
             moves: dm,
             time: dt,
             stars: ds,
-            wxgame: { score: Math.max(1, 1000 - dm), update_time: Math.floor(Date.now() / 1000) },
+            wxgame: {
+              score: Math.max(1, 10000 - dm * 10 - Math.min(9, Math.floor(dt / 10))),
+              update_time: nowSec,
+            },
           }),
         });
       }
     }
+    const tFloor = Math.max(
+      info.towerFloor,
+      victoryData && victoryData.mode === 'tower' ? Number(victoryData.floor || victoryData.towerFloor || 0) || 0 : 0
+    );
+    const tScore = Math.max(
+      info.towerScore,
+      victoryData && victoryData.mode === 'tower' ? Number(victoryData.score || 0) || 0 : 0
+    );
+    if (tFloor > 0) {
+      kvList.push({
+        key: 'arrowchime_tower',
+        value: JSON.stringify({
+          week: weekKey,
+          floor: tFloor,
+          score: tScore,
+          build: cleanCanvasText(info.towerBuild || (victoryData && victoryData.buildTitle) || ''),
+          wxgame: { score: tFloor * 10000 + tScore, update_time: nowSec },
+        }),
+      });
+    }
+    let finished = false;
+    const done = (ok) => {
+      if (finished) return;
+      finished = true;
+      if (onComplete) onComplete(Boolean(ok));
+    };
     try {
       api.setUserCloudStorage({
         KVDataList: kvList,
-        complete: () => {
-          if (onComplete) onComplete();
-        },
+        success: () => done(true),
+        fail: () => done(false),
+        complete: () => done(true),
       });
     } catch {
-      if (onComplete) onComplete();
+      done(false);
     }
   }
 
-  _postShowFriendRank() {
+  _classifyWeChatAuthError(err) {
+    const raw = err && err.errMsg ? String(err.errMsg) : typeof err === 'string' ? err : '';
+    const low = raw.toLowerCase();
+    if (
+      low.indexOf('not declared') !== -1 ||
+      low.indexOf('go to mp') !== -1 ||
+      low.indexOf('no privacy') !== -1 ||
+      low.indexOf('official popup') !== -1 ||
+      low.indexOf('112') !== -1
+    ) {
+      return { kind: 'privacy_undeclared', raw };
+    }
+    if (low.indexOf('privacy') !== -1) {
+      return { kind: 'need_privacy', raw };
+    }
+    return { kind: 'scope_denied', raw };
+  }
+
+  _applyRankAuthState(status, errMsg = '', extra = {}) {
+    this._rankAuth = {
+      ...this._rankAuth,
+      ...extra,
+      status,
+      errMsg: errMsg ? cleanCanvasText(errMsg) : '',
+    };
+    if (this.modal && this.modal.type === 'rank') {
+      this.modal.data.authState = status;
+      this.modal.data.authErrMsg = this._rankAuth.errMsg;
+      this.modal.data.authDenied = status !== 'granted' && status !== 'checking' && status !== 'unsupported';
+      this.modal.data.self = this._getSelfRankPayload();
+    }
+    this._dirty = true;
+  }
+
+  _postShowFriendRank(opts = {}) {
     const selfInfo = this._getSelfRankPayload();
+    if (this.modal && this.modal.type === 'rank') {
+      this.modal.data.self = selfInfo;
+      this.modal.data.authState = this._rankAuth.status;
+    }
+    const wasFresh = !this._odc;
     if (!this._odc) this._initOpenDataContext();
+    const payload = {
+      type: 'show_friend_rank',
+      tab: this._rankTab,
+      todayKey: getTodayKey(),
+      weekKey: getWeekKey(),
+      authState: this._rankAuth.status,
+      errMsg: this._rankAuth.errMsg,
+      forceRefreshSelf: Boolean(opts.forceRefreshSelf),
+      forceFetch: Boolean(opts.forceFetch),
+      self: selfInfo,
+    };
     const send = () => {
       try {
         if (this._odc && typeof this._odc.postMessage === 'function') {
-          this._odc.postMessage({
-            type: 'show_friend_rank',
-            tab: this._rankTab,
-            todayKey: getTodayKey(),
-            self: selfInfo,
-          });
+          this._odc.postMessage(payload);
         }
       } catch {}
     };
     send();
-    setTimeout(() => {
-      if (!this._stopped && this.modal && this.modal.type === 'rank') send();
-    }, 350);
+    // 仅在开放数据域刚冷启动未就绪时补发一次，避免已就绪时双次请求闪烁
+    if (wasFresh || !this._odcReady) {
+      setTimeout(() => {
+        if (!this._stopped && this.modal && this.modal.type === 'rank') {
+          this._odcReady = true;
+          send();
+        }
+      }, 320);
+    }
   }
 
-  _openFriendRank(initialTab = 'campaign') {
-    const api = this.api;
-    this._rankTab = initialTab === 'daily' ? 'daily' : 'campaign';
-    const selfInfo = this._getSelfRankPayload();
-    this.modal = { type: 'rank', data: { authDenied: false, self: selfInfo } };
-    this._dirty = true;
+  _syncCloudRecordsAndShowRank(opts = {}) {
+    const forceRefreshSelf = Boolean(opts.forceRefreshSelf);
+    const forceFetch = opts.forceFetch !== false;
+    this._uploadCloudScore(() => {
+      // 给微信云托管 120ms 索引缓冲，确保刚上传的闯关/每日/试炼塔记录立即体现在好友榜中
+      setTimeout(() => {
+        if (this._stopped || !this.modal || this.modal.type !== 'rank') return;
+        this._postShowFriendRank({ forceRefreshSelf, forceFetch });
+      }, 120);
+    });
+  }
 
-    const proceedAfterPrivacy = () => {
-      const checkScopeAndShow = () => {
-        if (!api || typeof api.getSetting !== 'function') {
-          this._uploadCloudScore(() => this._postShowFriendRank());
-          return;
-        }
-        api.getSetting({
-          success: (res) => {
-            const auth = (res && res.authSetting) || {};
-            const state = auth['scope.WxFriendInteraction'];
-            if (state === false) {
-              if (this.modal && this.modal.type === 'rank') {
-                this.modal.data.authDenied = true;
-                this._dirty = true;
-              }
-              this._postShowFriendRank();
-              return;
-            }
-            if (state === undefined && typeof api.authorize === 'function') {
-              api.authorize({
-                scope: 'scope.WxFriendInteraction',
-                success: () => this._uploadCloudScore(() => this._postShowFriendRank()),
-                fail: () => {
-                  if (this.modal && this.modal.type === 'rank') {
-                    this.modal.data.authDenied = true;
-                    this._dirty = true;
-                  }
-                  this._postShowFriendRank();
-                },
-              });
-              return;
-            }
-            this._uploadCloudScore(() => this._postShowFriendRank());
-          },
-          fail: () => this._uploadCloudScore(() => this._postShowFriendRank()),
-        });
-      };
-      checkScopeAndShow();
+  _ensureFriendRankAuth(opts = {}) {
+    const api = this.api;
+    const interactive = Boolean(opts.interactive);
+    const forceFetch = Boolean(opts.forceFetch);
+
+    if (!api || typeof api.getOpenDataContext !== 'function') {
+      this._applyRankAuthState('unsupported');
+      this._postShowFriendRank({ forceFetch });
+      return;
+    }
+
+    const checkScopeStep = () => {
+      if (typeof api.getSetting !== 'function') {
+        this._applyRankAuthState('granted', '', { scopeState: true });
+        this._syncCloudRecordsAndShowRank({ forceRefreshSelf: true, forceFetch: true });
+        return;
+      }
+      api.getSetting({
+        success: (res) => {
+          const auth = (res && res.authSetting) || {};
+          const scopeVal = auth['scope.WxFriendInteraction'];
+          if (scopeVal === true) {
+            this._applyRankAuthState('granted', '', { scopeState: true });
+            this._syncCloudRecordsAndShowRank({ forceRefreshSelf: true, forceFetch: true });
+            return;
+          }
+          if (scopeVal === false) {
+            this._applyRankAuthState('scope_denied', '', { scopeState: false });
+            this._postShowFriendRank();
+            return;
+          }
+          // scopeVal === undefined：系统从未弹出过好友关系授权框，绝不能跳去空白的 openSetting！
+          if (interactive && typeof api.authorize === 'function') {
+            api.authorize({
+              scope: 'scope.WxFriendInteraction',
+              success: () => {
+                this._applyRankAuthState('granted', '', { scopeState: true });
+                this._showToast('授权成功，正在同步全部好友与战绩记录...');
+                this._syncCloudRecordsAndShowRank({ forceRefreshSelf: true, forceFetch: true });
+              },
+              fail: (err) => {
+                const cls = this._classifyWeChatAuthError(err);
+                if (cls.kind === 'privacy_undeclared' || cls.kind === 'need_privacy') {
+                  this._applyRankAuthState(cls.kind, cls.raw, { scopeState: undefined });
+                } else {
+                  // 用户在系统好友授权弹窗中点击了拒绝，此时设置页才真正记录了该开关
+                  this._applyRankAuthState('scope_denied', cls.raw, { scopeState: false });
+                }
+                this._postShowFriendRank();
+              },
+            });
+            return;
+          }
+          this._applyRankAuthState('need_scope', '', { scopeState: undefined });
+          this._postShowFriendRank();
+        },
+        fail: () => {
+          this._applyRankAuthState('granted');
+          this._syncCloudRecordsAndShowRank({ forceRefreshSelf: true, forceFetch: true });
+        },
+      });
     };
 
-    if (api && typeof api.requirePrivacyAuthorize === 'function') {
+    const runPrivacyCheck = (needPrivacy) => {
+      if (needPrivacy === false) {
+        checkScopeStep();
+        return;
+      }
+      if (!interactive) {
+        if (needPrivacy === true) {
+          this._applyRankAuthState('need_privacy', '', { needPrivacy: true });
+          this._postShowFriendRank();
+          return;
+        }
+        checkScopeStep();
+        return;
+      }
+      if (typeof api.requirePrivacyAuthorize === 'function') {
+        try {
+          api.requirePrivacyAuthorize({
+            success: () => {
+              this._rankAuth.needPrivacy = false;
+              checkScopeStep();
+            },
+            fail: (err) => {
+              const cls = this._classifyWeChatAuthError(err);
+              const nextStatus = cls.kind === 'privacy_undeclared' ? 'privacy_undeclared' : 'need_privacy';
+              this._applyRankAuthState(nextStatus, cls.raw, { needPrivacy: true });
+              this._postShowFriendRank();
+            },
+          });
+          return;
+        } catch {}
+      }
+      checkScopeStep();
+    };
+
+    if (typeof api.getPrivacySetting === 'function') {
       try {
-        api.requirePrivacyAuthorize({
-          success: proceedAfterPrivacy,
-          fail: proceedAfterPrivacy,
+        api.getPrivacySetting({
+          success: (res) => {
+            const need = Boolean(res && res.needAuthorization);
+            this._rankAuth.needPrivacy = need;
+            this._rankAuth.privacyContractName = (res && res.privacyContractName) || '';
+            runPrivacyCheck(need);
+          },
+          fail: () => runPrivacyCheck(null),
         });
         return;
       } catch {}
     }
-    proceedAfterPrivacy();
+    runPrivacyCheck(null);
+  }
+
+  _onRankAuthTap() {
+    const api = this.api;
+    if (!api) return;
+    const status = this._rankAuth.status;
+
+    if (status === 'scope_denied' && typeof api.openSetting === 'function') {
+      api.openSetting({
+        withSubscriptions: true,
+        success: (res) => {
+          const auth = (res && res.authSetting) || {};
+          const scopeVal = auth['scope.WxFriendInteraction'];
+          if (scopeVal === true) {
+            this._applyRankAuthState('granted', '', { scopeState: true });
+            this._showToast('已开启好友排行权限，正在同步完整战绩...');
+            this._syncCloudRecordsAndShowRank({ forceRefreshSelf: true, forceFetch: true });
+          } else if (scopeVal === undefined) {
+            // 设置页尚无该权限开关（未曾成功发起授权），立即改为拉起隐私+系统授权弹窗
+            this._ensureFriendRankAuth({ interactive: true, forceFetch: true });
+          } else {
+            this._applyRankAuthState('scope_denied', '', { scopeState: false });
+            this._showToast('请在设置中打开「使用你的微信朋友信息」后返回', 2600);
+            this._postShowFriendRank();
+          }
+        },
+        fail: () => {
+          this._ensureFriendRankAuth({ interactive: true, forceFetch: true });
+        },
+      });
+      return;
+    }
+
+    if (status === 'privacy_undeclared') {
+      const canOpenContract = typeof api.openPrivacyContract === 'function';
+      if (typeof api.showModal === 'function') {
+        const detail = this._rankAuth.errMsg ? `\n（${this._rankAuth.errMsg.slice(0, 60)}）` : '';
+        api.showModal({
+          title: '隐私保护指引待启用',
+          content:
+            '当前微信暂未放行「微信朋友关系」接口。请确认小游戏后台「设置-服务内容声明-用户隐私保护指引」已勾选微信朋友关系并审核通过，且已开启官方隐私授权弹窗。' +
+            detail,
+          confirmText: canOpenContract ? '查看协议' : '重新检测',
+          cancelText: canOpenContract ? '重新检测' : '知道了',
+          success: (res) => {
+            if (res && res.confirm && canOpenContract) {
+              api.openPrivacyContract({
+                fail: () => this._ensureFriendRankAuth({ interactive: true, forceFetch: true }),
+              });
+            } else if ((res && !res.confirm && canOpenContract) || (res && res.confirm && !canOpenContract)) {
+              this._ensureFriendRankAuth({ interactive: true, forceFetch: true });
+            }
+          },
+        });
+        return;
+      }
+      if (canOpenContract) {
+        api.openPrivacyContract({});
+        return;
+      }
+    }
+
+    // need_privacy / need_scope / checking：在用户点击手势内重新拉起官方隐私弹窗与好友关系授权
+    this._ensureFriendRankAuth({ interactive: true, forceFetch: true });
+  }
+
+  _refreshFriendRank() {
+    if (!this.modal || this.modal.type !== 'rank') return;
+    if (this._rankAuth.status === 'granted') {
+      this._showToast('正在同步最新战绩与全部好友排名...', 1600);
+      this._syncCloudRecordsAndShowRank({ forceRefreshSelf: true, forceFetch: true });
+    } else {
+      this._ensureFriendRankAuth({ interactive: true, forceFetch: true });
+    }
+  }
+
+  _openFriendRank(initialTab = 'campaign') {
+    const validTabs = ['campaign', 'daily', 'tower'];
+    this._rankTab = validTabs.includes(initialTab) ? initialTab : 'campaign';
+    const selfInfo = this._getSelfRankPayload();
+    this._rankBoardRect = null;
+    this._rankDrag = { active: false, lastY: 0 };
+    this.modal = {
+      type: 'rank',
+      data: {
+        authDenied: false,
+        authState: 'checking',
+        authErrMsg: '',
+        self: selfInfo,
+      },
+    };
+    this._applyRankAuthState('checking');
+    this._ensureFriendRankAuth({ interactive: true, forceFetch: true });
   }
 
   _openLevelsModal(defaultTab = 'campaign') {
@@ -962,6 +1272,8 @@ export class ArrowChimeMiniGame {
 
   _closeFriendRank() {
     this.modal = null;
+    this._rankBoardRect = null;
+    this._rankDrag = { active: false, lastY: 0 };
     if (this.screen === 'play') this.engine.setPaused(false);
     try {
       if (this._odc && typeof this._odc.postMessage === 'function') {
@@ -1315,6 +1627,14 @@ export class ArrowChimeMiniGame {
         }
       }
 
+      if (this.modal && this.modal.type === 'rank' && this._rankBoardRect) {
+        const r = this._rankBoardRect;
+        if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) {
+          this._rankDrag = { active: true, lastY: y };
+        }
+        return;
+      }
+
       if (this.screen !== 'play' || this.modal) return;
       if (y < this.boardTop || y > this.boardTop + this.boardHeight) return;
       this.touch = {
@@ -1333,6 +1653,24 @@ export class ArrowChimeMiniGame {
     });
 
     api.onTouchMove((e) => {
+      if (this._rankDrag && this._rankDrag.active && this.modal && this.modal.type === 'rank') {
+        const t = e && e.touches && e.touches[0];
+        if (!t) return;
+        const dy = t.clientY - this._rankDrag.lastY;
+        this._rankDrag.lastY = t.clientY;
+        if (Math.abs(dy) >= 1 && this._odc && typeof this._odc.postMessage === 'function') {
+          const sharedH = (this._odc.canvas && this._odc.canvas.height) || 460;
+          const rectH = Math.max(1, (this._rankBoardRect && this._rankBoardRect.h) || 260);
+          try {
+            this._odc.postMessage({
+              type: 'scroll_friend_rank',
+              dy: -dy * (sharedH / rectH),
+            });
+          } catch {}
+          this._dirty = true;
+        }
+        return;
+      }
       if (!this.touch.down || this.screen !== 'play' || this.modal) return;
       const touches = e.touches || [];
       if (touches.length >= 2 && this.touch.pinchDist > 0) {
@@ -1364,6 +1702,9 @@ export class ArrowChimeMiniGame {
     });
 
     api.onTouchEnd((e) => {
+      if (this._rankDrag && this._rankDrag.active) {
+        this._rankDrag.active = false;
+      }
       if (!this.touch.down) return;
       const remaining = e.touches || [];
       if (remaining.length > 0) {
@@ -1385,6 +1726,9 @@ export class ArrowChimeMiniGame {
     // 补全 wx.onTouchCancel：系统弹窗/通知打断手势时彻底清理触控状态！
     if (typeof api.onTouchCancel === 'function') {
       api.onTouchCancel((e) => {
+        if (this._rankDrag && this._rankDrag.active) {
+          this._rankDrag.active = false;
+        }
         if (!this.touch.down) return;
         const remaining = e && e.touches ? e.touches : [];
         if (remaining.length === 1 && this.touch.pinchDist > 0) {

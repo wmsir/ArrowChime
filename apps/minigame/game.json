@@ -2,6 +2,7 @@
   "deviceOrientation": "portrait",
   "showStatusBar": false,
   "openDataContext": "openDataContext",
+  "__usePrivacyCheck__": true,
   "networkTimeout": {
     "request": 5000,
     "connectSocket": 5000,

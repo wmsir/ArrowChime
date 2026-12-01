@@ -26,7 +26,7 @@ import {
   TOWER_BLESSINGS,
   TOWER_REROLL_COST,
 } from '../packages/core/engine.js';
-import { ALL_SHAPE_IDS, buildLevel, getLevelSpec, getTodayKey } from '../packages/core/levels.js';
+import { ALL_SHAPE_IDS, buildLevel, getLevelSpec, getTodayKey, getWeekKey } from '../packages/core/levels.js';
 import { generateShapePuzzle } from '../packages/core/generator.js';
 import { SHAPES, getScaledShape } from '../packages/core/shapes.js';
 import { checkArrowEscape, getFreeArrows, validateReverseMove, verifyPuzzle } from '../packages/core/solver.js';
@@ -1208,9 +1208,17 @@ for (const [label, re] of [
 ]) {
   assert(!re.test(odcStripped), `T2: openDataContext/index.js must be pure ES5 (found ${label})`);
 }
+const mgGameJson = JSON.parse(fs.readFileSync(path.join(root, 'apps/minigame/game.json'), 'utf8'));
 assert(
-  odcSrc.includes('arrowchime_daily') && odcSrc.includes('isSelf'),
-  'T2: apps/minigame/openDataContext/index.js must support daily leaderboard & isSelf highlight'
+  mgGameJson.__usePrivacyCheck__ === true,
+  'T17: apps/minigame/game.json must enable "__usePrivacyCheck__": true for WeChat privacy auth compliance'
+);
+assert(
+  odcSrc.includes('arrowchime_daily') &&
+    odcSrc.includes('arrowchime_tower') &&
+    odcSrc.includes('scroll_friend_rank') &&
+    odcSrc.includes('isSelf'),
+  'T2/T17: apps/minigame/openDataContext/index.js must support 3 tabs (campaign/daily/tower), full scrolling & isSelf highlight'
 );
 
 const mgSocialSrc = fs.readFileSync(path.join(root, 'apps/minigame/utils/mg-social.js'), 'utf8');
@@ -1289,6 +1297,200 @@ for (const [W, H, mb, sb] of [
     drawn.some((t) => t.includes('抵制不良游戏，拒绝盗版游戏')) && drawn.some((t) => t.includes('适度游戏益脑，沉迷游戏伤身')),
     'T16: Fresh MiniGame L1 on 375x560 must draw full 32-char health notice'
   );
+  mgApp.stop();
+}
+
+// [T17] WeChat Friend Auth State Machine (privacy_undeclared / need_scope / scope_denied) + Complete 3-KV Sync + Scrollable 15-Friend OpenDataContext
+{
+  const makeSilentCtx = () => {
+    const grad = { addColorStop() {} };
+    const texts = [];
+    return {
+      texts,
+      save() {}, restore() {}, translate() {}, rotate() {}, scale() {}, setTransform() {},
+      beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arc() {}, arcTo() {},
+      bezierCurveTo() {}, quadraticCurveTo() {}, fill() {}, stroke() {}, clip() {}, rect() {},
+      fillRect() {}, clearRect() {}, strokeRect() {}, drawImage() {}, setLineDash() {},
+      createLinearGradient() { return grad; },
+      createRadialGradient() { return grad; },
+      measureText(t) { return { width: String(t || '').length * 8 }; },
+      fillText(t) { texts.push(String(t)); },
+      strokeText() {},
+    };
+  };
+
+  let privacyMode = 'undeclared'; // 'undeclared' | 'ok'
+  let scopeState = undefined; // undefined | false | true
+  let openSettingCalls = 0;
+  let authorizeCalls = 0;
+  let showModalCalls = 0;
+  let uploadedKvList = [];
+  const odcMessages = [];
+
+  const authMockWx = {
+    getWindowInfo: () => ({ windowWidth: 390, windowHeight: 844, pixelRatio: 2, safeArea: { top: 44, bottom: 810 } }),
+    getMenuButtonBoundingClientRect: () => ({ top: 48, height: 32, bottom: 80, left: 290 }),
+    createCanvas: () => ({ width: 780, height: 1688, getContext: makeSilentCtx, toTempFilePathSync: () => '/tmp/m.jpg' }),
+    getStorageSync: () => null,
+    setStorageSync: () => {},
+    getLaunchOptionsSync: () => ({}),
+    onShow: () => {},
+    onHide: () => {},
+    onTouchStart: () => {},
+    onTouchMove: () => {},
+    onTouchEnd: () => {},
+    onTouchCancel: () => {},
+    onWindowResize: () => {},
+    onAudioInterruptionEnd: () => {},
+    showShareMenu: () => {},
+    onShareAppMessage: () => {},
+    onShareTimeline: () => {},
+    vibrateShort: () => {},
+    getOpenDataContext: () => ({
+      canvas: { width: 600, height: 460 },
+      postMessage: (m) => odcMessages.push(m),
+    }),
+    getPrivacySetting: ({ success }) => success && success({ needAuthorization: privacyMode !== 'ok', privacyContractName: '《箭弦清音隐私保护指引》' }),
+    requirePrivacyAuthorize: ({ success, fail }) => {
+      if (privacyMode === 'undeclared') {
+        fail && fail({ errMsg: 'requirePrivacyAuthorize:fail api scope is not declared in the privacy agreement (112)' });
+      } else {
+        success && success();
+      }
+    },
+    getSetting: ({ success }) => {
+      const authSetting = {};
+      if (scopeState !== undefined) authSetting['scope.WxFriendInteraction'] = scopeState;
+      success && success({ authSetting });
+    },
+    authorize: ({ scope, success, fail }) => {
+      authorizeCalls++;
+      if (scope === 'scope.WxFriendInteraction' && privacyMode === 'ok') {
+        scopeState = true;
+        success && success();
+      } else {
+        fail && fail({ errMsg: 'authorize:fail auth deny' });
+      }
+    },
+    openSetting: ({ success }) => {
+      openSettingCalls++;
+      scopeState = true;
+      success && success({ authSetting: { 'scope.WxFriendInteraction': true } });
+    },
+    showModal: ({ success }) => {
+      showModalCalls++;
+      success && success({ confirm: false, cancel: true });
+    },
+    openPrivacyContract: () => {},
+    setUserCloudStorage: ({ KVDataList, success }) => {
+      uploadedKvList = KVDataList || [];
+      success && success();
+    },
+  };
+
+  const prevRaf = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = () => 1;
+  const authApp = new ArrowChimeMiniGame(authMockWx);
+  const todayK = getTodayKey();
+  const weekK = getWeekKey();
+  authApp.engine.save.completed['classic:L001'] = { stars: 3, moves: 5, time: 9.2, par: true };
+  authApp.engine.save.completed[`daily:daily-${todayK}`] = { stars: 3, moves: 16, time: 28.5, par: true };
+  authApp.engine.save.tower = { weekKey: weekK, bestFloor: 7, bestScore: 2450, dailyDate: todayK, dailyCoinsEarned: 0, activeRun: null };
+
+  // Case 1: MP privacy undeclared -> must NOT blindly open empty wx.openSetting()
+  authApp._openFriendRank('campaign');
+  assert(authApp._rankAuth.status === 'privacy_undeclared', 'T17: Undeclared privacy must classify as privacy_undeclared');
+  authApp._onRankAuthTap();
+  assert(openSettingCalls === 0 && showModalCalls === 1, 'T17: Tapping auth when privacy_undeclared must show guidance modal instead of empty wx.openSetting()');
+
+  // Case 2: Privacy agreed, scope === undefined -> must call wx.authorize (NOT openSetting), then upload ALL 3 KV keys
+  privacyMode = 'ok';
+  scopeState = undefined;
+  authApp._openFriendRank('daily');
+  assert(authorizeCalls === 1 && openSettingCalls === 0, 'T17: Undetermined scope must call wx.authorize, not wx.openSetting');
+  assert(authApp._rankAuth.status === 'granted', 'T17: Auth state must flip to granted after wx.authorize success');
+  const uploadedKeys = uploadedKvList.map((k) => k.key);
+  assert(
+    uploadedKeys.includes('arrowchime_score') &&
+      uploadedKeys.includes('arrowchime_daily') &&
+      uploadedKeys.includes('arrowchime_tower'),
+    `T17: Must upload all 3 cloud record keys (got ${uploadedKeys.join(',')})`
+  );
+
+  // Case 3: scope === false (genuinely denied previously) -> tapping auth opens wx.openSetting and flips granted on return
+  scopeState = false;
+  authApp._openFriendRank('tower');
+  assert(authApp._rankAuth.status === 'scope_denied', 'T17: Denied scope must classify as scope_denied');
+  authApp._onRankAuthTap();
+  assert(openSettingCalls === 1 && authApp._rankAuth.status === 'granted', 'T17: Tapping auth when scope_denied must openSetting and restore granted');
+  authApp.stop();
+  globalThis.requestAnimationFrame = prevRaf;
+
+  // Case 4: OpenDataContext pure-ES5 runtime test — 15 friends (no top-10 truncation), scroll, 3 tabs, retry selfProfile after pre-auth failure!
+  const vm = await import('vm');
+  const odcCtx = makeSilentCtx();
+  let odcMsgHandler = null;
+  let userInfoAttempt = 0;
+  const mockFriends = Array.from({ length: 15 }, (_, idx) => ({
+    openid: `oid_${idx + 1}`,
+    nickname: idx === 12 ? '我自己测试号' : `棋友${idx + 1}`,
+    avatarUrl: '',
+    KVDataList: [
+      {
+        key: 'arrowchime_score',
+        value: JSON.stringify({ cleared: 100 - idx * 4, stars: 250 - idx * 8, parCrowns: 15 - idx, towerFloor: 15 - idx, towerWeek: weekK }),
+      },
+      {
+        key: 'arrowchime_daily',
+        value: JSON.stringify({ date: todayK, moves: 12 + idx, time: 20 + idx, stars: 3 }),
+      },
+      {
+        key: 'arrowchime_tower',
+        value: JSON.stringify({ week: weekK, floor: 16 - idx, score: 3000 - idx * 100, build: '疾风流' }),
+      },
+    ],
+  }));
+  const odcSandbox = {
+    Math, Date, JSON, Number, String, Boolean, Array, Object, Error, parseInt, parseFloat, isNaN,
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame: () => {},
+    wx: {
+      getSharedCanvas: () => ({ width: 600, height: 460, getContext: () => odcCtx }),
+      onMessage: (cb) => { odcMsgHandler = cb; },
+      getUserInfo: ({ success, fail }) => {
+        userInfoAttempt++;
+        if (userInfoAttempt === 1) {
+          fail && fail({ errMsg: 'getUserInfo:fail auth deny' });
+        } else {
+          success && success({ data: [{ openId: 'oid_13', nickName: '我自己测试号', avatarUrl: '' }] });
+        }
+      },
+      getFriendCloudStorage: ({ keyList, success }) => {
+        assert(
+          keyList.includes('arrowchime_score') && keyList.includes('arrowchime_daily') && keyList.includes('arrowchime_tower'),
+          'T17: ODC must fetch all 3 cloud keys in one request'
+        );
+        success && success({ data: mockFriends });
+      },
+    },
+  };
+  vm.runInNewContext(odcSrc, odcSandbox);
+  assert(typeof odcMsgHandler === 'function', 'T17: ODC must register wx.onMessage');
+  // First fetch where getUserInfo fails (pre-auth), then second fetch where getUserInfo succeeds (post-auth)
+  odcMsgHandler({ type: 'show_friend_rank', tab: 'campaign', todayKey: todayK, weekKey: weekK, authState: 'granted', forceRefreshSelf: false, forceFetch: true, self: { cleared: 52, stars: 154, parCrowns: 3 } });
+  odcCtx.texts.length = 0;
+  odcMsgHandler({ type: 'show_friend_rank', tab: 'campaign', todayKey: todayK, weekKey: weekK, authState: 'granted', forceRefreshSelf: true, forceFetch: true, self: { cleared: 52, stars: 154, parCrowns: 3 } });
+  assert(userInfoAttempt >= 2, 'T17: ODC must NOT permanently lock selfProfile.fetched=true after initial getUserInfo failure');
+  assert(odcCtx.texts.some((t) => t.includes('共 15 位微信好友')), `T17: ODC must show all 15 friends without top-10 truncation (got: ${odcCtx.texts.slice(-4).join(' | ')})`);
+  assert(odcCtx.texts.some((t) => t.includes('第13名')), 'T17: ODC footer must show real self rank #13 beyond first page');
+  // Scroll down to view friend #15
+  odcCtx.texts.length = 0;
+  odcMsgHandler({ type: 'scroll_friend_rank', dy: 700 });
+  assert(odcCtx.texts.some((t) => t.includes('棋友15')), 'T17: Scrolling ODC must reveal friend #15');
+  // Switch to tower tab seamlessly
+  odcCtx.texts.length = 0;
+  odcMsgHandler({ type: 'show_friend_rank', tab: 'tower', todayKey: todayK, weekKey: weekK, authState: 'granted', forceFetch: false, self: { towerWeek: weekK, towerFloor: 4, towerScore: 1800 } });
+  assert(odcCtx.texts.some((t) => t.includes('第 16 层')), 'T17: ODC tower tab must render weekly tower records');
 }
 
 const listingJson = JSON.parse(

@@ -1716,21 +1716,28 @@ function renderAlbumModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
   app._addBtn(mx + 20, my + mh - 44, mw - 40, 34, () => app._closeModal());
 }
 
-/** 7. 微信好友双榜弹窗 */
+/** 7. 微信好友三榜弹窗（闯关总榜 / 今日同题 / 试炼塔周榜，支持完整列表滚动与隐私/权限精准引导） */
 function renderRankModal(app, ctx, W, mx, my, mw, mh, pal) {
   const { rrect, fitCanvasText } = app.gfx;
   const api = app.api;
   const rd = app.modal.data || {};
   const selfInfo = rd.self || app._getSelfRankPayload();
+  const authState = rd.authState || (app._rankAuth && app._rankAuth.status) || 'checking';
 
   ctx.fillStyle = pal.text;
   ctx.font = 'bold 15px sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText('🏆 微信好友清音榜', mx + 16, my + 22);
+  ctx.fillText(fitCanvasText(ctx, '🏆 微信好友清音榜', mw - 148), mx + 14, my + 22);
+
+  // 顶部右侧：本人战绩胶囊 + 刷新按钮
+  const refreshSize = 25;
+  const refreshX = mx + mw - 14 - refreshSize;
+  const badgeW = 94;
+  const badgeX = refreshX - 6 - badgeW;
 
   ctx.fillStyle = pal.activeBg;
-  rrect(ctx, mx + mw - 122, my + 10, 108, 25, 12);
+  rrect(ctx, badgeX, my + 10, badgeW, 25, 12);
   ctx.fill();
   ctx.fillStyle = pal.accent;
   ctx.font = 'bold 11px sans-serif';
@@ -1740,28 +1747,42 @@ function renderRankModal(app, ctx, W, mx, my, mw, mh, pal) {
       ? selfInfo.dailyMoves > 0
         ? `我: ${selfInfo.dailyMoves}步`
         : '今日未挑战'
-      : `我: ${selfInfo.cleared}关 · ★${selfInfo.stars}`;
-  ctx.fillText(fitCanvasText(ctx, badgeTxt, 98), mx + mw - 68, my + 22.5);
+      : app._rankTab === 'tower'
+        ? selfInfo.towerFloor > 0
+          ? `我: 第${selfInfo.towerFloor}层`
+          : '本周未登塔'
+        : `我: ${selfInfo.cleared}关 · ★${selfInfo.stars}`;
+  ctx.fillText(fitCanvasText(ctx, badgeTxt, badgeW - 10), badgeX + badgeW * 0.5, my + 22.5);
+
+  ctx.fillStyle = pal.surfaceAlt;
+  rrect(ctx, refreshX, my + 10, refreshSize, 25, 12);
+  ctx.fill();
+  ctx.fillStyle = pal.subText;
+  ctx.font = 'bold 13px sans-serif';
+  ctx.fillText('↻', refreshX + refreshSize * 0.5, my + 22.5);
+  app._addBtn(refreshX, my + 10, refreshSize, 25, () => app._refreshFriendRank());
 
   const rTabs = [
-    { id: 'campaign', lbl: '🏆 闯关总榜' },
-    { id: 'daily', lbl: '📅 今日同题榜' },
+    { id: 'campaign', lbl: '🏆 闯关榜' },
+    { id: 'daily', lbl: '📅 今日同题' },
+    { id: 'tower', lbl: '🗼 试炼塔' },
   ];
-  const rtw = (mw - 38) * 0.5;
+  const tabGap = 5;
+  const rtw = (mw - 28 - tabGap * (rTabs.length - 1)) / rTabs.length;
   rTabs.forEach((rt, idx) => {
-    const tx = mx + 16 + idx * (rtw + 6);
+    const tx = mx + 14 + idx * (rtw + tabGap);
     const on = app._rankTab === rt.id;
     ctx.fillStyle = on ? pal.primaryBg : pal.surfaceAlt;
     rrect(ctx, tx, my + 42, rtw, 27, 9);
     ctx.fill();
     ctx.fillStyle = on ? pal.primaryFg : pal.subText;
-    ctx.font = 'bold 12px sans-serif';
+    ctx.font = 'bold 11px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(rt.lbl, tx + rtw * 0.5, my + 55.5);
+    ctx.fillText(fitCanvasText(ctx, rt.lbl, rtw - 6), tx + rtw * 0.5, my + 55.5);
     app._addBtn(tx, my + 42, rtw, 27, () => {
       if (app._rankTab !== rt.id) {
         app._rankTab = rt.id;
-        app._postShowFriendRank();
+        app._postShowFriendRank({ forceFetch: false });
       }
     });
   });
@@ -1770,6 +1791,7 @@ function renderRankModal(app, ctx, W, mx, my, mw, mh, pal) {
   const boardY = my + 75;
   const boardW = mw - 20;
   const boardH = Math.max(120, mh - 130);
+  app._rankBoardRect = { x: boardX, y: boardY, w: boardW, h: boardH };
 
   let drewShared = false;
   const shared =
@@ -1791,18 +1813,58 @@ function renderRankModal(app, ctx, W, mx, my, mw, mh, pal) {
     ctx.fillStyle = pal.text;
     ctx.font = 'bold 14px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(
+    const fallbackMain =
       app._rankTab === 'daily'
         ? selfInfo.dailyMoves > 0
           ? `我今日成绩：${selfInfo.dailyMoves} 步 · ${selfInfo.dailyTime}秒`
           : '今日每日挑战尚未通关'
-        : `我的战绩：已通 ${selfInfo.cleared} 关 · 累计 ★ ${selfInfo.stars}`,
-      W * 0.5,
-      boardY + boardH * 0.42
-    );
+        : app._rankTab === 'tower'
+          ? selfInfo.towerFloor > 0
+            ? `我本周试炼塔：第 ${selfInfo.towerFloor} 层 · 积分 ${selfInfo.towerScore}`
+            : '本周清音试炼塔尚未登塔'
+          : `我的战绩：已通 ${selfInfo.cleared} 关 · 累计 ★ ${selfInfo.stars}`;
+    ctx.fillText(fitCanvasText(ctx, fallbackMain, boardW - 28), W * 0.5, boardY + boardH * 0.42);
     ctx.fillStyle = pal.muted;
     ctx.font = '12px sans-serif';
     ctx.fillText('转发邀请微信好友一起闯关同榜 PK！', W * 0.5, boardY + boardH * 0.58);
+  }
+
+  let midBtn;
+  if (authState === 'need_privacy') {
+    midBtn = {
+      lbl: '🔑 同意隐私',
+      bg: pal.activeBg,
+      fg: pal.accent,
+      fn: () => app._onRankAuthTap(),
+    };
+  } else if (authState === 'need_scope') {
+    midBtn = {
+      lbl: '🔑 授权查看',
+      bg: pal.activeBg,
+      fg: pal.accent,
+      fn: () => app._onRankAuthTap(),
+    };
+  } else if (authState === 'scope_denied') {
+    midBtn = {
+      lbl: '⚙ 去设置',
+      bg: pal.activeBg,
+      fg: pal.accent,
+      fn: () => app._onRankAuthTap(),
+    };
+  } else if (authState === 'privacy_undeclared') {
+    midBtn = {
+      lbl: '📄 隐私指引',
+      bg: pal.activeBg,
+      fg: pal.accent,
+      fn: () => app._onRankAuthTap(),
+    };
+  } else {
+    midBtn = {
+      lbl: '📤 邀请',
+      bg: pal.activeBg,
+      fg: pal.accent,
+      fn: () => api && api.shareAppMessage && api.shareAppMessage(app._buildDynamicSharePayload(null)),
+    };
   }
 
   const btnY = my + mh - 46;
@@ -1814,28 +1876,7 @@ function renderRankModal(app, ctx, W, mx, my, mw, mh, pal) {
       fg: app.social.rankSubscribed ? pal.okFg : pal.warnFg,
       fn: () => app._onRankRemindTap(),
     },
-    rd.authDenied && api && typeof api.openSetting === 'function'
-      ? {
-          lbl: '🔑 授权',
-          bg: pal.activeBg,
-          fg: pal.accent,
-          fn: () => {
-            api.openSetting({
-              success: (res) => {
-                if (res && res.authSetting && res.authSetting['scope.WxFriendInteraction']) {
-                  if (app.modal && app.modal.type === 'rank') app.modal.data.authDenied = false;
-                  app._uploadCloudScore(() => app._postShowFriendRank());
-                }
-              },
-            });
-          },
-        }
-      : {
-          lbl: '📤 邀请',
-          bg: pal.activeBg,
-          fg: pal.accent,
-          fn: () => api && api.shareAppMessage && api.shareAppMessage(app._buildDynamicSharePayload(null)),
-        },
+    midBtn,
     {
       lbl: '关闭',
       bg: pal.primaryBg,
@@ -1843,9 +1884,9 @@ function renderRankModal(app, ctx, W, mx, my, mw, mh, pal) {
       fn: () => app._closeFriendRank(),
     },
   ];
-  const rbW = (mw - 32 - gap * (rankBtns.length - 1)) / rankBtns.length;
+  const rbW = (mw - 28 - gap * (rankBtns.length - 1)) / rankBtns.length;
   rankBtns.forEach((rb, i) => {
-    const bx = mx + 16 + i * (rbW + gap);
+    const bx = mx + 14 + i * (rbW + gap);
     ctx.fillStyle = rb.bg;
     rrect(ctx, bx, btnY, rbW, 34, 11);
     ctx.fill();
@@ -1853,7 +1894,7 @@ function renderRankModal(app, ctx, W, mx, my, mw, mh, pal) {
     ctx.font = 'bold 12px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(rb.lbl, bx + rbW * 0.5, btnY + 17);
+    ctx.fillText(fitCanvasText(ctx, rb.lbl, rbW - 8), bx + rbW * 0.5, btnY + 17);
     app._addBtn(bx, btnY, rbW, 34, rb.fn);
   });
 }
