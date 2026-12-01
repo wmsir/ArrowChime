@@ -335,12 +335,43 @@ export class MiniGameAudioEngine {
     }
   }
 
-  playSongPreview(song) {
+  playSongPreview(song, options = {}) {
     if (this.muted || !song) return;
+    const isFull = Boolean(options && options.full);
+    if (isFull) {
+      this.stopRecital();
+    }
     const ctx = this._ensureCtx();
-    const sample = song.algorithmic ? [72, 76, 79, 84, 79] : song.melody.slice(0, 5);
+    const fullCount = isFull ? 16 : 5;
+    const sample = song.algorithmic
+      ? isFull
+        ? [72, 74, 76, 79, 84, 81, 79, 76, 74, 76, 79, 81, 79, 76, 74, 72]
+        : [72, 76, 79, 84, 79]
+      : song.melody.slice(0, Math.min(fullCount, song.melody.length));
     if (!ctx) {
       this._playFallbackTone(440 * Math.pow(2, (sample[0] - 69) / 12), 0.28);
+      return;
+    }
+    if (isFull) {
+      const stepMs = Math.max(150, Math.min(230, Math.round((60000 / (song.bpm || 100)) * 0.36)));
+      const chordSpan = song.chordSpan || 4;
+      sample.forEach((m, i) => {
+        const id = setTimeout(() => {
+          const c = this._ensureCtx();
+          if (!c) return;
+          const t = c.currentTime;
+          const pan = ((i % 5) - 2) * 0.14;
+          const hz = 440 * Math.pow(2, (m - 69) / 12);
+          this._playOsc(c, hz, t, song.timbre, 0.16, 0.56, pan);
+          if (i % chordSpan === 0 && Array.isArray(song.chords) && song.chords.length > 0) {
+            const chord = song.chords[Math.floor(i / chordSpan) % song.chords.length] || [];
+            chord.forEach((cm, ci) => {
+              this._playOsc(c, 440 * Math.pow(2, (cm - 69) / 12), t + ci * 0.015, 'harp', ci === 0 ? 0.07 : 0.045, 0.7, 0);
+            });
+          }
+        }, i * stepMs);
+        this._recitalTimers.push(id);
+      });
       return;
     }
     const now = ctx.currentTime;

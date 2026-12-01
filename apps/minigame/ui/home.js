@@ -8,7 +8,7 @@
  *  - 严格零 U+FE0E/U+FE0F/U+200D、纯 arcTo 圆角绘制
  */
 
-import { formatDifficultyTier, getLevelSpec, getTodayKey, REALMS } from '../core/levels.js';
+import { formatDifficultyTier, getLevelSpec, getTodayKey, getWeekKey, REALMS } from '../core/levels.js';
 import { APP_VERSION } from '../core/version.js';
 
 export const HEALTH_NOTICE_LINE1 = '抵制不良游戏，拒绝盗版游戏。注意自我保护，谨防受骗上当。';
@@ -435,13 +435,15 @@ export function renderHomeScreen(app, ctx, W, H, snap) {
     app._addBtn(cx, cy, cw, lay.cardH, c.fn);
   });
 
-  // 4. 紧凑 5 玩法胶囊条：全清 | 机关 | 乐章 | 冲刺 | 周试
+  // 4. 紧凑 5 玩法胶囊条：全清 | 机关 | 乐章 | 冲刺 | 周试（矢量实时周历徽标，告别固定 7月17日 Emoji）
+  const weekKeyStr = getWeekKey();
+  const weekNumLabel = `W${String(Number(weekKeyStr.slice(6)) || 1)}`;
   const modePills = [
     { id: 'clear_all', icon: '✨', lbl: '全清', unlockTip: '过2关解锁' },
     { id: 'twist', icon: '🧩', lbl: '机关', unlockTip: '过4关解锁' },
     { id: 'concert', icon: '🎼', lbl: '乐章', unlockTip: '过5关解锁' },
     { id: 'rush', icon: '⚡', lbl: '冲刺', unlockTip: '过3关解锁' },
-    { id: 'weekly', icon: '📆', lbl: snap.weeklyCompletedThisWeek ? '周✓' : '周试', unlockTip: '每周同题' },
+    { id: 'weekly', icon: '', liveWeek: true, lbl: snap.weeklyCompletedThisWeek ? '周✓' : '周试', unlockTip: '每周同题' },
   ];
   const mpGap = 6;
   const mpW = (contentW - mpGap * (modePills.length - 1)) / modePills.length;
@@ -461,8 +463,14 @@ export function renderHomeScreen(app, ctx, W, H, snap) {
     ctx.font = 'bold 11px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const txt = unlocked ? `${mp.icon}${mp.lbl}` : `🔒${mp.lbl}`;
-    ctx.fillText(fitCanvasText(ctx, txt, mpW - 6), mx + mpW * 0.5, my + lay.modeStripH * 0.5);
+    if (mp.liveWeek && unlocked && typeof app.gfx.drawLiveWeekBadge === 'function') {
+      const badgeSize = Math.min(16, lay.modeStripH - 12);
+      app.gfx.drawLiveWeekBadge(ctx, mx + 14, my + lay.modeStripH * 0.5, badgeSize, weekNumLabel);
+      ctx.fillText(fitCanvasText(ctx, mp.lbl, mpW - 24), mx + mpW * 0.5 + 8, my + lay.modeStripH * 0.5);
+    } else {
+      const txt = unlocked ? `${mp.icon}${mp.lbl}` : `🔒${mp.lbl}`;
+      ctx.fillText(fitCanvasText(ctx, txt, mpW - 6), mx + mpW * 0.5, my + lay.modeStripH * 0.5);
+    }
 
     app._addBtn(mx, my, mpW, lay.modeStripH, () => {
       if (!unlocked) {

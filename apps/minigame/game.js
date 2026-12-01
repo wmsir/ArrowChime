@@ -30,6 +30,7 @@ import {
   formatShareLevelLabel,
   formatShareTitle,
   parseShareQuery,
+  pickDefaultChallengeTagId,
   SAFE_CHALLENGE_TAGS,
 } from './core/share-codec.js';
 import { computeHomeLayout, renderHomeScreen } from './ui/home.js';
@@ -109,6 +110,28 @@ export function drawLiveCalendarBadge(ctx, cx, cy, size, dayStr) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(dayStr, cx, y + h * 0.68);
+  ctx.restore();
+}
+
+/** 实时周历小图标（显示当前真实 ISO 周数，彻底告别固定显示 7 月 17 日的日历 Emoji） */
+export function drawLiveWeekBadge(ctx, cx, cy, size, weekStr) {
+  ctx.save();
+  const w = size;
+  const h = size;
+  const x = cx - w * 0.5;
+  const y = cy - h * 0.5;
+  rrect(ctx, x, y, w, h, 3.5);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fill();
+  rrect(ctx, x, y, w, h * 0.34, 3.5);
+  ctx.fillStyle = '#4F46E5';
+  ctx.fill();
+  ctx.fillStyle = '#1E293B';
+  const cleanWeek = String(weekStr || 'W1').replace(/^W/i, '');
+  ctx.font = `bold ${Math.round(size * 0.48)}px sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(cleanWeek, cx, y + h * 0.69);
   ctx.restore();
 }
 
@@ -199,6 +222,7 @@ export class ArrowChimeMiniGame {
       fitCanvasText,
       drawVectorHeart,
       drawLiveCalendarBadge,
+      drawLiveWeekBadge,
       drawHeaderVectorIcon,
       healthLines: [OFFICIAL_HEALTH_LINE1, OFFICIAL_HEALTH_LINE2],
     };
@@ -237,6 +261,8 @@ export class ArrowChimeMiniGame {
     this._statsTab = 'quests'; // 'quests' | 'calendar' | 'goals' | 'achievements'
     this._achPage = 0;
     this._rankTab = 'campaign'; // 'campaign' | 'daily' | 'tower'
+    this._rankScope = 'friend'; // 'friend' | 'group'
+    this._activeShareTicket = '';
     this._rankAuth = {
       status: 'checking', // 'checking' | 'granted' | 'need_privacy' | 'privacy_undeclared' | 'need_scope' | 'scope_denied' | 'unsupported'
       errMsg: '',
@@ -259,7 +285,8 @@ export class ArrowChimeMiniGame {
     };
 
     this._victoryDoubleClaimed = false;
-    this._shareTagIdx = 0;
+    this._shareTagIdx = 1;
+    this._shareTagManual = false;
     this._lastHandledLaunchKey = '';
     this._prewarmedKey = '';
     this._prewarmTimer = null;
@@ -359,9 +386,19 @@ export class ArrowChimeMiniGame {
         onVictory: (data) => {
           this._victoryDoubleClaimed = false;
           this._victoryAnimAge = 0;
+          this._shareTagIdx = pickDefaultChallengeTagId(data);
+          this._shareTagManual = false;
           this.modal = { type: 'victory', data };
           this._dirty = true;
           this._uploadCloudScoreIfAuthorized(null, data);
+          if (data && Array.isArray(data.newlyUnlockedSongs) && data.newlyUnlockedSongs.length > 0) {
+            const firstNewSong = data.newlyUnlockedSongs[0];
+            setTimeout(() => {
+              if (!this._stopped && this.modal && this.modal.type === 'victory') {
+                this.audio.playSongPreview(firstNewSong, { full: true });
+              }
+            }, 1150);
+          }
         },
         onGameOver: (data) => {
           this.modal = { type: 'gameover', data };
@@ -381,6 +418,9 @@ export class ArrowChimeMiniGame {
     if (typeof api.onShow === 'function') {
       api.onShow((opt) => {
         this.audio.resume();
+        if (opt && opt.shareTicket) {
+          this._activeShareTicket = String(opt.shareTicket);
+        }
         const parsed = parseShareQuery(opt, { todayKey: getTodayKey(), weekKey: getWeekKey() });
         const nextKey = parsed.valid ? parsed.launchKey : buildLaunchQueryKey(opt);
         // 防切后台误重开：仅当本次 onShow 携带了新的有效分享参数时才重新进关！
@@ -408,6 +448,7 @@ export class ArrowChimeMiniGame {
     }
 
     this._setupShare();
+    this._checkAppUpdate();
     this._initOpenDataContext();
     this._initOfficialSocialAbilities();
     const selfInit = this._getSelfRankPayload();
@@ -605,6 +646,7 @@ export class ArrowChimeMiniGame {
   }
 
   _returnHome() {
+    const wasPlaying = this.screen === 'play';
     this.audio.stopRecital();
     if (this.screen === 'play' && (!this.modal || this.modal.type !== 'tower_boon')) {
       this.engine.abandonCurrentLevel('return_home');
@@ -615,6 +657,13 @@ export class ArrowChimeMiniGame {
     this.modal = null;
     this.engine.setPaused(true);
     this._scheduleIdlePrewarm();
+    if (wasPlaying) {
+      const preview = this.engine.getTomorrowPreview();
+      if (preview && preview.shouldShowOnHome) {
+        this.engine.markTomorrowPreviewSeen();
+        this.modal = { type: 'tomorrow_preview', data: preview };
+      }
+    }
     this._dirty = true;
   }
 
@@ -692,6 +741,9 @@ export class ArrowChimeMiniGame {
   }
 
   _handleLaunchOptions(opts, isInitialLaunch = false) {
+    if (opts && opts.shareTicket) {
+      this._activeShareTicket = String(opts.shareTicket);
+    }
     const parsed = parseShareQuery(opts, { todayKey: getTodayKey(), weekKey: getWeekKey() });
     if (parsed.valid) {
       this._lastHandledLaunchKey = parsed.launchKey;
@@ -772,6 +824,7 @@ export class ArrowChimeMiniGame {
       parCrowns: snap.totalParCrowns || 0,
       bestStreak: (snap.winStreak && snap.winStreak.best) || 0,
       bestRush: this.engine.save.bestRush || 0,
+      monthTitle: cleanCanvasText(snap.monthTitle || ''),
       dailyDate: getTodayKey(),
       dailyMoves: dailyRec ? Number(dailyRec.moves) || 0 : 0,
       dailyTime: dailyRec ? Number(dailyRec.time) || 0 : 0,
@@ -782,6 +835,41 @@ export class ArrowChimeMiniGame {
       towerBuild:
         (towerInfo && towerInfo.activeRun && towerInfo.activeRun.buildTitle) || '',
     };
+  }
+
+  /** 接入微信/抖音官方版本更新管理器，线上热修后及时提示用户重启更新 */
+  _checkAppUpdate() {
+    const api = this.api;
+    if (!api || typeof api.getUpdateManager !== 'function') return;
+    try {
+      const updateManager = api.getUpdateManager();
+      if (!updateManager) return;
+      if (typeof updateManager.onCheckForUpdate === 'function') {
+        updateManager.onCheckForUpdate(() => {});
+      }
+      if (typeof updateManager.onUpdateReady === 'function') {
+        updateManager.onUpdateReady(() => {
+          if (typeof api.showModal === 'function') {
+            api.showModal({
+              title: '发现新版本',
+              content: '《箭弦清音》新版本已下载完成，是否立即重启更新体验最新内容？',
+              confirmText: '立即更新',
+              cancelText: '稍后',
+              success: (res) => {
+                if (res && res.confirm && typeof updateManager.applyUpdate === 'function') {
+                  updateManager.applyUpdate();
+                }
+              },
+            });
+          } else if (typeof updateManager.applyUpdate === 'function') {
+            updateManager.applyUpdate();
+          }
+        });
+      }
+      if (typeof updateManager.onUpdateFailed === 'function') {
+        updateManager.onUpdateFailed(() => {});
+      }
+    } catch {}
   }
 
   _initOpenDataContext() {
@@ -802,6 +890,8 @@ export class ArrowChimeMiniGame {
             this._odc.postMessage({
               type: 'init',
               tab: this._rankTab,
+              scope: this._rankScope,
+              shareTicket: this._activeShareTicket,
               todayKey: getTodayKey(),
               weekKey: getWeekKey(),
               authState: this._rankAuth.status,
@@ -870,6 +960,7 @@ export class ArrowChimeMiniGame {
           parCrowns: info.parCrowns,
           bestStreak: info.bestStreak,
           bestRush: info.bestRush,
+          monthTitle: cleanCanvasText(info.monthTitle || ''),
           towerFloor: info.towerFloor,
           towerScore: info.towerScore,
           towerWeek: weekKey,
@@ -980,6 +1071,8 @@ export class ArrowChimeMiniGame {
     const payload = {
       type: 'show_friend_rank',
       tab: this._rankTab,
+      scope: this._rankScope,
+      shareTicket: this._activeShareTicket,
       todayKey: getTodayKey(),
       weekKey: getWeekKey(),
       authState: this._rankAuth.status,
@@ -1206,9 +1299,29 @@ export class ArrowChimeMiniGame {
     this._ensureFriendRankAuth({ interactive: true, forceFetch: true });
   }
 
-  _openFriendRank(initialTab = 'campaign') {
+  _switchRankScope(scope) {
+    const next = scope === 'group' ? 'group' : 'friend';
+    if (next === 'group' && !this._activeShareTicket) {
+      this._showToast('转发到微信群并从群卡片点入，即可开启本群排行榜！', 2600);
+      return;
+    }
+    if (this._rankScope !== next) {
+      this._rankScope = next;
+      this._postShowFriendRank({ forceFetch: true });
+      this._dirty = true;
+    }
+  }
+
+  _openFriendRank(initialTab = 'campaign', initialScope = null) {
     const validTabs = ['campaign', 'daily', 'tower'];
     this._rankTab = validTabs.includes(initialTab) ? initialTab : 'campaign';
+    if (initialScope === 'group' && this._activeShareTicket) {
+      this._rankScope = 'group';
+    } else if (initialScope === 'friend') {
+      this._rankScope = 'friend';
+    } else if (this._rankScope === 'group' && !this._activeShareTicket) {
+      this._rankScope = 'friend';
+    }
     const selfInfo = this._getSelfRankPayload();
     this._rankBoardRect = null;
     this._rankDrag = { active: false, lastY: 0 };
@@ -1321,8 +1434,19 @@ export class ArrowChimeMiniGame {
 
   _cycleShareTag() {
     this._shareTagIdx = (this._shareTagIdx + 1) % SAFE_CHALLENGE_TAGS.length;
+    this._shareTagManual = true;
     this._showToast(`🏷 战书签：${SAFE_CHALLENGE_TAGS[this._shareTagIdx]}`, 1800);
     this._dirty = true;
+  }
+
+  /** 根据真实战绩解析默认战书签（玩家未手动切换时绝不硬套第 1 条“最优步”） */
+  _resolveShareTagId(victoryData = null, extra = {}) {
+    if (extra.includeTag === false) return null;
+    if (extra.isHelpRequest) return pickDefaultChallengeTagId({ isHelpRequest: true });
+    if (victoryData) {
+      return this._shareTagManual ? this._shareTagIdx : pickDefaultChallengeTagId(victoryData);
+    }
+    return pickDefaultChallengeTagId({});
   }
 
   /** 构建 share-codec 规范化参数对象（覆盖工坊/试炼塔/跨期每日每周/反杀清 help=1） */
@@ -1331,6 +1455,7 @@ export class ArrowChimeMiniGame {
     const mode = extra.mode || (victoryData && victoryData.mode) || snap.mode || 'classic';
     const spec = (victoryData && victoryData.spec) || snap.spec || {};
     const isHelp = Boolean(extra.isHelpRequest);
+    const resolvedTagId = this._resolveShareTagId(victoryData, extra);
 
     const opts = {
       mode,
@@ -1347,7 +1472,7 @@ export class ArrowChimeMiniGame {
             ? (victoryData && victoryData.weekKey) || spec.weekKey || getWeekKey()
             : undefined,
       customSpec: mode === 'custom' ? this.engine.customSpec || spec : undefined,
-      tag: extra.includeTag === false ? null : this._shareTagIdx,
+      tag: resolvedTagId,
     };
 
     if (isHelp) {
@@ -1404,7 +1529,7 @@ export class ArrowChimeMiniGame {
       achievedPar: Boolean(victoryData && victoryData.earnedPar),
       dailyStreak: victoryData ? victoryData.dailyStreak : snap.stats?.dailyStreak || 0,
       winStreak: victoryData ? victoryData.winStreak : snap.winStreak?.current || 0,
-      tagId: this._shareTagIdx,
+      tagId: this._resolveShareTagId(victoryData, extra),
     };
   }
 
@@ -1444,7 +1569,7 @@ export class ArrowChimeMiniGame {
       challengeMeta: snap.challengeMeta,
       towerFloor: visualData.towerFloor,
       towerBuild: visualData.buildTitle,
-      tagId: this._shareTagIdx,
+      tagId: visualData.tagId,
     });
 
     this.engine.analytics.track(

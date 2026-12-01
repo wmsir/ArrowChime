@@ -370,10 +370,44 @@ export class WebAudioMusicEngine {
     }
   }
 
-  /** 曲目试听（选歌面板一键试听 5 音乐句） */
-  playSongPreview(song) {
+  /** 曲目试听（默认 5 音快听；full=true 演奏 16 音完整代表乐段 + 柔和伴奏） */
+  playSongPreview(song, options = {}) {
     const ctx = this.ensureContext();
     if (!ctx || !song) return;
+    const isFull = Boolean(options && options.full);
+    if (isFull) {
+      this.stopRecital();
+      const sample = song.algorithmic
+        ? [72, 74, 76, 79, 84, 81, 79, 76, 74, 76, 79, 81, 79, 76, 74, 72]
+        : song.melody.slice(0, Math.min(16, song.melody.length));
+      const stepMs = Math.max(150, Math.min(230, Math.round((60000 / (song.bpm || 100)) * 0.36)));
+      const chordSpan = song.chordSpan || 4;
+      sample.forEach((midi, i) => {
+        const id = setTimeout(() => {
+          const c = this.ensureContext();
+          if (!c) return;
+          const t = c.currentTime;
+          const hz = 440 * Math.pow(2, (midi - 69) / 12);
+          this._playTimbreNote(c, hz, t, song.timbre, 0.16, 0.58, ((i % 5) - 2) * 0.14);
+          if (i % chordSpan === 0 && Array.isArray(song.chords) && song.chords.length > 0) {
+            const chord = song.chords[Math.floor(i / chordSpan) % song.chords.length] || [];
+            chord.forEach((cm, ci) => {
+              this._playTimbreNote(
+                c,
+                440 * Math.pow(2, (cm - 69) / 12),
+                t + ci * 0.015,
+                'harp',
+                ci === 0 ? 0.075 : 0.045,
+                0.76,
+                0
+              );
+            });
+          }
+        }, i * stepMs);
+        this._recitalTimers.push(id);
+      });
+      return;
+    }
     const now = ctx.currentTime;
     const sample = song.algorithmic ? [72, 76, 79, 84, 79] : song.melody.slice(0, 5);
     sample.forEach((midi, i) => {

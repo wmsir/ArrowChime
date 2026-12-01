@@ -124,6 +124,7 @@ export function renderModalOverlay(app, ctx, W, H, snap, theme) {
   else if (type === 'victory') desiredH = 420;
   else if (type === 'gameover') desiredH = 368;
   else if (type === 'mechanic_intro') desiredH = 304;
+  else if (type === 'tomorrow_preview') desiredH = 312;
   else if (type === 'confirm_buy') desiredH = 248;
 
   const mh = Math.max(220, Math.min(desiredH, maxAvailH));
@@ -167,6 +168,8 @@ export function renderModalOverlay(app, ctx, W, H, snap, theme) {
     renderLevelsModal(app, ctx, W, mx, my, mw, mh, snap, pal);
   } else if (type === 'mechanic_intro') {
     renderMechanicIntroModal(app, ctx, W, mx, my, mw, mh, pal);
+  } else if (type === 'tomorrow_preview') {
+    renderTomorrowPreviewModal(app, ctx, W, mx, my, mw, mh, pal);
   } else if (type === 'confirm_buy') {
     renderConfirmBuyModal(app, ctx, W, mx, my, mw, mh, snap, pal);
   }
@@ -261,11 +264,31 @@ function renderVictoryModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
   ctx.font = '11px sans-serif';
   ctx.fillText(fitCanvasText(ctx, d.starHint || '', mw - 28), W * 0.5, hintY);
 
-  // U4：1 行「临门一脚」getNextGoalTeaser() 进度条
+  // U4：新曲解锁高光横幅（优先展示）或 1 行「临门一脚」getNextGoalTeaser() 进度条
+  const firstNewSong = Array.isArray(d.newlyUnlockedSongs) && d.newlyUnlockedSongs.length > 0 ? d.newlyUnlockedSongs[0] : null;
   const teaser = d.nextGoalTeaser || app.engine.getNextGoalTeaser();
   const teaserY = hintY + (compact ? 14 : 16);
   const teaserH = compact ? 30 : 34;
-  if (teaser) {
+  if (firstNewSong) {
+    ctx.fillStyle = pal.warnBg;
+    rrect(ctx, mx + 18, teaserY, mw - 36, teaserH, 10);
+    ctx.fill();
+    ctx.strokeStyle = pal.warnBorder;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = pal.warnFg;
+    ctx.font = 'bold 11px sans-serif';
+    ctx.fillText(
+      fitCanvasText(ctx, `🎉 解锁新曲《${firstNewSong.shortName}》· 点此完整试听 🎧`, mw - 52),
+      W * 0.5,
+      teaserY + teaserH * 0.5
+    );
+    app._addBtn(mx + 18, teaserY, mw - 36, teaserH, () => {
+      app.audio.playSongPreview(firstNewSong, { full: true });
+      app._showToast(`🎧 正在试听新解锁曲目《${firstNewSong.name}》`, 2200);
+    });
+  } else if (teaser) {
     const ready = teaser.ratio >= 1 && ['daily_quest', 'daily_quest_bonus', 'newcomer_goal'].includes(teaser.kind);
     ctx.fillStyle = ready ? pal.warnBg : pal.surface;
     rrect(ctx, mx + 18, teaserY, mw - 36, teaserH, 10);
@@ -651,7 +674,7 @@ function renderGameOverModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
         : `可用 ${COIN_REVIVE_COST} 音符币续命 +1 心（当前余额 ${snap.coins}♪）`;
   ctx.fillText(fitCanvasText(ctx, subMsg, mw - 30), W * 0.5, my + (compact ? 66 : 78));
 
-  // B4 琴心连胜 >= 2：续命键上方柔和提示续命可保连胜！
+  // B4 琴心连胜 >= 2：续命键上方柔和提示续命可保连胜；或同关连败 >= 2 展示温和护航提示！
   let cursorY = my + (compact ? 90 : 104);
   if (d.canRevive && !isTower && (d.winStreak || 0) >= 2) {
     ctx.fillStyle = pal.warnBg;
@@ -663,6 +686,21 @@ function renderGameOverModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
     ctx.fillStyle = pal.warnFg;
     ctx.font = 'bold 11px sans-serif';
     ctx.fillText(`🔥 续命可保住当前 ${d.winStreak} 连胜纪录！`, W * 0.5, cursorY + 14);
+    cursorY += 36;
+  } else if (!isTimeout && !isTower && d.failAssistNextRetry) {
+    ctx.fillStyle = pal.activeBg;
+    rrect(ctx, mx + 20, cursorY, mw - 40, 28, 10);
+    ctx.fill();
+    ctx.strokeStyle = pal.activeBorder;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = pal.accent;
+    ctx.font = 'bold 11px sans-serif';
+    ctx.fillText(
+      fitCanvasText(ctx, `🛡 连败护航：点重来免费送首步提示 + 首错护心！`, mw - 52),
+      W * 0.5,
+      cursorY + 14
+    );
     cursorY += 36;
   }
 
@@ -1756,7 +1794,8 @@ function renderRankModal(app, ctx, W, mx, my, mw, mh, pal) {
   ctx.font = 'bold 15px sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText(fitCanvasText(ctx, '🏆 微信好友清音榜', mw - 148), mx + 14, my + 22);
+  const rankHeading = app._rankScope === 'group' ? '👥 本群清音排行' : '🏆 微信好友清音榜';
+  ctx.fillText(fitCanvasText(ctx, rankHeading, mw - 148), mx + 14, my + 22);
 
   // 顶部右侧：本人战绩胶囊 + 刷新按钮
   const refreshSize = 25;
@@ -1815,10 +1854,38 @@ function renderRankModal(app, ctx, W, mx, my, mw, mh, pal) {
     });
   });
 
+  // 好友榜 / 本群排行切换条（支持 withShareTicket 微信群内同榜 PK）
+  const scopeY = my + 74;
+  const scopeH = 23;
+  const scopeGap = 6;
+  const scopeW = (mw - 28 - scopeGap) * 0.5;
+  const hasGroupTicket = Boolean(app._activeShareTicket);
+  const scopes = [
+    { id: 'friend', lbl: '👫 全部好友' },
+    { id: 'group', lbl: hasGroupTicket ? '👥 本群排行 ●' : '👥 本群排行' },
+  ];
+  scopes.forEach((sc, idx) => {
+    const sx = mx + 14 + idx * (scopeW + scopeGap);
+    const on = app._rankScope === sc.id;
+    ctx.fillStyle = on ? pal.activeBg : pal.surface;
+    rrect(ctx, sx, scopeY, scopeW, scopeH, 8);
+    ctx.fill();
+    if (on) {
+      ctx.strokeStyle = pal.activeBorder;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
+    ctx.fillStyle = on ? pal.accent : sc.id === 'group' && !hasGroupTicket ? pal.muted : pal.subText;
+    ctx.font = 'bold 10px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(sc.lbl, sx + scopeW * 0.5, scopeY + scopeH * 0.5);
+    app._addBtn(sx, scopeY, scopeW, scopeH, () => app._switchRankScope(sc.id));
+  });
+
   const boardX = mx + 10;
-  const boardY = my + 75;
+  const boardY = scopeY + scopeH + 5;
   const boardW = mw - 20;
-  const boardH = Math.max(120, mh - 130);
+  const boardH = Math.max(120, my + mh - 52 - boardY);
   app._rankBoardRect = { x: boardX, y: boardY, w: boardW, h: boardH };
 
   let drewShared = false;
@@ -2081,7 +2148,92 @@ function renderMechanicIntroModal(app, ctx, W, mx, my, mw, mh, pal) {
   app._addBtn(mx + 22, my + mh - 50, mw - 44, 36, () => app._closeModal());
 }
 
-/** 10. 音符币兑换确认弹窗 */
+/** 10. 首日/日常「明日清音预告」弹窗（每日最多主动展示 1 次，附带下一首新曲试听入口） */
+function renderTomorrowPreviewModal(app, ctx, W, mx, my, mw, mh, pal) {
+  const { rrect, fitCanvasText, cleanCanvasText } = app.gfx;
+  const p = app.modal.data || {};
+  const nextSong = p.nextSong || null;
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '32px sans-serif';
+  ctx.fillText('🌙', W * 0.5, my + 36);
+
+  ctx.fillStyle = pal.text;
+  ctx.font = 'bold 17px sans-serif';
+  ctx.fillText('明日清音预告', W * 0.5, my + 72);
+
+  // 明日签到预告卡片
+  const c1Y = my + 96;
+  ctx.fillStyle = pal.warnBg;
+  rrect(ctx, mx + 18, c1Y, mw - 36, 48, 12);
+  ctx.fill();
+  ctx.strokeStyle = pal.warnBorder;
+  ctx.lineWidth = 1.1;
+  ctx.stroke();
+  ctx.fillStyle = pal.warnFg;
+  ctx.font = 'bold 12px sans-serif';
+  const checkinHeadline = p.canCheckinToday
+    ? `🎁 今日签到 +${p.todayCheckinReward}♪ 未领 · 明日再领 +${p.tomorrowCheckinReward}♪`
+    : `🎁 明天第 ${p.tomorrowCheckinDay} 天签到可领 +${p.tomorrowCheckinReward}♪ 音符币`;
+  ctx.fillText(fitCanvasText(ctx, checkinHeadline, mw - 52), W * 0.5, c1Y + 17);
+  ctx.fillStyle = pal.subText;
+  ctx.font = '10px sans-serif';
+  ctx.fillText(`距明日全球每日同题刷新还有 ${getUtc8CountdownText(Date.now(), false)}`, W * 0.5, c1Y + 36);
+
+  // 下一首曲目抢先试听卡
+  const c2Y = c1Y + 56;
+  ctx.fillStyle = pal.activeBg;
+  rrect(ctx, mx + 18, c2Y, mw - 36, 56, 12);
+  ctx.fill();
+  ctx.strokeStyle = pal.activeBorder;
+  ctx.lineWidth = 1.1;
+  ctx.stroke();
+  ctx.fillStyle = pal.accent;
+  ctx.font = 'bold 12px sans-serif';
+  const songTitle = nextSong ? `💿 下一首新曲：《${cleanCanvasText(nextSong.name)}》` : '💿 12 首经典名曲静候演奏';
+  ctx.fillText(fitCanvasText(ctx, songTitle, mw - 52), W * 0.5, c2Y + 19);
+  ctx.fillStyle = pal.subText;
+  ctx.font = '10px sans-serif';
+  const songSub =
+    nextSong && p.starsNeeded > 0
+      ? `再攒 ${p.starsNeeded} ★ 即可解锁 · 点击下方提前试听 🎧`
+      : '点下方立即免费试听完整主题旋律 🎧';
+  ctx.fillText(fitCanvasText(ctx, songSub, mw - 52), W * 0.5, c2Y + 39);
+
+  // 底部按钮：抢先试听 | 明天见
+  const btnY = my + mh - 50;
+  if (nextSong) {
+    const half = (mw - 46) * 0.5;
+    ctx.fillStyle = pal.primaryBg;
+    rrect(ctx, mx + 18, btnY, half, 36, 11);
+    ctx.fill();
+    ctx.fillStyle = pal.primaryFg;
+    ctx.font = 'bold 12px sans-serif';
+    ctx.fillText('🎧 试听下一首', mx + 18 + half * 0.5, btnY + 18);
+    app._addBtn(mx + 18, btnY, half, 36, () => {
+      app.audio.playSongPreview(nextSong, { full: true });
+      app._showToast(`🎧 正在试听《${nextSong.shortName}》`, 2200);
+    });
+
+    ctx.fillStyle = pal.surfaceAlt;
+    rrect(ctx, mx + 28 + half, btnY, half, 36, 11);
+    ctx.fill();
+    ctx.fillStyle = pal.subText;
+    ctx.fillText('明天再来 ♪', mx + 28 + half * 1.5, btnY + 18);
+    app._addBtn(mx + 28 + half, btnY, half, 36, () => app._closeModal());
+  } else {
+    ctx.fillStyle = pal.primaryBg;
+    rrect(ctx, mx + 22, btnY, mw - 44, 36, 11);
+    ctx.fill();
+    ctx.fillStyle = pal.primaryFg;
+    ctx.font = 'bold 13px sans-serif';
+    ctx.fillText('明天再来 ♪', W * 0.5, btnY + 18);
+    app._addBtn(mx + 22, btnY, mw - 44, 36, () => app._closeModal());
+  }
+}
+
+/** 11. 音符币兑换确认弹窗 */
 function renderConfirmBuyModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
   const { rrect, fitCanvasText, cleanCanvasText } = app.gfx;
   const d = app.modal.data || {};

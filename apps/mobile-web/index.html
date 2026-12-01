@@ -387,6 +387,10 @@
           <span class="stat-key">最高连击</span>
         </div>
       </div>
+      <!-- 新曲解锁高光试听横幅（第 3 关 9★ 解锁首首新曲等即时欢呼！） -->
+      <button class="new-song-unlock-banner hidden" id="victoryNewSongBanner" type="button">
+        🎉 解锁新唱片《致爱丽丝》· 点击立即试听完整主题 🎧
+      </button>
       <!-- 临门一脚元进度条 -->
       <div class="goal-teaser-bar hidden" id="victoryGoalTeaser" role="button" tabindex="0">
         <div class="goal-teaser-top">
@@ -421,6 +425,7 @@
       <h2 class="modal-title" id="gameOverTitle">红心耗尽</h2>
       <p class="modal-sub" id="gameOverSub">别灰心，观察前方没有阻挡的箭头再点击！</p>
       <div class="gameover-streak-hint hidden" id="gameOverStreakHint">🔥 当前 3 连胜！续命即可保住连胜</div>
+      <div class="gameover-assist-hint hidden" id="gameOverAssistHint">🛡 连败护航：重新挑战将免费赠送首步提示 + 首错护心！</div>
       <div class="modal-actions">
         <button class="btn-primary" id="btnRevive">🎵 25 币续命复活 (+1 ❤️)</button>
         <button class="btn-secondary" id="btnRetry">重新挑战本关</button>
@@ -558,6 +563,26 @@
       <div class="mech-intro-tip" id="mechIntroTip">💡 小贴士</div>
       <div class="modal-actions">
         <button class="btn-primary" id="btnMechIntroOk" type="button">知道了，开始挑战！</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 🌙 首日/日常「明日清音预告」弹窗（每日最多自动提醒 1 次，附带下一首名曲试听） -->
+  <div class="modal-backdrop hidden" id="tomorrowPreviewModal" role="dialog" aria-modal="true">
+    <div class="modal-box tomorrow-box">
+      <div class="modal-emoji">🌙</div>
+      <h2 class="modal-title">明日清音预告</h2>
+      <div class="tomorrow-card checkin">
+        <strong id="tomorrowPreviewCheckin">🎁 明天签到可领 +25 🎵 音符币</strong>
+        <small id="tomorrowPreviewCountdown">明日全球每日同题零点准时刷新</small>
+      </div>
+      <div class="tomorrow-card song">
+        <strong id="tomorrowPreviewSongTitle">💿 下一首新曲：《致爱丽丝》</strong>
+        <small id="tomorrowPreviewSongSub">提前试听完整主题旋律，明天再来一起奏响！</small>
+      </div>
+      <div class="modal-actions">
+        <button class="btn-primary" id="btnTomorrowPreviewSong" type="button">🎧 试听下一首曲子</button>
+        <button class="btn-secondary" id="btnTomorrowPreviewClose" type="button">明天再来 ♪</button>
       </div>
     </div>
   </div>

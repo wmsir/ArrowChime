@@ -383,7 +383,7 @@ export const SONG_UNLOCK_RULES = {
   jasmine: { stars: 0, coins: 0 },
   twinkle: { stars: 0, coins: 0 },
   ode: { stars: 0, coins: 0 },
-  elise: { stars: 15, coins: 60 },
+  elise: { stars: 9, coins: 60 },
   improv: { stars: 30, coins: 80 },
   greensleeves: { stars: 50, coins: 100 },
   moonriver: { stars: 75, coins: 120 },

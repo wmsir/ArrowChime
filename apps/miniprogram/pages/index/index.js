@@ -248,7 +248,7 @@ Page({
     if (snap.mode === 'daily') {
       levelMetaText = `📅 ${snap.spec.name} · ${tierLbl}`;
     } else if (snap.mode === 'weekly') {
-      levelMetaText = `📆 ${snap.spec.name} · ${tierLbl}`;
+      levelMetaText = `🏅 ${snap.spec.name} · ${tierLbl}`;
     } else if (snap.mode === 'rush') {
       levelMetaText = `⚡ ${snap.spec.name} · 积分 ${snap.rushScore}`;
     } else if (snap.mode === 'concert') {

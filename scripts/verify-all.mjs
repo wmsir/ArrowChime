@@ -37,6 +37,7 @@ import {
   encodeShareQuery,
   formatShareLevelLabel,
   parseShareQuery,
+  pickDefaultChallengeTagId,
   SAFE_CHALLENGE_TAGS,
 } from '../packages/core/share-codec.js';
 import { MAX_DAILY_AD_FALLBACK, MiniGameAdManager } from '../apps/minigame/utils/mg-ad.js';
@@ -1598,6 +1599,216 @@ for (const [W, H, mb, sb] of [
   assert(clipModalContent.includes('箭弦清音 · 每日同题'), 'T18: _copyDailyReport must show modal fallback with full report when clipboard fails');
   app18.stop();
   globalThis.requestAnimationFrame = prevRaf;
+}
+
+// [T19] v1.0.7 Audit Fixes: Smart Share Tag, Zero 📆, getUpdateManager, Group Rank + Monthly Title, Fail-Streak Assist, Early Song Unlock (9★), Tomorrow Preview
+{
+  // [T19a] pickDefaultChallengeTagId matches real score (never boasts optimal on 23/5!)
+  assert(pickDefaultChallengeTagId({ moves: 5, parMoves: 5, stars: 3 }) === 0, 'T19a: Par moves must pick tag 0 (optimal)');
+  assert(pickDefaultChallengeTagId({ moves: 23, parMoves: 5, stars: 3 }) === 4, 'T19a: 23 moves vs par 5 must pick tag 4 (stumped), NOT tag 0');
+  assert(pickDefaultChallengeTagId({ moves: 7, parMoves: 5, stars: 3 }) === 5, 'T19a: Full-heart 3-star within 1.8x par must pick tag 5');
+  assert(pickDefaultChallengeTagId({ isHelpRequest: true }) === 4, 'T19a: Help request must pick tag 4');
+  assert(pickDefaultChallengeTagId({}) === 1, 'T19a: Non-victory/home share must pick neutral tag 1, NOT tag 0');
+
+  // [T19b] Zero fixed Jul-17 📆 emoji anywhere in app/core source files
+  for (const jsFile of allSourceJs) {
+    const src = fs.readFileSync(jsFile, 'utf8');
+    assert(!src.includes('📆'), `T19b: Fixed Jul-17 calendar emoji 📆 found in ${path.relative(root, jsFile)}`);
+  }
+  assert(!html.includes('📆'), 'T19b: Fixed Jul-17 calendar emoji 📆 found in apps/mobile-web/index.html');
+
+  // [T19c] WeChat MiniGame & MiniProgram getUpdateManager integration
+  const mpAppSrc = fs.readFileSync(path.join(root, 'apps/miniprogram/app.js'), 'utf8');
+  assert(mpAppSrc.includes('getUpdateManager') && mpAppSrc.includes('applyUpdate'), 'T19c: miniprogram/app.js must wire getUpdateManager');
+  let updateReadyCb = null;
+  let applyUpdateCalled = 0;
+  const updMockWx = {
+    getWindowInfo: () => ({ windowWidth: 390, windowHeight: 844, pixelRatio: 2, safeArea: { top: 44, bottom: 810 } }),
+    getMenuButtonBoundingClientRect: () => ({ top: 48, height: 32, bottom: 80, left: 290 }),
+    createCanvas: () => ({ width: 780, height: 1688, getContext: () => ({ save(){}, restore(){}, translate(){}, rotate(){}, scale(){}, setTransform(){}, beginPath(){}, closePath(){}, moveTo(){}, lineTo(){}, arc(){}, arcTo(){}, bezierCurveTo(){}, quadraticCurveTo(){}, fill(){}, stroke(){}, clip(){}, rect(){}, fillRect(){}, clearRect(){}, strokeRect(){}, drawImage(){}, setLineDash(){}, createLinearGradient(){ return { addColorStop(){} }; }, createRadialGradient(){ return { addColorStop(){} }; }, measureText(t){ return { width: String(t||'').length*8 }; }, fillText(){}, strokeText(){} }), toTempFilePathSync: () => '/tmp/u.jpg' }),
+    getStorageSync: () => null,
+    setStorageSync: () => {},
+    getLaunchOptionsSync: () => ({ shareTicket: 'st_group_test' }),
+    onShow: () => {}, onHide: () => {}, onTouchStart: () => {}, onTouchMove: () => {},
+    onTouchEnd: () => {}, onTouchCancel: () => {}, onWindowResize: () => {}, onAudioInterruptionEnd: () => {},
+    showShareMenu: () => {}, onShareAppMessage: () => {}, onShareTimeline: () => {}, vibrateShort: () => {},
+    getOpenDataContext: () => ({ canvas: { width: 600, height: 460 }, postMessage: () => {} }),
+    getUpdateManager: () => ({
+      onCheckForUpdate: () => {},
+      onUpdateReady: (cb) => { updateReadyCb = cb; },
+      onUpdateFailed: () => {},
+      applyUpdate: () => { applyUpdateCalled++; },
+    }),
+    showModal: ({ success }) => success && success({ confirm: true }),
+  };
+  const prevRaf19 = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = () => 1;
+  const updApp = new ArrowChimeMiniGame(updMockWx);
+  assert(typeof updateReadyCb === 'function', 'T19c: MiniGame must register getUpdateManager().onUpdateReady');
+  updateReadyCb();
+  assert(applyUpdateCalled === 1, 'T19c: Confirming update modal must call updateManager.applyUpdate()');
+  assert(updApp._activeShareTicket === 'st_group_test', 'T19d: MiniGame must capture shareTicket from launch options');
+  // Verify 23-move victory does NOT emit optimal tag 0!
+  const nonParPayload = updApp._buildDynamicSharePayload({
+    mode: 'classic',
+    spec: updApp.engine.state.spec,
+    stars: 3,
+    moves: 23,
+    parMoves: 5,
+    elapsedSec: 45,
+    maxCombo: 3,
+  });
+  assert(nonParPayload.query.includes('tag=4') && !nonParPayload.title.includes('最优步'), `T19a: 23/5 share payload must use tag=4, got ${nonParPayload.query}`);
+  updApp.stop();
+  globalThis.requestAnimationFrame = prevRaf19;
+
+  // [T19d] OpenDataContext Group Rank (getGroupCloudStorage) + Monthly Honor Title display
+  const vm19 = await import('vm');
+  const groupTexts = [];
+  const makeOdcCtx19 = () => {
+    const grad = { addColorStop() {} };
+    return {
+      save() {}, restore() {}, translate() {}, rotate() {}, scale() {}, setTransform() {},
+      beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arc() {}, arcTo() {},
+      bezierCurveTo() {}, quadraticCurveTo() {}, fill() {}, stroke() {}, clip() {}, rect() {},
+      fillRect() {}, clearRect() {}, strokeRect() {}, drawImage() {}, setLineDash() {},
+      createLinearGradient() { return grad; },
+      createRadialGradient() { return grad; },
+      measureText(t) { return { width: String(t || '').length * 8 }; },
+      fillText(t) { groupTexts.push(String(t)); },
+      strokeText() {},
+    };
+  };
+  let odcMsg19 = null;
+  let groupCalls = 0;
+  const todayK19 = getTodayKey();
+  const weekK19 = getWeekKey();
+  const mockGroupMembers = [
+    {
+      openid: 'g_1',
+      nickname: '群友甲',
+      avatarUrl: '',
+      KVDataList: [{ key: 'arrowchime_score', value: JSON.stringify({ cleared: 42, stars: 120, parCrowns: 8, monthTitle: '满月宗师' }) }],
+    },
+    {
+      openid: 'g_2',
+      nickname: '群友乙',
+      avatarUrl: '',
+      KVDataList: [{ key: 'arrowchime_score', value: JSON.stringify({ cleared: 25, stars: 70, parCrowns: 3, monthTitle: '清音雅士' }) }],
+    },
+    {
+      openid: 'g_self',
+      nickname: '测试本人',
+      avatarUrl: '',
+      KVDataList: [{ key: 'arrowchime_score', value: JSON.stringify({ cleared: 18, stars: 50, parCrowns: 2 }) }],
+    },
+  ];
+  const odcSandbox19 = {
+    Math, Date, JSON, Number, String, Boolean, Array, Object, Error, parseInt, parseFloat, isNaN,
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame: () => {},
+    wx: {
+      getSharedCanvas: () => ({ width: 600, height: 460, getContext: makeOdcCtx19 }),
+      onMessage: (cb) => { odcMsg19 = cb; },
+      getUserInfo: ({ success }) => success && success({ data: [{ openId: 'g_self', nickName: '测试本人', avatarUrl: '' }] }),
+      getFriendCloudStorage: ({ success }) => success && success({ data: [] }),
+      getGroupCloudStorage: ({ shareTicket, keyList, success }) => {
+        groupCalls++;
+        assert(shareTicket === 'st_group_test' && keyList.includes('arrowchime_score'), 'T19d: getGroupCloudStorage must pass shareTicket & all keys');
+        success && success({ data: mockGroupMembers });
+      },
+    },
+  };
+  vm19.runInNewContext(odcSrc, odcSandbox19);
+  odcMsg19({
+    type: 'show_friend_rank',
+    tab: 'campaign',
+    scope: 'group',
+    shareTicket: 'st_group_test',
+    todayKey: todayK19,
+    weekKey: weekK19,
+    authState: 'granted',
+    forceFetch: true,
+    self: { cleared: 18, stars: 50, parCrowns: 2, monthTitle: '听弦知音' },
+  });
+  assert(groupCalls === 1, 'T19d: ODC group scope must invoke wx.getGroupCloudStorage');
+  assert(groupTexts.some((t) => t.includes('本微信群 · 共 3 位群友上榜')), 'T19d: ODC must render group rank summary');
+  assert(groupTexts.some((t) => t.includes('满月宗师')), 'T19d: ODC must render friend monthly honor title badge');
+  assert(groupTexts.some((t) => t.includes('听弦知音')), 'T19d: ODC must render self monthly honor title badge');
+
+  // [T19e] Fail-Streak Protection (2 consecutive fails on campaign -> free opening hint + 1st-mistake shield; daily excluded!)
+  {
+    const failEvts = [];
+    let lastGoData = null;
+    const fEng = new ArrowChimeEngine({
+      storage: { load: () => null, save: () => {} },
+      analyticsHandler: (name, evt) => { if (name === 'level_fail') failEvts.push(evt); },
+      ui: { onGameOver: (d) => { lastGoData = d; } },
+    });
+    fEng.save.unlockedLevelByMode.classic = 5;
+    fEng.renderer.setViewport(375, 520, 2, 19, 17);
+    fEng.startLevel('classic', 2, { suppressMechanicIntro: true });
+    // Fail #1
+    fEng.deductHeart(); fEng.deductHeart(); fEng.deductHeart();
+    assert(fEng._consecutiveFailsByKey['classic:c3'] === 1, 'T19e: First fail records consecutiveFails=1');
+    assert(failEvts[0]?.consecutiveFails === 1, 'T19e: level_fail analytics must include consecutiveFails=1');
+    fEng.startLevel('classic', 2, { suppressMechanicIntro: true });
+    assert(fEng.state.failAssistActive === false, 'T19e: Fail #1 must NOT activate fail assist yet');
+    // Fail #2
+    fEng.deductHeart(); fEng.deductHeart(); fEng.deductHeart();
+    assert(fEng._consecutiveFailsByKey['classic:c3'] === 2, 'T19e: Second consecutive fail records consecutiveFails=2');
+    assert(failEvts[1]?.consecutiveFails === 2, 'T19e: level_fail analytics must include consecutiveFails=2');
+    const hintsBefore = fEng.getRemainingHints();
+    fEng.startLevel('classic', 2, { suppressMechanicIntro: true });
+    assert(fEng.state.failAssistActive === true && fEng.state.hintArrowId != null, 'T19e: Retry after 2 fails must activate fail assist & highlight free opening hint');
+    assert(fEng.getRemainingHints() === hintsBefore, 'T19e: Fail assist free opening hint must NOT consume dailyHints');
+    assert(fEng.state.failAssistShieldLeft === 1, 'T19e: Fail assist must grant 1 mistake shield');
+    const dummyFailArrow = fEng.getActiveArrows()[0];
+    fEng.onBounceImpact(dummyFailArrow);
+    assert(fEng.state.lives === 3 && fEng.state.failAssistShieldLeft === 0, 'T19e: First mistake under fail assist must be shielded without losing heart');
+    // Daily mode must NEVER receive fail assist
+    fEng.startLevel('daily', 0, { suppressMechanicIntro: true });
+    fEng.deductHeart(); fEng.deductHeart(); fEng.deductHeart();
+    fEng.startLevel('daily', 0, { suppressMechanicIntro: true });
+    fEng.deductHeart(); fEng.deductHeart(); fEng.deductHeart();
+    fEng.startLevel('daily', 0, { suppressMechanicIntro: true });
+    assert(fEng.state.failAssistActive === false, 'T19e: Competitive daily mode must NEVER activate fail assist');
+    fEng._clearTimers();
+  }
+
+  // [T19f] First new song (elise) unlocks at 9 stars (Classic L3 clear!) + [T19g] Tomorrow Preview
+  {
+    let saved19 = null;
+    const eng19 = new ArrowChimeEngine({
+      storage: { load: () => saved19, save: (d) => { saved19 = JSON.parse(JSON.stringify(d)); } },
+    });
+    assert(eng19.isSongUnlocked('elise') === false, 'T19f: elise starts locked for fresh player');
+    for (let lv = 0; lv < 3; lv++) {
+      eng19.startLevel('classic', lv, { suppressMechanicIntro: true });
+      eng19.handleVictory('blue_freed');
+    }
+    assert(eng19.getTotalStars() === 9 && eng19.isSongUnlocked('elise') === true, `T19f: Clearing L1-L3 (9★) must unlock elise (stars=${eng19.getTotalStars()})`);
+
+    // Tomorrow Preview
+    eng19.claimDailyCheckin();
+    const preview1 = eng19.getTomorrowPreview();
+    assert(
+      preview1.shouldShowOnHome === true &&
+        preview1.tomorrowCheckinDay === 2 &&
+        preview1.tomorrowCheckinReward === 25 &&
+        Boolean(preview1.nextSong),
+      'T19g: Tomorrow preview must show Day 2 +25 coin reward & next song after Day 1 play + checkin'
+    );
+    assert(eng19.markTomorrowPreviewSeen() === true, 'T19g: markTomorrowPreviewSeen must succeed once');
+    assert(eng19.getTomorrowPreview().shouldShowOnHome === false, 'T19g: Tomorrow preview must NOT repeat on same day');
+    // Round-trip via mergeSave
+    const eng19Reload = new ArrowChimeEngine({
+      storage: { load: () => saved19, save: () => {} },
+    });
+    assert(eng19Reload.getTomorrowPreview().shouldShowOnHome === false, 'T19g: lastTomorrowPreviewDate must survive save/reload whitelist');
+    eng19._clearTimers();
+    eng19Reload._clearTimers();
+  }
 }
 
 const sourceListingJson = JSON.parse(

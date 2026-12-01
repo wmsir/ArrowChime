@@ -283,6 +283,7 @@ const DEFAULT_SAVE = {
     earned: 0,
   },
   streakRepairs: {},
+  lastTomorrowPreviewDate: '',
   clockGuard: {
     maxTs: 0,
     maxDateKey: '',
@@ -590,6 +591,10 @@ export function mergeSave(raw, nowTs = Date.now()) {
     typeof base.checkin?.lastDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(base.checkin.lastDate)
       ? base.checkin.lastDate
       : '';
+  const lastTomorrowPreviewDate =
+    typeof base.lastTomorrowPreviewDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(base.lastTomorrowPreviewDate)
+      ? base.lastTomorrowPreviewDate
+      : '';
 
   return {
     completed,
@@ -625,6 +630,7 @@ export function mergeSave(raw, nowTs = Date.now()) {
     dailyHints: savedHints,
     dailyReplayCoins,
     streakRepairs,
+    lastTomorrowPreviewDate,
     clockGuard,
     settings: {
       volume,
@@ -709,6 +715,7 @@ export class ArrowChimeEngine {
     this._lastConcertBeatIdx = -1;
     this._lastVictoryCoins = 0;
     this._doubleCoinsClaimed = false;
+    this._consecutiveFailsByKey = {};
 
     this.state = {
       width: 19,
@@ -1589,6 +1596,60 @@ export class ArrowChimeEngine {
     return { ok: true, streak, reward };
   }
 
+  isFailAssistEligibleMode(mode = this.mode, isShareChallenge = Boolean(this.state?.isShareChallenge)) {
+    return Boolean(!isShareChallenge && isCampaignMode(mode));
+  }
+
+  /** 首日/日常「明日清音预告」数据（跨端统一：预告明日签到币与下一首可试听/待解锁曲目） */
+  getTomorrowPreview() {
+    const today = this._getTodayKey();
+    const canCheckin = this.canClaimDailyCheckin();
+    const curStreak = Number(this.save.checkin?.streak) || 0;
+    const todayCheckinDay = (curStreak % 7) + 1;
+    const todayCheckinReward = DAILY_CHECKIN_REWARDS[(todayCheckinDay - 1) % DAILY_CHECKIN_REWARDS.length];
+    const tomorrowCheckinDay = canCheckin ? ((curStreak + 1) % 7) + 1 : (curStreak % 7) + 1;
+    const tomorrowCheckinReward = DAILY_CHECKIN_REWARDS[(tomorrowCheckinDay - 1) % DAILY_CHECKIN_REWARDS.length];
+
+    const totalStars = this.getTotalStars();
+    const nextSong =
+      SONGS.filter((s) => !this.isSongUnlocked(s.id) && (SONG_UNLOCK_RULES[s.id]?.stars || 0) > 0).sort(
+        (a, b) => (SONG_UNLOCK_RULES[a.id]?.stars || 999) - (SONG_UNLOCK_RULES[b.id]?.stars || 999)
+      )[0] ||
+      SONGS.find((s) => !this.isSongUnlocked(s.id)) ||
+      SONGS[Math.min(SONGS.length - 1, 4)];
+    const starsNeeded =
+      nextSong && !this.isSongUnlocked(nextSong.id)
+        ? Math.max(0, (SONG_UNLOCK_RULES[nextSong.id]?.stars || 0) - totalStars)
+        : 0;
+
+    const alreadyShownToday = this.save.lastTomorrowPreviewDate === today;
+    const clears = this.getClearedCampaignCount();
+    const shouldShowOnHome =
+      !alreadyShownToday && !this.isClockRolledBack() && (clears >= 2 || (clears >= 1 && !canCheckin));
+
+    return {
+      today,
+      canCheckinToday: canCheckin,
+      todayCheckinDay,
+      todayCheckinReward,
+      tomorrowCheckinDay,
+      tomorrowCheckinReward,
+      nextSong,
+      starsNeeded,
+      alreadyShownToday,
+      shouldShowOnHome,
+    };
+  }
+
+  markTomorrowPreviewSeen() {
+    if (this.isClockRolledBack()) return false;
+    const today = this._getTodayKey();
+    if (this.save.lastTomorrowPreviewDate === today) return false;
+    this.save.lastTomorrowPreviewDate = today;
+    this.persistSave();
+    return true;
+  }
+
   /** 领取新手 7 日目标奖励 */
   getNewcomerGoalStatuses() {
     const claimed = new Set(this.save.claimedGoals || []);
@@ -1943,6 +2004,16 @@ export class ArrowChimeEngine {
 
     const clearedCount = this.getClearedCampaignCount();
     const onboardingGraceLeft = mode === 'classic' && targetIdx === 0 && !isShareChallenge && clearedCount === 0 ? 2 : 0;
+    const levelKey = `${mode}:${built.spec.id}`;
+    const consecutiveFails = this.isFailAssistEligibleMode(mode, isShareChallenge)
+      ? Number(this._consecutiveFailsByKey[levelKey]) || 0
+      : 0;
+    const failAssistActive = consecutiveFails >= 2;
+    const failAssistObjective =
+      mode === 'custom' && built.spec?.objective ? built.spec.objective : MODE_INFO[mode]?.objective || 'free_blue';
+    const freeOpeningHint = failAssistActive
+      ? getOptimalHint(runtimeArrows, built.width, built.height, failAssistObjective)
+      : null;
 
     this.state = {
       width: built.width,
@@ -1975,6 +2046,9 @@ export class ArrowChimeEngine {
       bonusRewardClaimed: false,
       smallCellGraceUsed: false,
       onboardingGraceLeft,
+      failAssistActive,
+      failAssistShieldLeft: failAssistActive ? 1 : 0,
+      consecutiveFails,
       onboardingStrumDone: false,
       onboardingGuide: null,
       feverGuideId: null,
@@ -1996,7 +2070,7 @@ export class ArrowChimeEngine {
       lastEscapeTime: -99,
       elapsedSec: 0,
       hoveredId: null,
-      hintArrowId: null,
+      hintArrowId: freeOpeningHint ? freeOpeningHint.id : null,
       showSightlines: initSightlines,
       toolMode: 'normal',
       reverseCharges: built.spec.reverseCharges != null ? built.spec.reverseCharges : mode === 'rush' ? 1 : 2,
@@ -2014,8 +2088,9 @@ export class ArrowChimeEngine {
       {
         mode,
         levelNum: built.spec.num,
-        levelKey: `${mode}:${built.spec.id}`,
+        levelKey,
         isShareChallenge,
+        failAssist: failAssistActive,
       },
       this.save
     );
@@ -2030,7 +2105,9 @@ export class ArrowChimeEngine {
       }
     }
 
-    if (isShareChallenge) {
+    if (failAssistActive) {
+      this.ui.onToast?.('💡 连败护航已开启：免费送首步提示 + 本局首错免扣心！', 2800);
+    } else if (isShareChallenge) {
       const meta = options.challengeMeta || {};
       if (meta.isHelpRequest) {
         this.ui.onToast?.('🆘 好友向你求援！帮 TA 破掉这一关吧（不影响你的主线进度）', 2600);
@@ -2142,6 +2219,9 @@ export class ArrowChimeEngine {
       totalStars: this.getTotalStars(),
       remainingHints: this.getRemainingHints(),
       isFreeOnboardingHints: this.mode === 'classic' && this.levelIdx < 5,
+      failAssistActive: Boolean(s.failAssistActive),
+      failAssistShieldLeft: Number(s.failAssistShieldLeft) || 0,
+      monthTitle: this.getMonthlyCalendarSummary().earnedTitle || '',
       unlocks: this.getUnlockState(),
       diffTier,
       phraseProgress,
@@ -2943,6 +3023,26 @@ export class ArrowChimeEngine {
       return;
     }
 
+    // 连败护航（同主线关连败 ≥ 2 次重开时给予本局 1 次首错免扣心，绝不影响榜单/PK 公平性）
+    if ((this.state.failAssistShieldLeft || 0) > 0) {
+      this.state.failAssistShieldLeft--;
+      if (blocker) {
+        blocker.flashTimer = 0.65;
+        blocker.flashColor = '#F59E0B';
+      }
+      this.state.effects.push({
+        type: 'blocked_cross',
+        gx: impactPt[0],
+        gy: impactPt[1],
+        color: '#F59E0B',
+        age: 0,
+        life: 0.65,
+      });
+      this.spawnFloatText(impactPt[0], impactPt[1], '🛡 连败护航免扣心·先移橙色挡路箭', '#D97706');
+      this.emitHud();
+      return;
+    }
+
     this.spawnFloatText(
       impactPt[0],
       impactPt[1],
@@ -3011,9 +3111,22 @@ export class ArrowChimeEngine {
 
     if (s.lives <= 0) {
       s.status = 'gameover';
+      const failKey = `${this.mode}:${s.spec?.id}`;
+      let consecutiveFails = 0;
+      if (this.isFailAssistEligibleMode(this.mode, s.isShareChallenge)) {
+        consecutiveFails = (Number(this._consecutiveFailsByKey[failKey]) || 0) + 1;
+        this._consecutiveFailsByKey[failKey] = consecutiveFails;
+      }
+      const failAssistNextRetry = this.isFailAssistEligibleMode(this.mode, s.isShareChallenge) && consecutiveFails >= 2;
       this.analytics.track(
         'level_fail',
-        { mode: this.mode, levelNum: s.spec?.num || 1, levelKey: `${this.mode}:${s.spec?.id}`, moves: s.moves },
+        {
+          mode: this.mode,
+          levelNum: s.spec?.num || 1,
+          levelKey: failKey,
+          moves: s.moves,
+          consecutiveFails,
+        },
         this.save
       );
       this.persistSave();
@@ -3024,6 +3137,8 @@ export class ArrowChimeEngine {
           cause: 'hearts',
           mode: this.mode,
           canRevive: !this.reviveUsed,
+          consecutiveFails,
+          failAssistNextRetry,
           winStreak: this.save.winStreak?.current || 0,
           rushStage: this.rushStage,
           rushScore: this.rushScore,
@@ -3418,7 +3533,15 @@ export class ArrowChimeEngine {
     if (this.getTotalParCrowns() >= 10) this._unlockAchievement('par_10');
 
     // 同步按主线星数与章节进度自动解锁曲目、里程碑画纸与箭头皮肤
+    delete this._consecutiveFailsByKey[key];
+    const prevUnlockedSongs = new Set(this.save.unlockedSongs || []);
     for (const song of SONGS) this.isSongUnlocked(song.id);
+    const newlyUnlockedSongs = SONGS.filter(
+      (song) => !prevUnlockedSongs.has(song.id) && (this.save.unlockedSongs || []).includes(song.id)
+    );
+    if (newlyUnlockedSongs.length > 0) {
+      this.ui.onToast?.(`🎉 解锁新唱片《${newlyUnlockedSongs[0].name}》！`, 2800);
+    }
     for (const tid of THEME_ORDER) this.isThemeUnlocked(tid);
     for (const sk of ARROW_SKIN_CATALOG) this.isSkinUnlocked(sk.id);
 
@@ -3497,6 +3620,7 @@ export class ArrowChimeEngine {
         pkSavedMoves: friendMoves ? friendMoves - s.moves : 0,
         initialBoard: s.initialBoard,
         nextGoalTeaser: this.getNextGoalTeaser(),
+        newlyUnlockedSongs,
         recital,
         nextLabel: s.isShareChallenge
           ? `回到我的主线第 ${this.getMaxUnlockedIdx('classic') + 1} 关 →`

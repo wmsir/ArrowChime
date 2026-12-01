@@ -93,6 +93,49 @@ export function getSafeChallengeTag(tagId) {
   return idx != null ? SAFE_CHALLENGE_TAGS[idx] : '';
 }
 
+/**
+ * 按本局真实成绩挑选最契合的默认安全战书签（杜绝“用了 23 步却写只用了最优步”穿帮！）
+ * SAFE_CHALLENGE_TAGS 索引映射：
+ *  0: 这关我只用了最优步，敢来同题PK吗？
+ *  1: 送你一曲会唱歌的箭阵，听听能连几击！
+ *  2: 30秒内破局算你赢，接招吧！
+ *  3: 这局拨弦太解压了，快试试顺手滑出！
+ *  4: 我被这阵难住了，群里高手谁能破？
+ *  5: 满血三星破阵成功，不服来刷新纪录！
+ */
+export function pickDefaultChallengeTagId(data = {}) {
+  if (!data || typeof data !== 'object') return 1;
+  if (data.isHelpRequest || data.help) return 4;
+
+  const moves = Number(data.moves);
+  const parMoves = Number(data.parMoves);
+  const stars = Number(data.stars);
+  const elapsedSec = Number(data.elapsedSec);
+  const hasResult = Number.isFinite(moves) && moves > 0;
+
+  // 首页或局中尚未通关时：使用中性邀请文案，绝不提前宣称最优步/三星
+  if (!hasResult) return 1;
+
+  // 1. 真正打出最优步（或达成最优皇冠）
+  const isPar = Boolean(data.earnedPar || data.achievedPar) || (Number.isFinite(parMoves) && parMoves > 0 && moves <= parMoves);
+  if (isPar) return 0;
+
+  // 2. 步数明显偏多（如最优 5 步却打了 23 步，或未满星且超 1.4 倍最优步）：自嘲求助挑战高手
+  if (Number.isFinite(parMoves) && parMoves > 0) {
+    if (moves > parMoves * 1.8) return 4;
+    if (Number.isFinite(stars) && stars < 3 && moves > parMoves * 1.4) return 4;
+  }
+
+  // 3. 满血三星（且步数合理）
+  if (Number.isFinite(stars) && stars >= 3) return 5;
+
+  // 4. 30 秒内快速破局
+  if (Number.isFinite(elapsedSec) && elapsedSec > 0 && elapsedSec <= 30) return 2;
+
+  // 5. 其余通关场景：轻松解压推荐
+  return 3;
+}
+
 function normalizeRawQuery(input) {
   if (!input) return {};
   if (typeof input === 'string') {

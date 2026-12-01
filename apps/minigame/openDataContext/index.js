@@ -22,6 +22,11 @@
   if (!sharedCanvas || !ctx) return;
 
   var ALL_CLOUD_KEYS = ['arrowchime_score', 'arrowchime_daily', 'arrowchime_tower'];
+  var VALID_MONTH_TITLES = {
+    '清音雅士': '🌿清音雅士',
+    '听弦知音': '🎋听弦知音',
+    '满月宗师': '🌙满月宗师',
+  };
   var ROW_H = 60;
   var LIST_TOP = 8;
 
@@ -29,6 +34,8 @@
     visible: false,
     loading: false,
     tab: 'campaign',
+    scope: 'friend',
+    shareTicket: '',
     todayKey: '',
     weekKey: '',
     authState: 'checking',
@@ -46,6 +53,7 @@
       parCrowns: 0,
       bestStreak: 0,
       bestRush: 0,
+      monthTitle: '',
       dailyDate: '',
       dailyMoves: 0,
       dailyTime: 0,
@@ -58,6 +66,10 @@
     rawFriends: null,
     lastFetchTs: 0,
     fetchSucceeded: false,
+    rawGroup: null,
+    groupTicket: '',
+    lastGroupFetchTs: 0,
+    groupFetchSucceeded: false,
     selfRank: 0,
     selfEntry: null,
     items: [],
@@ -138,6 +150,15 @@
 
   function cleanText(s) {
     return String(s == null ? '' : s).replace(/[\uFE0E\uFE0F\u200D]/g, '');
+  }
+
+  function sanitizeMonthTitle(raw) {
+    var s = cleanText(raw || '');
+    return VALID_MONTH_TITLES[s] ? s : '';
+  }
+
+  function formatMonthTitleTag(title) {
+    return title && VALID_MONTH_TITLES[title] ? '[' + VALID_MONTH_TITLES[title] + ']' : '';
   }
 
   function fitText(c, text, maxW) {
@@ -266,6 +287,7 @@
     var parCrowns = 0;
     var bestRush = 0;
     var towerFloor = 0;
+    var monthTitle = '';
     if (kv && kv.value != null) {
       var obj = safeParseObj(kv.value);
       if (obj) {
@@ -274,6 +296,7 @@
         stars = Number(obj.stars || 0) || 0;
         parCrowns = Number(obj.parCrowns || 0) || 0;
         bestRush = Number(obj.bestRush || 0) || 0;
+        monthTitle = sanitizeMonthTitle(obj.monthTitle || '');
         if (!obj.towerWeek || obj.towerWeek === targetWeek) {
           towerFloor = Number(obj.towerFloor || 0) || 0;
         }
@@ -296,6 +319,7 @@
       stars: stars,
       parCrowns: parCrowns,
       bestRush: bestRush,
+      monthTitle: monthTitle,
       towerFloor: towerFloor,
       isSelf: checkIsSelfEntry(u),
     };
@@ -353,8 +377,10 @@
   }
 
   function rebuildListFromRaw() {
-    var raw = state.rawFriends;
-    if (!raw || !state.fetchSucceeded) {
+    var isGroup = state.scope === 'group';
+    var raw = isGroup ? state.rawGroup : state.rawFriends;
+    var okFetch = isGroup ? state.groupFetchSucceeded : state.fetchSucceeded;
+    if (!raw || !okFetch) {
       state.items = [];
       state.selfRank = 0;
       state.selfEntry = null;
@@ -480,6 +506,7 @@
         if (si.stars > sc.stars) sc.stars = si.stars;
         if (si.parCrowns > sc.parCrowns) sc.parCrowns = si.parCrowns;
         if (si.bestRush > sc.bestRush) sc.bestRush = si.bestRush;
+        if (si.monthTitle) sc.monthTitle = si.monthTitle;
         if (si.towerFloor > sc.towerFloor && (!si.towerWeek || si.towerWeek === targetWeek)) {
           sc.towerFloor = si.towerFloor;
         }
@@ -492,6 +519,7 @@
           stars: si.stars,
           parCrowns: si.parCrowns,
           bestRush: si.bestRush,
+          monthTitle: si.monthTitle || '',
           towerFloor: !si.towerWeek || si.towerWeek === targetWeek ? si.towerFloor : 0,
           isSelf: true,
         });
@@ -542,16 +570,22 @@
     if (state.scrollY < 0) state.scrollY = 0;
 
     var scrollTip = state.maxScrollY > 0 ? ' · 上下滑动查看全部' : '';
+    var scopePrefix = isGroup ? '本群 · ' : '';
     if (tab === 'daily') {
       state.statusHint =
         parsed.length === 0
-          ? '今日 ' + targetDate + ' 尚无好友完赛'
-          : '今日同题 (' + targetDate + ') · 共 ' + parsed.length + ' 人上榜' + scrollTip;
+          ? scopePrefix + '今日 ' + targetDate + (isGroup ? ' 尚无群友完赛' : ' 尚无好友完赛')
+          : scopePrefix + '今日同题 (' + targetDate + ') · 共 ' + parsed.length + ' 人上榜' + scrollTip;
     } else if (tab === 'tower') {
       state.statusHint =
         parsed.length === 0
-          ? '本周 ' + targetWeek + ' 尚无好友登塔'
-          : '本周试炼塔 (' + targetWeek + ') · 共 ' + parsed.length + ' 人上榜' + scrollTip;
+          ? scopePrefix + '本周 ' + targetWeek + (isGroup ? ' 尚无群友登塔' : ' 尚无好友登塔')
+          : scopePrefix + '本周试炼塔 (' + targetWeek + ') · 共 ' + parsed.length + ' 人上榜' + scrollTip;
+    } else if (isGroup) {
+      state.statusHint =
+        parsed.length <= 1
+          ? '本群当前仅自己上榜，点击下方「邀请」邀群友同榜 PK！'
+          : '本微信群 · 共 ' + parsed.length + ' 位群友上榜' + scrollTip;
     } else {
       state.statusHint =
         parsed.length <= 1
@@ -655,7 +689,10 @@
     if (tab === 'tower') {
       return item.build ? '积分 ' + item.score + ' · ' + item.build : '本周积分 ' + item.score;
     }
-    var parts = ['★ ' + item.stars + ' 星'];
+    var parts = [];
+    var titleTag = formatMonthTitleTag(item.monthTitle);
+    if (titleTag) parts.push(titleTag);
+    parts.push('★ ' + item.stars + ' 星');
     if (item.parCrowns > 0) parts.push('冠 ' + item.parCrowns);
     if (item.towerFloor > 0) parts.push('塔 F' + item.towerFloor);
     else if (item.bestRush > 0) parts.push('冲刺 ' + item.bestRush);
@@ -716,7 +753,10 @@
       var cCleared = state.selfEntry ? state.selfEntry.cleared : state.selfInfo.cleared;
       var cStars = state.selfEntry ? state.selfEntry.stars : state.selfInfo.stars;
       var cPar = state.selfEntry ? state.selfEntry.parCrowns : state.selfInfo.parCrowns;
-      subTxt = '★ ' + cStars + ' 星' + (cPar > 0 ? ' · 冠 ' + cPar : '');
+      var cTitle = formatMonthTitleTag(
+        (state.selfEntry && state.selfEntry.monthTitle) || state.selfInfo.monthTitle
+      );
+      subTxt = (cTitle ? cTitle + ' · ' : '') + '★ ' + cStars + ' 星' + (cPar > 0 ? ' · 冠 ' + cPar : '');
       rightTxt = '已通 ' + cCleared + ' 关';
     }
     ctx.fillText(fitText(ctx, subTxt, W - 270), 126, midY + 13);
@@ -1034,6 +1074,86 @@
     }
   }
 
+  function queryGroupStorage() {
+    if (!state.shareTicket) {
+      state.loading = false;
+      state.rawGroup = null;
+      state.groupFetchSucceeded = false;
+      state.items = [];
+      state.selfRank = 0;
+      state.selfEntry = null;
+      state.statusHint = '需从微信群分享卡片进入以查看群排行';
+      state.detailLine1 = '先点击下方「邀请」将本局转发到微信群';
+      state.detailLine2 = '再从群聊卡片点开，即可与全群棋友同榜 PK！';
+      state.errorCode = '';
+      state.dirty = true;
+      renderBoard();
+      return;
+    }
+    if (typeof api.getGroupCloudStorage !== 'function') {
+      applyAuthBlockedCopy('unsupported', '');
+      state.dirty = true;
+      renderBoard();
+      return;
+    }
+
+    var ticket = state.shareTicket;
+    try {
+      api.getGroupCloudStorage({
+        shareTicket: ticket,
+        keyList: ALL_CLOUD_KEYS,
+        success: function (res) {
+          state.rawGroup = (res && res.data) || [];
+          state.groupTicket = ticket;
+          state.lastGroupFetchTs = Date.now();
+          state.groupFetchSucceeded = true;
+          state.loading = false;
+          rebuildListFromRaw();
+          state.dirty = true;
+          renderBoard();
+        },
+        fail: function (err) {
+          var msg = err && err.errMsg ? String(err.errMsg) : '';
+          var low = msg.toLowerCase();
+          state.rawGroup = null;
+          state.groupFetchSucceeded = false;
+          if (
+            low.indexOf('not declared') !== -1 ||
+            low.indexOf('go to mp') !== -1 ||
+            low.indexOf('no privacy') !== -1 ||
+            low.indexOf('112') !== -1
+          ) {
+            applyAuthBlockedCopy('privacy_undeclared', msg);
+          } else if (low.indexOf('privacy') !== -1) {
+            applyAuthBlockedCopy('need_privacy', msg);
+          } else if (low.indexOf('auth') !== -1 || low.indexOf('deny') !== -1) {
+            applyAuthBlockedCopy(state.authState === 'scope_denied' ? 'scope_denied' : 'need_scope', msg);
+          } else {
+            state.loading = false;
+            state.items = [];
+            state.selfRank = 0;
+            state.selfEntry = null;
+            state.statusHint = '暂时无法获取本群排行，请从群卡片重新进入';
+            state.detailLine1 = '群凭证可能已过期或网络波动';
+            state.detailLine2 = '可切回「全部好友」或重新从微信群分享卡进入';
+            state.errorCode = cleanText(msg).slice(0, 44);
+          }
+          state.dirty = true;
+          renderBoard();
+        },
+      });
+    } catch (e) {
+      state.loading = false;
+      state.groupFetchSucceeded = false;
+      state.items = [];
+      state.selfRank = 0;
+      state.selfEntry = null;
+      state.statusHint = '暂时无法读取本群排行，已展示本机战绩';
+      state.dirty = true;
+      renderBoard();
+    }
+  }
+
   function fetchFriends(forceRefreshSelf, forceNetwork) {
     if (
       state.authState === 'privacy_undeclared' ||
@@ -1045,6 +1165,33 @@
       applyAuthBlockedCopy(state.authState, state.mainErrMsg);
       state.dirty = true;
       renderBoard();
+      return;
+    }
+
+    var isGroup = state.scope === 'group';
+    if (isGroup) {
+      if (
+        !forceNetwork &&
+        !forceRefreshSelf &&
+        state.groupFetchSucceeded &&
+        state.rawGroup &&
+        state.groupTicket === state.shareTicket &&
+        Date.now() - state.lastGroupFetchTs < 15000
+      ) {
+        state.loading = false;
+        rebuildListFromRaw();
+        state.dirty = true;
+        renderBoard();
+        return;
+      }
+      state.loading = true;
+      state.statusHint = '';
+      state.detailLine1 = '';
+      state.detailLine2 = '';
+      state.errorCode = '';
+      state.dirty = true;
+      renderBoard();
+      fetchSelfProfile(Boolean(forceRefreshSelf), queryGroupStorage);
       return;
     }
 
@@ -1086,6 +1233,19 @@
           state.scrollY = 0;
         }
       }
+      if (msg.scope === 'friend' || msg.scope === 'group') {
+        if (state.scope !== msg.scope) {
+          state.scope = msg.scope;
+          state.scrollY = 0;
+        }
+      }
+      if (msg.shareTicket != null) {
+        var nextTicket = String(msg.shareTicket || '');
+        if (nextTicket !== state.shareTicket) {
+          state.shareTicket = nextTicket;
+          state.groupFetchSucceeded = false;
+        }
+      }
       if (msg.authState) state.authState = String(msg.authState);
       if (msg.errMsg != null) state.mainErrMsg = String(msg.errMsg);
       if (msg.themeDark != null) state.themeDark = Boolean(msg.themeDark);
@@ -1097,6 +1257,7 @@
           parCrowns: Number(msg.self.parCrowns || 0) || 0,
           bestStreak: Number(msg.self.bestStreak || 0) || 0,
           bestRush: Number(msg.self.bestRush || 0) || 0,
+          monthTitle: sanitizeMonthTitle(msg.self.monthTitle || ''),
           dailyDate: String(msg.self.dailyDate || ''),
           dailyMoves: Number(msg.self.dailyMoves || 0) || 0,
           dailyTime: Number(msg.self.dailyTime || 0) || 0,
