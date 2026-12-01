@@ -798,12 +798,15 @@ export class ArrowChimeMiniGame {
         this._odcReady = true;
         try {
           if (this._odc && typeof this._odc.postMessage === 'function') {
+            const curTheme = THEMES[this.engine.save.theme] || THEMES.classic;
             this._odc.postMessage({
               type: 'init',
               tab: this._rankTab,
               todayKey: getTodayKey(),
               weekKey: getWeekKey(),
               authState: this._rankAuth.status,
+              themeDark: Boolean(curTheme && curTheme.isDark),
+              themeStarry: Boolean(curTheme && curTheme.id === 'starry'),
               self: this._getSelfRankPayload(),
             });
           }
@@ -973,6 +976,7 @@ export class ArrowChimeMiniGame {
     }
     const wasFresh = !this._odc;
     if (!this._odc) this._initOpenDataContext();
+    const curTheme = THEMES[this.engine.save.theme] || THEMES.classic;
     const payload = {
       type: 'show_friend_rank',
       tab: this._rankTab,
@@ -980,6 +984,8 @@ export class ArrowChimeMiniGame {
       weekKey: getWeekKey(),
       authState: this._rankAuth.status,
       errMsg: this._rankAuth.errMsg,
+      themeDark: Boolean(curTheme && curTheme.isDark),
+      themeStarry: Boolean(curTheme && curTheme.id === 'starry'),
       forceRefreshSelf: Boolean(opts.forceRefreshSelf),
       forceFetch: Boolean(opts.forceFetch),
       self: selfInfo,
@@ -1195,12 +1201,9 @@ export class ArrowChimeMiniGame {
 
   _refreshFriendRank() {
     if (!this.modal || this.modal.type !== 'rank') return;
-    if (this._rankAuth.status === 'granted') {
-      this._showToast('正在同步最新战绩与全部好友排名...', 1600);
-      this._syncCloudRecordsAndShowRank({ forceRefreshSelf: true, forceFetch: true });
-    } else {
-      this._ensureFriendRankAuth({ interactive: true, forceFetch: true });
-    }
+    this._showToast('正在复检权限并同步全部好友排名...', 1600);
+    // 统一走全链路隐私/权限复检 + 云端同步，避免主域缓存与子域状态偏差导致死锁
+    this._ensureFriendRankAuth({ interactive: true, forceFetch: true });
   }
 
   _openFriendRank(initialTab = 'campaign') {
@@ -1541,18 +1544,53 @@ export class ArrowChimeMiniGame {
       songShortName: victoryData?.songShortName || snap.songShortName,
       songName: victoryData?.songName || snap.songName,
     });
-    if (this.api && typeof this.api.setClipboardData === 'function') {
+    const showFallbackModal = () => {
+      if (this.api && typeof this.api.showModal === 'function') {
+        try {
+          this.api.showModal({
+            title: '今日无剧透战报',
+            content: report,
+            showCancel: false,
+            confirmText: '知道了',
+          });
+          return;
+        } catch {}
+      }
+      this._showToast('📋 已生成无剧透每日战报！', 2200);
+    };
+
+    const tryCopy = (allowPrivacyRetry) => {
       try {
         this.api.setClipboardData({
           data: report,
           success: () => this._showToast('📋 已复制无剧透每日战报，快发群接龙吧！', 2200),
-          fail: () => this._showToast('复制失败，请稍后重试', 1800),
+          fail: (err) => {
+            const msg = String((err && err.errMsg) || '').toLowerCase();
+            if (
+              allowPrivacyRetry &&
+              msg.indexOf('privacy') !== -1 &&
+              typeof this.api.requirePrivacyAuthorize === 'function'
+            ) {
+              try {
+                this.api.requirePrivacyAuthorize({
+                  success: () => tryCopy(false),
+                  fail: showFallbackModal,
+                });
+                return;
+              } catch {}
+            }
+            showFallbackModal();
+          },
         });
       } catch {
-        this._showToast('当前环境暂不支持剪贴板复制', 1800);
+        showFallbackModal();
       }
+    };
+
+    if (this.api && typeof this.api.setClipboardData === 'function') {
+      tryCopy(true);
     } else {
-      this._showToast('📋 已生成无剧透每日战报！', 2000);
+      showFallbackModal();
     }
     return report;
   }

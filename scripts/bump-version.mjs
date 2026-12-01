@@ -72,6 +72,14 @@ let swSrc = fs.readFileSync(swPath, 'utf8');
 swSrc = swSrc.replace(/const CACHE_NAME = 'arrowchime-v[^']+';/, `const CACHE_NAME = 'arrowchime-v${nextVer}';`);
 fs.writeFileSync(swPath, swSrc, 'utf8');
 
+// 4b. docs/wechat-listing/listing-info.json (keep source manifest version synced)
+const listingSrcPath = path.join(root, 'docs', 'wechat-listing', 'listing-info.json');
+if (fs.existsSync(listingSrcPath)) {
+  const listingSrc = JSON.parse(fs.readFileSync(listingSrcPath, 'utf8'));
+  listingSrc.version = nextVer;
+  fs.writeFileSync(listingSrcPath, JSON.stringify(listingSrc, null, 2) + '\n', 'utf8');
+}
+
 // 5. Sync core modules & WeChat upload materials
 execFileSync(process.execPath, [path.join(__dirname, 'sync-core.mjs')], { stdio: 'inherit' });
 if (fs.existsSync(path.join(__dirname, 'sync-wechat-materials.mjs'))) {

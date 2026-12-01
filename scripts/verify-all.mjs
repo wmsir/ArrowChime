@@ -1491,7 +1491,122 @@ for (const [W, H, mb, sb] of [
   odcCtx.texts.length = 0;
   odcMsgHandler({ type: 'show_friend_rank', tab: 'tower', todayKey: todayK, weekKey: weekK, authState: 'granted', forceFetch: false, self: { towerWeek: weekK, towerFloor: 4, towerScore: 1800 } });
   assert(odcCtx.texts.some((t) => t.includes('第 16 层')), 'T17: ODC tower tab must render weekly tower records');
+
+  // [T18d] Dark theme rendering inside OpenDataContext (Blueprint / Starry)
+  let lastBgFill = '';
+  const origFillRect = odcCtx.fillRect;
+  odcCtx.fillRect = function (x, y, w, h) {
+    if (x === 0 && y === 0 && w >= 600 && h >= 460) lastBgFill = this.fillStyle;
+    return origFillRect.call(this, x, y, w, h);
+  };
+  odcMsgHandler({ type: 'show_friend_rank', tab: 'campaign', todayKey: todayK, weekKey: weekK, authState: 'granted', themeDark: true, themeStarry: true, forceFetch: false });
+  assert(lastBgFill === '#1A1636', `T18: ODC dark starry mode must fill #1A1636 instead of white (got ${lastBgFill})`);
 }
+
+// [T18a/T18b] Tower dead-run resume anti-exploit & pendingChoices resume initialBoard completeness
+{
+  let resumedTowerPayload = null;
+  let storedSave = null;
+  const engT18 = new ArrowChimeEngine({
+    storage: { load: () => storedSave, save: (s) => { storedSave = JSON.parse(JSON.stringify(s)); } },
+    ui: {
+      onTowerBlessingChoice: (p) => { resumedTowerPayload = p; },
+    },
+  });
+  engT18.startTowerRun({ resume: false });
+  engT18.save.tower.activeRun.floor = 5;
+  engT18.save.tower.activeRun.lives = 1;
+  engT18.state.lives = 1;
+  engT18.state.towerFloor = 5;
+  // Die on F5 -> live gameover still permits revive, but getTowerState() hides dead run from Home
+  engT18.deductHeart();
+  assert(engT18.state.status === 'gameover', 'T18: Tower death must enter gameover');
+  assert(engT18.getTowerState().activeRun === null, 'T18: getTowerState() must not expose failed 0-heart activeRun');
+  // Revive works while on live gameover
+  assert(engT18.revive({ source: 'coins' }) === true && engT18.state.lives === 1 && !engT18.save.tower.activeRun.failed, 'T18: Live gameover revive must restore Tower activeRun');
+  // Die again and leave to Home -> activeRun must be purged and resume must start fresh at F1 with 3 hearts
+  engT18.deductHeart();
+  engT18.abandonCurrentLevel('return_home');
+  assert(engT18.save.tower.activeRun === null, 'T18: Leaving dead Tower gameover must clear activeRun');
+  engT18.startTowerRun({ resume: true });
+  assert(engT18.state.towerFloor === 1 && engT18.state.lives === 3, `T18: Re-entering Tower after death must start fresh F1 with 3 hearts (got F${engT18.state.towerFloor} L${engT18.state.lives})`);
+
+  // Pending blessing resume must include initialBoard, spec, fingerprint, songName for share poster
+  engT18.save.tower.activeRun.floor = 3;
+  engT18.save.tower.activeRun.pendingChoices = ['strum_wind', 'aegis_shield', 'eagle_eye'];
+  engT18.persistSave();
+  resumedTowerPayload = null;
+  engT18.startTowerRun({ resume: true });
+  assert(
+    resumedTowerPayload &&
+      resumedTowerPayload.initialBoard &&
+      Array.isArray(resumedTowerPayload.initialBoard.arrows) &&
+      resumedTowerPayload.initialBoard.arrows.length > 0 &&
+      resumedTowerPayload.spec &&
+      resumedTowerPayload.fingerprint &&
+      resumedTowerPayload.songName,
+    'T18: Resumed Tower pendingChoices modal must include complete initialBoard, spec, fingerprint, and songName'
+  );
+  engT18._clearTimers();
+}
+
+// [T18c] MiniGame Victory/GameOver quick Home button + Clipboard fail modal fallback
+{
+  let clipModalContent = '';
+  const drawnT18 = [];
+  const makeCtxT18 = () => {
+    const grad = { addColorStop() {} };
+    return {
+      save() {}, restore() {}, translate() {}, rotate() {}, scale() {}, setTransform() {},
+      beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arc() {}, arcTo() {},
+      bezierCurveTo() {}, quadraticCurveTo() {}, fill() {}, stroke() {}, clip() {}, rect() {},
+      fillRect() {}, clearRect() {}, strokeRect() {}, drawImage() {}, setLineDash() {},
+      createLinearGradient() { return grad; },
+      createRadialGradient() { return grad; },
+      measureText(t) { return { width: String(t || '').length * 8 }; },
+      fillText(t) { drawnT18.push(String(t)); },
+      strokeText() {},
+    };
+  };
+  const mockWx18 = {
+    getWindowInfo: () => ({ windowWidth: 390, windowHeight: 844, pixelRatio: 2, safeArea: { top: 44, bottom: 810 } }),
+    getMenuButtonBoundingClientRect: () => ({ top: 48, height: 32, bottom: 80, left: 290 }),
+    createCanvas: () => ({ width: 780, height: 1688, getContext: makeCtxT18, toTempFilePathSync: () => '/tmp/m.jpg' }),
+    getStorageSync: () => null,
+    setStorageSync: () => {},
+    getLaunchOptionsSync: () => ({}),
+    onShow: () => {}, onHide: () => {}, onTouchStart: () => {}, onTouchMove: () => {},
+    onTouchEnd: () => {}, onTouchCancel: () => {}, onWindowResize: () => {}, onAudioInterruptionEnd: () => {},
+    showShareMenu: () => {}, onShareAppMessage: () => {}, onShareTimeline: () => {}, vibrateShort: () => {},
+    getOpenDataContext: () => ({ canvas: { width: 600, height: 460 }, postMessage: () => {} }),
+    setClipboardData: ({ fail }) => fail && fail({ errMsg: 'setClipboardData:fail denied' }),
+    showModal: ({ content }) => { clipModalContent = String(content || ''); },
+  };
+  const prevRaf = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = () => 1;
+  const app18 = new ArrowChimeMiniGame(mockWx18);
+  app18.screen = 'play';
+  app18.modal = { type: 'victory', data: { stars: 3, moves: 6, parMoves: 6, mode: 'daily', spec: app18.engine.state.spec } };
+  drawnT18.length = 0;
+  app18._render();
+  assert(drawnT18.includes('🏠'), 'T18: Victory modal must render quick Home button');
+  app18.modal = { type: 'gameover', data: { cause: 'hearts', mode: 'classic', canRevive: true } };
+  drawnT18.length = 0;
+  app18._render();
+  assert(drawnT18.includes('🏠'), 'T18: GameOver modal must render quick Home button');
+  app18._copyDailyReport({ mode: 'daily', stars: 3, moves: 12, parMoves: 12, elapsedSec: 18.5, spec: { id: `daily-${getTodayKey()}` } });
+  assert(clipModalContent.includes('箭弦清音 · 每日同题'), 'T18: _copyDailyReport must show modal fallback with full report when clipboard fails');
+  app18.stop();
+  globalThis.requestAnimationFrame = prevRaf;
+}
+
+const sourceListingJson = JSON.parse(
+  fs.readFileSync(path.join(root, 'docs/wechat-listing/listing-info.json'), 'utf8')
+);
+assert(
+  sourceListingJson.version === APP_VERSION,
+  `T18: docs/wechat-listing/listing-info.json version (${sourceListingJson.version}) must match APP_VERSION (${APP_VERSION})`
+);
 
 const listingJson = JSON.parse(
   fs.readFileSync(path.join(root, 'apps/minigame/upload-materials/listing-info.json'), 'utf8')

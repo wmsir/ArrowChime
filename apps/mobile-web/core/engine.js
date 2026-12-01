@@ -1228,7 +1228,8 @@ export class ArrowChimeEngine {
 
   getTowerState() {
     const t = this._ensureTowerDailyCap();
-    const run = t.activeRun;
+    const rawRun = t.activeRun;
+    const run = rawRun && !rawRun.failed && (Number(rawRun.lives) || 0) > 0 ? rawRun : null;
     return {
       weekKey: t.weekKey,
       bestFloor: t.bestFloor || 0,
@@ -1258,12 +1259,14 @@ export class ArrowChimeEngine {
   startTowerRun(options = {}) {
     const t = this._ensureTowerDailyCap();
     const curWeek = this._getWeekKey();
-    let run = options.resume ? t.activeRun : null;
+    const candidate = options.resume ? t.activeRun : null;
+    let run = candidate && !candidate.failed && (Number(candidate.lives) || 0) > 0 ? candidate : null;
     if (!run) {
       run = {
         weekKey: curWeek,
         floor: 1,
         lives: TOWER_MAX_LIVES,
+        failed: false,
         shieldReady: false,
         shieldFloorsSince: 0,
         score: 0,
@@ -1280,23 +1283,37 @@ export class ArrowChimeEngine {
       { weekKey: run.weekKey, floor: run.floor },
       { skipAbandon: Boolean(options.skipAbandon) }
     );
-    // 若该层上次已完成但尚未选祝福，立即恢复祝福三选一弹窗
+    // 若该层上次已完成但尚未选祝福，立即恢复祝福三选一弹窗（附完整 initialBoard 与关卡元数据供晒塔海报绘制）
     if (started && run.pendingChoices && run.pendingChoices.length > 0) {
       this.state.status = 'victory';
       this.state.victorySettled = true;
       const choiceObjs = run.pendingChoices.map((id) => getBlessingById(id)).filter(Boolean);
       this.ui.onTowerBlessingChoice?.({
+        isTowerFloorClear: true,
+        isBoss: run.floor % TOWER_BOSS_INTERVAL === 0,
+        healedBoss: false,
         floor: run.floor,
         nextFloor: run.floor + 1,
         weekKey: run.weekKey,
         lives: run.lives,
-        shieldReady: run.shieldReady,
+        shieldReady: Boolean(run.shieldReady),
+        floorScore: 0,
         score: run.score,
+        coinsEarned: 0,
         rerollsLeft: run.rerollsLeft,
         rerollCost: TOWER_REROLL_COST,
         choices: choiceObjs,
         buildTitle: getTowerBuildTitle(run.blessings),
         blessings: run.blessings.map((id) => getBlessingById(id)).filter(Boolean),
+        moves: this.state.moves,
+        parMoves: this.state.parMoves,
+        elapsedSec: 0,
+        maxCombo: 1,
+        spec: this.state.spec,
+        mode: 'tower',
+        fingerprint: this.state.fingerprint,
+        songName: this.melody.getCurrentSong().name,
+        initialBoard: this.state.initialBoard,
       });
     }
     return started;
@@ -1666,6 +1683,13 @@ export class ArrowChimeEngine {
     const s = this.state;
     // 连胜防 SL：若当前局已扣过心且未通关，主动退出/重开/切关立即断连胜！
     this._resolveAtRiskWinStreak();
+    // 试炼塔防白嫖复活：若玩家红心耗尽未续命而离开（回首页/切模式/重开），立即清理已死亡塔档！
+    const deadTower = this.save.tower?.activeRun;
+    if (deadTower && (deadTower.failed || (Number(deadTower.lives) || 0) <= 0)) {
+      this.save.tower.activeRun = null;
+      this.persistSave();
+      this.emitHud();
+    }
     if (!s || !s.spec || s.status !== 'playing' || s.victorySettled) return false;
     if ((s.moves || 0) <= 0 && (s.elapsedSec || 0) < 3) return false;
     this.analytics.track(
@@ -1792,12 +1816,13 @@ export class ArrowChimeEngine {
     let towerRun = null;
     if (mode === 'tower' && !isShareChallenge) {
       const t = this._ensureTowerDailyCap();
-      if (!t.activeRun) {
+      if (!t.activeRun || t.activeRun.failed || (Number(t.activeRun.lives) || 0) <= 0) {
         const initFloor = idxOrSpec && typeof idxOrSpec === 'object' ? Math.max(1, Number(idxOrSpec.floor) || 1) : 1;
         t.activeRun = {
           weekKey: (idxOrSpec && typeof idxOrSpec === 'object' && idxOrSpec.weekKey) || this._getWeekKey(),
           floor: initFloor,
           lives: TOWER_MAX_LIVES,
+          failed: false,
           shieldReady: false,
           shieldFloorsSince: 0,
           score: 0,
@@ -1962,7 +1987,7 @@ export class ArrowChimeEngine {
       towerBlessings: towerRun ? towerRun.blessings.slice() : [],
       status: 'playing',
       bonusClearing: false,
-      lives: towerRun ? towerRun.lives : 3,
+      lives: towerRun ? Math.max(1, Number(towerRun.lives) || TOWER_MAX_LIVES) : 3,
       maxLives: 3,
       moves: 0,
       parMoves: built.parMoves,

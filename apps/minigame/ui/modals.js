@@ -178,6 +178,20 @@ function renderVictoryModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
   const d = app.modal.data || {};
   const compact = mh < 395;
 
+  // 右上角快捷返回首页按钮（打完每日/主线无需先点下一关即可直返首页）
+  const homeBtnSize = 28;
+  const homeBtnX = mx + mw - homeBtnSize - 12;
+  const homeBtnY = my + 12;
+  ctx.fillStyle = pal.surfaceAlt;
+  rrect(ctx, homeBtnX, homeBtnY, homeBtnSize, homeBtnSize, 10);
+  ctx.fill();
+  ctx.fillStyle = pal.subText;
+  ctx.font = 'bold 13px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('🏠', homeBtnX + homeBtnSize * 0.5, homeBtnY + homeBtnSize * 0.5 + 0.5);
+  app._addBtn(homeBtnX, homeBtnY, homeBtnSize, homeBtnSize, () => app._returnHome());
+
   // 0.6s 有限帧逐星弹入动效（结束后零重绘）
   const animAge = app._victoryAnimAge != null ? app._victoryAnimAge : 1.0;
   const stars = Math.max(1, Math.min(3, d.stars || 3));
@@ -600,6 +614,20 @@ function renderGameOverModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
   const isTower = d.mode === 'tower';
   const hasAd = app.adManager.hasRewardedAd();
   const compact = mh < 340;
+
+  // 右上角快捷返回首页按钮（红心耗尽不续命/不重玩时可一键回首页）
+  const homeBtnSize = 28;
+  const homeBtnX = mx + mw - homeBtnSize - 12;
+  const homeBtnY = my + 12;
+  ctx.fillStyle = pal.surfaceAlt;
+  rrect(ctx, homeBtnX, homeBtnY, homeBtnSize, homeBtnSize, 10);
+  ctx.fill();
+  ctx.fillStyle = pal.subText;
+  ctx.font = 'bold 13px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('🏠', homeBtnX + homeBtnSize * 0.5, homeBtnY + homeBtnSize * 0.5 + 0.5);
+  app._addBtn(homeBtnX, homeBtnY, homeBtnSize, homeBtnSize, () => app._returnHome());
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';

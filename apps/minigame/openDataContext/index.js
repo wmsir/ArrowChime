@@ -33,6 +33,8 @@
     weekKey: '',
     authState: 'checking',
     mainErrMsg: '',
+    themeDark: false,
+    themeStarry: false,
     statusHint: '',
     detailLine1: '',
     detailLine2: '',
@@ -67,6 +69,61 @@
   };
 
   var AVATAR_COLORS = ['#2563EB', '#0284C7', '#059669', '#D97706', '#7C3AED', '#E11D48'];
+
+  function getPalette() {
+    if (state.themeDark) {
+      if (state.themeStarry) {
+        return {
+          bg: '#1A1636',
+          rowEven: '#251F4A',
+          rowOdd: '#1F1A40',
+          selfBg: '#372D73',
+          selfBorder: '#A78BFA',
+          selfTitle: '#EDE9FE',
+          selfScore: '#C4B5FD',
+          text: '#F8FAFC',
+          sub: '#CBD5E1',
+          muted: '#94A3B8',
+          score: '#C4B5FD',
+          emptyCard: '#251F4A',
+          track: '#2F285C',
+          thumb: '#8B5CF6',
+        };
+      }
+      return {
+        bg: '#151E32',
+        rowEven: '#1E293B',
+        rowOdd: '#192338',
+        selfBg: '#1E3A5F',
+        selfBorder: '#38BDF8',
+        selfTitle: '#E0F2FE',
+        selfScore: '#7DD3FC',
+        text: '#F8FAFC',
+        sub: '#CBD5E1',
+        muted: '#94A3B8',
+        score: '#38BDF8',
+        emptyCard: '#1E293B',
+        track: '#26354D',
+        thumb: '#38BDF8',
+      };
+    }
+    return {
+      bg: '#FFFFFF',
+      rowEven: '#F8FAFC',
+      rowOdd: '#FFFFFF',
+      selfBg: '#EFF6FF',
+      selfBorder: '#3B82F6',
+      selfTitle: '#1D4ED8',
+      selfScore: '#1D4ED8',
+      text: '#1E293B',
+      sub: '#64748B',
+      muted: '#94A3B8',
+      score: '#2563EB',
+      emptyCard: '#F8FAFC',
+      track: '#E2E8F0',
+      thumb: '#94A3B8',
+    };
+  }
 
   function rrect(c, x, y, w, h, r) {
     var rad = Math.max(0, Math.min(r, w * 0.5, h * 0.5));
@@ -611,13 +668,13 @@
     return '已通 ' + item.cleared + ' 关';
   }
 
-  function drawSelfFooterBar(W, H, tab) {
+  function drawSelfFooterBar(W, H, tab, pal) {
     var barH = 58;
     var barY = H - barH - 26;
     rrect(ctx, 14, barY, W - 28, barH, 14);
-    ctx.fillStyle = '#EFF6FF';
+    ctx.fillStyle = pal.selfBg;
     ctx.fill();
-    ctx.strokeStyle = '#3B82F6';
+    ctx.strokeStyle = pal.selfBorder;
     ctx.lineWidth = 2;
     ctx.stroke();
 
@@ -633,14 +690,14 @@
       : state.selfProfile.avatarUrl || '';
     drawAvatar(ctx, 94, midY, 19, selfName, selfAvatar, 0);
 
-    ctx.fillStyle = '#1D4ED8';
+    ctx.fillStyle = pal.selfTitle;
     ctx.font = 'bold 18px sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     var rankTag = rankNum > 0 ? ' · 第' + rankNum + '名' : ' · 本机';
     ctx.fillText(fitText(ctx, selfName + ' (我)' + rankTag, W - 270), 126, midY - 10);
 
-    ctx.fillStyle = '#475569';
+    ctx.fillStyle = pal.sub;
     ctx.font = '14px sans-serif';
     var rightTxt = '';
     var subTxt = '';
@@ -664,7 +721,7 @@
     }
     ctx.fillText(fitText(ctx, subTxt, W - 270), 126, midY + 13);
 
-    ctx.fillStyle = '#1D4ED8';
+    ctx.fillStyle = pal.selfScore;
     ctx.font = 'bold 20px sans-serif';
     ctx.textAlign = 'right';
     ctx.fillText(rightTxt, W - 28, midY);
@@ -674,12 +731,13 @@
     var W = sharedCanvas.width || 600;
     var H = sharedCanvas.height || 460;
     var tab = state.tab;
+    var pal = getPalette();
     ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = '#FFFFFF';
+    ctx.fillStyle = pal.bg;
     ctx.fillRect(0, 0, W, H);
 
     if (state.loading) {
-      ctx.fillStyle = '#64748B';
+      ctx.fillStyle = pal.sub;
       ctx.font = '21px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -690,7 +748,7 @@
             ? '正在同步本周试炼塔好友成绩...'
             : '正在同步微信好友闯关成绩...';
       ctx.fillText(loadTxt, W * 0.5, H * 0.43);
-      ctx.fillStyle = '#94A3B8';
+      ctx.fillStyle = pal.muted;
       ctx.font = '17px sans-serif';
       var selfPreview =
         tab === 'daily'
@@ -709,14 +767,14 @@
     var list = state.items || [];
     if (!list.length) {
       rrect(ctx, 20, 18, W - 40, 86, 18);
-      ctx.fillStyle = '#EFF6FF';
+      ctx.fillStyle = pal.selfBg;
       ctx.fill();
-      ctx.strokeStyle = '#93C5FD';
+      ctx.strokeStyle = pal.selfBorder;
       ctx.lineWidth = 2;
       ctx.stroke();
       drawMedal(ctx, 1, 56, 61);
       drawAvatar(ctx, 108, 61, 24, state.selfProfile.nickName || '我', state.selfProfile.avatarUrl || '', 0);
-      ctx.fillStyle = '#1D4ED8';
+      ctx.fillStyle = pal.selfTitle;
       ctx.font = 'bold 20px sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
@@ -727,7 +785,7 @@
             ? '我（本周试炼塔）'
             : '我（闯关战绩）';
       ctx.fillText(selfTitle, 148, 48);
-      ctx.fillStyle = '#64748B';
+      ctx.fillStyle = pal.sub;
       ctx.font = '16px sans-serif';
       var emptySub = '';
       var emptyRight = '';
@@ -752,16 +810,16 @@
         emptyRight = '已通 ' + state.selfInfo.cleared + ' 关';
       }
       ctx.fillText(fitText(ctx, emptySub, W - 290), 148, 77);
-      ctx.fillStyle = '#2563EB';
+      ctx.fillStyle = pal.selfScore;
       ctx.font = 'bold 22px sans-serif';
       ctx.textAlign = 'right';
       ctx.fillText(emptyRight, W - 36, 61);
 
       rrect(ctx, 20, 122, W - 40, H - 142, 18);
-      ctx.fillStyle = '#F8FAFC';
+      ctx.fillStyle = pal.emptyCard;
       ctx.fill();
 
-      ctx.fillStyle = '#334155';
+      ctx.fillStyle = pal.text;
       ctx.font = 'bold 21px sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(
@@ -779,7 +837,7 @@
         208
       );
 
-      ctx.fillStyle = '#64748B';
+      ctx.fillStyle = pal.sub;
       ctx.font = '18px sans-serif';
       var line1 =
         state.detailLine1 ||
@@ -799,7 +857,7 @@
       ctx.fillText(fitText(ctx, line2, W - 76), W * 0.5, 290);
 
       if (state.errorCode) {
-        ctx.fillStyle = '#94A3B8';
+        ctx.fillStyle = pal.muted;
         ctx.font = '15px sans-serif';
         ctx.fillText(fitText(ctx, state.errorCode, W - 76), W * 0.5, H - 46);
       }
@@ -828,10 +886,10 @@
       var ry = LIST_TOP + idx * ROW_H - state.scrollY;
       var cardW = W - 14 - rowRightPad;
       rrect(ctx, 14, ry, cardW, ROW_H - 6, 13);
-      ctx.fillStyle = item.isSelf ? '#EFF6FF' : idx % 2 === 0 ? '#F8FAFC' : '#FFFFFF';
+      ctx.fillStyle = item.isSelf ? pal.selfBg : idx % 2 === 0 ? pal.rowEven : pal.rowOdd;
       ctx.fill();
       if (item.isSelf) {
-        ctx.strokeStyle = '#3B82F6';
+        ctx.strokeStyle = pal.selfBorder;
         ctx.lineWidth = 2;
         ctx.stroke();
       }
@@ -840,18 +898,18 @@
       drawMedal(ctx, idx + 1, 46, midY);
       drawAvatar(ctx, 94, midY, 19, item.name, item.avatarUrl, idx);
 
-      ctx.fillStyle = item.isSelf ? '#1D4ED8' : '#1E293B';
+      ctx.fillStyle = item.isSelf ? pal.selfTitle : pal.text;
       ctx.font = 'bold 19px sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       var labelName = item.isSelf ? item.name + ' (我)' : item.name;
       ctx.fillText(fitText(ctx, labelName, cardW - 236), 126, midY - 10);
 
-      ctx.fillStyle = '#64748B';
+      ctx.fillStyle = pal.sub;
       ctx.font = '14px sans-serif';
       ctx.fillText(fitText(ctx, formatRowSub(item, tab), cardW - 236), 126, midY + 12);
 
-      ctx.fillStyle = item.isSelf ? '#1D4ED8' : '#2563EB';
+      ctx.fillStyle = item.isSelf ? pal.selfScore : pal.score;
       ctx.font = 'bold 20px sans-serif';
       ctx.textAlign = 'right';
       ctx.fillText(formatRowRight(item, tab), 14 + cardW - 14, midY);
@@ -867,20 +925,20 @@
       var thumbRatio = state.maxScrollY > 0 ? state.scrollY / state.maxScrollY : 0;
       var thumbY = trackY + Math.round((trackH - thumbH) * thumbRatio);
       rrect(ctx, trackX, trackY, 6, trackH, 3);
-      ctx.fillStyle = '#E2E8F0';
+      ctx.fillStyle = pal.track;
       ctx.fill();
       rrect(ctx, trackX, thumbY, 6, thumbH, 3);
-      ctx.fillStyle = '#94A3B8';
+      ctx.fillStyle = pal.thumb;
       ctx.fill();
     }
 
     ctx.restore();
 
     // 底部固定展示本人真实排名条（即使本人在第 20 名也随时清晰可见！）
-    drawSelfFooterBar(W, H, tab);
+    drawSelfFooterBar(W, H, tab, pal);
 
     if (state.statusHint) {
-      ctx.fillStyle = '#94A3B8';
+      ctx.fillStyle = pal.muted;
       ctx.font = '14px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -1030,6 +1088,8 @@
       }
       if (msg.authState) state.authState = String(msg.authState);
       if (msg.errMsg != null) state.mainErrMsg = String(msg.errMsg);
+      if (msg.themeDark != null) state.themeDark = Boolean(msg.themeDark);
+      if (msg.themeStarry != null) state.themeStarry = Boolean(msg.themeStarry);
       if (msg.self && typeof msg.self === 'object') {
         state.selfInfo = {
           cleared: Number(msg.self.cleared || 0) || 0,
