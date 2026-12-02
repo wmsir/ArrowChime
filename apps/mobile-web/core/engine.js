@@ -3039,6 +3039,7 @@ export class ArrowChimeEngine {
         life: 0.65,
       });
       this.spawnFloatText(impactPt[0], impactPt[1], '🛡 连败护航免扣心·先移橙色挡路箭', '#D97706');
+      this.ui.onShieldBreak?.();
       this.emitHud();
       return;
     }

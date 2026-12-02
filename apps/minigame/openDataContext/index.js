@@ -781,12 +781,19 @@
       ctx.font = '21px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
+      var isGroupLoad = state.scope === 'group';
       var loadTxt =
         tab === 'daily'
-          ? '正在同步今日同题好友成绩...'
+          ? isGroupLoad
+            ? '正在同步今日同题群友成绩...'
+            : '正在同步今日同题好友成绩...'
           : tab === 'tower'
-            ? '正在同步本周试炼塔好友成绩...'
-            : '正在同步微信好友闯关成绩...';
+            ? isGroupLoad
+              ? '正在同步本周试炼塔群友成绩...'
+              : '正在同步本周试炼塔好友成绩...'
+            : isGroupLoad
+              ? '正在同步本微信群闯关成绩...'
+              : '正在同步微信好友闯关成绩...';
       ctx.fillText(loadTxt, W * 0.5, H * 0.43);
       ctx.fillStyle = pal.muted;
       ctx.font = '17px sans-serif';
@@ -859,6 +866,7 @@
       ctx.fillStyle = pal.emptyCard;
       ctx.fill();
 
+      var isGroupEmpty = state.scope === 'group';
       ctx.fillStyle = pal.text;
       ctx.font = 'bold 21px sans-serif';
       ctx.textAlign = 'center';
@@ -867,10 +875,16 @@
           ctx,
           state.statusHint ||
             (tab === 'daily'
-              ? '今日还没有好友完成每日同题'
+              ? isGroupEmpty
+                ? '今日还没有群友完成每日同题'
+                : '今日还没有好友完成每日同题'
               : tab === 'tower'
-                ? '本周还没有好友挑战试炼塔'
-                : '还没有好友加入《箭弦清音》'),
+                ? isGroupEmpty
+                  ? '本周还没有群友挑战试炼塔'
+                  : '本周还没有好友挑战试炼塔'
+                : isGroupEmpty
+                  ? '本群还没有群友加入《箭弦清音》'
+                  : '还没有好友加入《箭弦清音》'),
           W - 76
         ),
         W * 0.5,
@@ -885,14 +899,22 @@
           ? '每天全球同一套箭阵题，比拼最少步数与用时'
           : tab === 'tower'
             ? '每周全球同种子肉鸽爬塔，比拼层数与积分'
-            : '点击下方「邀请」转发给微信好友');
+            : isGroupEmpty
+              ? '点击下方「邀请」转发到本微信群'
+              : '点击下方「邀请」转发给微信好友');
       var line2 =
         state.detailLine2 ||
         (tab === 'daily'
-          ? '点击下方「邀请」叫好友一起挑战今日同题！'
+          ? isGroupEmpty
+            ? '点击下方「邀请」叫群友一起挑战今日同题！'
+            : '点击下方「邀请」叫好友一起挑战今日同题！'
           : tab === 'tower'
-            ? '通关即可自动同步记录并冲击好友周榜！'
-            : '好友通关后即可在此实时同榜 PK！');
+            ? isGroupEmpty
+              ? '通关即可自动同步记录并冲击本群周榜！'
+              : '通关即可自动同步记录并冲击好友周榜！'
+            : isGroupEmpty
+              ? '群友通关后即可在此实时同榜 PK！'
+              : '好友通关后即可在此实时同榜 PK！');
       ctx.fillText(fitText(ctx, line1, W - 76), W * 0.5, 256);
       ctx.fillText(fitText(ctx, line2, W - 76), W * 0.5, 290);
 

@@ -488,7 +488,10 @@ export function renderHomeScreen(app, ctx, W, H, snap) {
   const uw = (contentW - utilGap) * 0.5;
   const utils = [
     { lbl: '🗺 选关与工坊', fn: () => app._openLevelsModal('campaign') },
-    { lbl: '🏆 微信好友排行', fn: () => app._openFriendRank('campaign') },
+    {
+      lbl: app._activeShareTicket ? '👥 本群 / 好友榜' : '🏆 微信好友排行',
+      fn: () => app._openFriendRank('campaign'),
+    },
   ];
   utils.forEach((ub, i) => {
     const ux = padX + i * (uw + utilGap);

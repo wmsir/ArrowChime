@@ -794,7 +794,15 @@ class MobileApp {
     this.toastTimer = setTimeout(() => this.dom.toastMsg.classList.add('hidden'), durationMs);
   }
 
+  _clearNewSongPreviewTimer() {
+    if (this._newSongPreviewTimer) {
+      clearTimeout(this._newSongPreviewTimer);
+      this._newSongPreviewTimer = null;
+    }
+  }
+
   hideAllModals() {
+    this._clearNewSongPreviewTimer();
     this.audio.stopRecital();
     this.getAllModals().forEach((m) => m && m.classList.add('hidden'));
     this.syncPauseState();
@@ -815,7 +823,9 @@ class MobileApp {
     el.classList.add('breaking');
     setTimeout(() => {
       el.classList.remove('breaking');
-      if (!this.engine.state?.towerShieldReady) {
+      const hasTowerShield = this.engine.mode === 'tower' && Boolean(this.engine.state?.towerShieldReady);
+      const hasAssistShield = (this.engine.state?.failAssistShieldLeft || 0) > 0;
+      if (!hasTowerShield && !hasAssistShield) {
         el.classList.add('hidden');
       }
     }, 450);
@@ -892,7 +902,14 @@ class MobileApp {
 
     this.dom.hearts.forEach((el, idx) => el.classList.toggle('lost', idx >= snap.lives));
     if (!this.dom.hudShieldBadge.classList.contains('breaking')) {
-      this.dom.hudShieldBadge.classList.toggle('hidden', !(snap.mode === 'tower' && snap.towerShieldReady));
+      const hasTowerShield = snap.mode === 'tower' && Boolean(snap.towerShieldReady);
+      const hasAssistShield = !hasTowerShield && (snap.failAssistShieldLeft || 0) > 0;
+      this.dom.hudShieldBadge.classList.toggle('hidden', !hasTowerShield && !hasAssistShield);
+      if (hasAssistShield) {
+        this.dom.hudShieldBadge.title = '连败护航护盾：本局首次误触免扣心';
+      } else if (hasTowerShield) {
+        this.dom.hudShieldBadge.title = '清音护盾已就绪，可抵挡 1 次失误';
+      }
     }
 
     this.dom.rushTimer.classList.toggle('hidden', snap.mode !== 'rush');
@@ -1111,18 +1128,19 @@ class MobileApp {
   }
 
   _updateVictoryTagUi() {
-    if (this._selectedTagIdx == null) {
-      this.dom.victoryTagText.textContent = '战书签：默认邀请（点击挑选 6 款安全战书）';
-    } else {
-      const txt = getSafeChallengeTag(this._selectedTagIdx);
-      this.dom.victoryTagText.textContent = `战书签 ${this._selectedTagIdx + 1}/6：${txt}`;
-    }
+    const idx =
+      this._selectedTagIdx != null ? this._selectedTagIdx : pickDefaultChallengeTagId(this._lastVictoryData);
+    const txt = getSafeChallengeTag(idx);
+    const matchedMark = idx === this._recommendedTagIdx ? '（匹配成绩）' : '';
+    this.dom.victoryTagText.textContent = `战书签 ${idx + 1}/6${matchedMark}：${txt}`;
   }
 
   openVictoryModal(data) {
+    this._clearNewSongPreviewTimer();
     this._lastVictoryData = data;
     this._lastVictoryRecital = data.recital || null;
-    this._selectedTagIdx = pickDefaultChallengeTagId(data);
+    this._recommendedTagIdx = pickDefaultChallengeTagId(data);
+    this._selectedTagIdx = this._recommendedTagIdx;
     this._updateVictoryTagUi();
 
     const firstNewSong =
@@ -1131,7 +1149,8 @@ class MobileApp {
     this.dom.victoryNewSongBanner.classList.toggle('hidden', !firstNewSong);
     if (firstNewSong) {
       this.dom.victoryNewSongBanner.textContent = `🎉 解锁新唱片《${firstNewSong.name}》· 点击完整试听 🎧`;
-      setTimeout(() => {
+      this._newSongPreviewTimer = setTimeout(() => {
+        this._newSongPreviewTimer = null;
         if (!this.dom.victoryModal.classList.contains('hidden') && this._newlyUnlockedSong === firstNewSong) {
           this.audio.playSongPreview(firstNewSong, { full: true });
         }
@@ -2138,6 +2157,7 @@ class MobileApp {
     });
     this.dom.victoryNewSongBanner.addEventListener('click', () => {
       if (this._newlyUnlockedSong) {
+        this._clearNewSongPreviewTimer();
         this.audio.ensureContext();
         this.audio.playSongPreview(this._newlyUnlockedSong, { full: true });
         this.showToast(`🎧 正在试听新解锁曲目《${this._newlyUnlockedSong.name}》`, 2400);
@@ -2295,13 +2315,9 @@ class MobileApp {
     });
 
     this.dom.btnCycleVictoryTag.addEventListener('click', () => {
-      if (this._selectedTagIdx == null) {
-        this._selectedTagIdx = 0;
-      } else if (this._selectedTagIdx + 1 < SAFE_CHALLENGE_TAGS.length) {
-        this._selectedTagIdx += 1;
-      } else {
-        this._selectedTagIdx = null;
-      }
+      const cur =
+        this._selectedTagIdx != null ? this._selectedTagIdx : pickDefaultChallengeTagId(this._lastVictoryData);
+      this._selectedTagIdx = (cur + 1) % SAFE_CHALLENGE_TAGS.length;
       this._updateVictoryTagUi();
     });
 
@@ -2313,6 +2329,7 @@ class MobileApp {
 
     this.dom.btnPlayRecital.addEventListener('click', () => {
       if (!this._lastVictoryRecital) return;
+      this._clearNewSongPreviewTimer();
       this.audio.ensureContext();
       this.dom.btnPlayRecital.innerHTML = '🎵<span>演奏中</span>';
       this.audio.playRecital(
@@ -2343,6 +2360,7 @@ class MobileApp {
     });
 
     this.dom.btnKeepClearing.addEventListener('click', () => {
+      this._clearNewSongPreviewTimer();
       this.audio.stopRecital();
       this.dom.victoryModal.classList.add('hidden');
       this.syncPauseState();
@@ -2390,6 +2408,9 @@ class MobileApp {
     document.querySelectorAll('[data-close]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const el = document.getElementById(btn.dataset.close);
+        if (el === this.dom.musicModal || el === this.dom.tomorrowPreviewModal) {
+          this.audio.stopRecital();
+        }
         if (el) el.classList.add('hidden');
         this.syncPauseState();
       });
@@ -2398,6 +2419,7 @@ class MobileApp {
       (bg) => {
         bg.addEventListener('click', (e) => {
           if (e.target === bg) {
+            if (bg === this.dom.musicModal) this.audio.stopRecital();
             bg.classList.add('hidden');
             this.syncPauseState();
           }

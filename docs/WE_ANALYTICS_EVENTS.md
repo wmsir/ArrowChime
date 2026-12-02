@@ -7,9 +7,9 @@
 
 | 事件 ID（严格区分大小写） | 触发时机 | 字段与类型（We分析字段类型） |
 | :--- | :--- | :--- |
-| `arrowchime_level_start` | 进入任意关卡时 | `mode` (string), `levelNum` (int), `levelKey` (string), `isShareChallenge` (int: 0/1) |
+| `arrowchime_level_start` | 进入任意关卡时 | `mode` (string), `levelNum` (int), `levelKey` (string), `isShareChallenge` (int: 0/1), `failAssist` (int: 0/1) |
 | `arrowchime_level_clear` | 关卡通关结算时 | `mode` (string), `levelNum` (int), `levelKey` (string), `stars` (int), `moves` (int), `parMoves` (int), `elapsedSec` (float), `coinsEarned` (int), `isFirstClear` (int: 0/1), `isShareChallenge` (int: 0/1) |
-| `arrowchime_level_fail` | 红心耗尽失败时 | `mode` (string), `levelNum` (int), `levelKey` (string), `moves` (int) |
+| `arrowchime_level_fail` | 红心耗尽失败时 | `mode` (string), `levelNum` (int), `levelKey` (string), `moves` (int), `consecutiveFails` (int) |
 | `arrowchime_level_quit` | 进行中放弃/返回首页/重开/切关（已操作或游玩 ≥3s） | `mode` (string), `levelNum` (int), `levelKey` (string), `moves` (int), `remainingArrows` (int), `lives` (int), `elapsedSec` (float), `reason` (string: `return_home`/`restart`/`retry`/`switch_level`) |
 | `arrowchime_hint_used` | 使用智能提示时 | `mode` (string), `levelNum` (int), `levelKey` (string) |
 | `arrowchime_share_click` | 点击转发或生成战绩图分享时 | `mode` (string), `levelNum` (int), `hasVictory` (int: 0/1) |
@@ -34,9 +34,15 @@
 Web / Capacitor App 端默认将精简汇总指标留存于本地存档 `telemetry`（可调用 `engine.analytics.exportDiagnostics(engine.save)` 导出诊断报告），如需上报至自建后端、PostHog、Firebase 或友盟，只需在页面加载前挂载：
 
 ```js
+// 方式 1：自定义回调转发到任意第三方统计 SDK
 window.ArrowChimeAnalytics = {
   track(eventName, evt) {
     // 转发到你的统计 SDK 或上报接口
   },
+};
+
+// 方式 2：配置 HTTPS 埋点接收接口（自动使用 navigator.sendBeacon / keepalive fetch 上报；默认留空保持纯本地隐私零上报）
+window.ARROWCHIME_CONFIG = {
+  analyticsEndpoint: 'https://your-domain.example/api/analytics',
 };
 ```

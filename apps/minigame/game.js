@@ -263,6 +263,8 @@ export class ArrowChimeMiniGame {
     this._rankTab = 'campaign'; // 'campaign' | 'daily' | 'tower'
     this._rankScope = 'friend'; // 'friend' | 'group'
     this._activeShareTicket = '';
+    this._hasNewGroupTicket = false;
+    this._victorySongPreviewTimer = null;
     this._rankAuth = {
       status: 'checking', // 'checking' | 'granted' | 'need_privacy' | 'privacy_undeclared' | 'need_scope' | 'scope_denied' | 'unsupported'
       errMsg: '',
@@ -393,7 +395,9 @@ export class ArrowChimeMiniGame {
           this._uploadCloudScoreIfAuthorized(null, data);
           if (data && Array.isArray(data.newlyUnlockedSongs) && data.newlyUnlockedSongs.length > 0) {
             const firstNewSong = data.newlyUnlockedSongs[0];
-            setTimeout(() => {
+            this._clearVictorySongPreviewTimer();
+            this._victorySongPreviewTimer = setTimeout(() => {
+              this._victorySongPreviewTimer = null;
               if (!this._stopped && this.modal && this.modal.type === 'victory') {
                 this.audio.playSongPreview(firstNewSong, { full: true });
               }
@@ -420,6 +424,7 @@ export class ArrowChimeMiniGame {
         this.audio.resume();
         if (opt && opt.shareTicket) {
           this._activeShareTicket = String(opt.shareTicket);
+          this._hasNewGroupTicket = true;
         }
         const parsed = parseShareQuery(opt, { todayKey: getTodayKey(), weekKey: getWeekKey() });
         const nextKey = parsed.valid ? parsed.launchKey : buildLaunchQueryKey(opt);
@@ -620,8 +625,16 @@ export class ArrowChimeMiniGame {
     this._rafId = raf(tick);
   }
 
+  _clearVictorySongPreviewTimer() {
+    if (this._victorySongPreviewTimer) {
+      clearTimeout(this._victorySongPreviewTimer);
+      this._victorySongPreviewTimer = null;
+    }
+  }
+
   stop() {
     this._stopped = true;
+    this._clearVictorySongPreviewTimer();
     if (this._prewarmTimer) {
       clearTimeout(this._prewarmTimer);
       this._prewarmTimer = null;
@@ -647,6 +660,7 @@ export class ArrowChimeMiniGame {
 
   _returnHome() {
     const wasPlaying = this.screen === 'play';
+    this._clearVictorySongPreviewTimer();
     this.audio.stopRecital();
     if (this.screen === 'play' && (!this.modal || this.modal.type !== 'tower_boon')) {
       this.engine.abandonCurrentLevel('return_home');
@@ -668,6 +682,7 @@ export class ArrowChimeMiniGame {
   }
 
   _enterPlayMode(mode, idxOrSpec, options = {}) {
+    this._clearVictorySongPreviewTimer();
     this.audio.stopRecital();
     this.screen = 'play';
     this.modal = null;
@@ -691,6 +706,7 @@ export class ArrowChimeMiniGame {
   }
 
   _enterTowerMode() {
+    this._clearVictorySongPreviewTimer();
     this.audio.stopRecital();
     this.screen = 'play';
     this.modal = null;
@@ -728,6 +744,7 @@ export class ArrowChimeMiniGame {
   }
 
   _restartCurrentLevel() {
+    this._clearVictorySongPreviewTimer();
     this.audio.stopRecital();
     this.screen = 'play';
     this.modal = null;
@@ -743,6 +760,7 @@ export class ArrowChimeMiniGame {
   _handleLaunchOptions(opts, isInitialLaunch = false) {
     if (opts && opts.shareTicket) {
       this._activeShareTicket = String(opts.shareTicket);
+      this._hasNewGroupTicket = true;
     }
     const parsed = parseShareQuery(opts, { todayKey: getTodayKey(), weekKey: getWeekKey() });
     if (parsed.valid) {
@@ -1317,8 +1335,13 @@ export class ArrowChimeMiniGame {
     this._rankTab = validTabs.includes(initialTab) ? initialTab : 'campaign';
     if (initialScope === 'group' && this._activeShareTicket) {
       this._rankScope = 'group';
+      this._hasNewGroupTicket = false;
     } else if (initialScope === 'friend') {
       this._rankScope = 'friend';
+      this._hasNewGroupTicket = false;
+    } else if (initialScope == null && this._hasNewGroupTicket && this._activeShareTicket) {
+      this._rankScope = 'group';
+      this._hasNewGroupTicket = false;
     } else if (this._rankScope === 'group' && !this._activeShareTicket) {
       this._rankScope = 'friend';
     }
@@ -1375,6 +1398,8 @@ export class ArrowChimeMiniGame {
   }
 
   _closeModal() {
+    this._clearVictorySongPreviewTimer();
+    this.audio.stopRecital();
     if (this.modal && this.modal.type === 'rank') {
       this._closeFriendRank();
       return;

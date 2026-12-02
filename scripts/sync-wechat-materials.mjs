@@ -84,6 +84,7 @@ if (fs.existsSync(submitSetsSrc)) {
 let copiedDocs = 0;
 if (fs.existsSync(listingSrc)) {
   for (const file of fs.readdirSync(listingSrc).sort()) {
+    if (!/\.(md|txt|json)$/i.test(file)) continue;
     const srcPath = path.join(listingSrc, file);
     if (!fs.statSync(srcPath).isFile()) continue;
     let content = fs.readFileSync(srcPath, 'utf8');

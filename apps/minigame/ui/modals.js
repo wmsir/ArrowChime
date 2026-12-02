@@ -285,6 +285,7 @@ function renderVictoryModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
       teaserY + teaserH * 0.5
     );
     app._addBtn(mx + 18, teaserY, mw - 36, teaserH, () => {
+      app._clearVictorySongPreviewTimer?.();
       app.audio.playSongPreview(firstNewSong, { full: true });
       app._showToast(`🎧 正在试听新解锁曲目《${firstNewSong.name}》`, 2200);
     });
@@ -333,6 +334,7 @@ function renderVictoryModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
   ctx.font = 'bold 14px sans-serif';
   ctx.fillText(fitCanvasText(ctx, d.nextLabel || '下一关 →', mw - 56), W * 0.5, nextY + nextH * 0.5);
   app._addBtn(mx + 18, nextY, mw - 36, nextH, () => {
+    app._clearVictorySongPreviewTimer?.();
     app.audio.stopRecital();
     const curMode = app.engine.mode;
     const target = app.engine.resolveNextLevelTarget();
@@ -426,11 +428,19 @@ function renderVictoryModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
   if (d.mode === 'daily') {
     subBtns.push({ lbl: '📋 日战报', fn: () => app._copyDailyReport(d) });
   }
-  subBtns.push({ lbl: '🎧 回放', fn: () => d.recital && app.audio.playRecital(d.recital) });
+  subBtns.push({
+    lbl: '🎧 回放',
+    fn: () => {
+      app._clearVictorySongPreviewTimer?.();
+      if (d.recital) app.audio.playRecital(d.recital);
+    },
+  });
   if (d.remaining > 0 && !d.isAllCleared && !d.isBonusClearSummary && d.mode !== 'tower') {
     subBtns.push({
       lbl: '✨ 清场',
       fn: () => {
+        app._clearVictorySongPreviewTimer?.();
+        app.audio.stopRecital();
         app.modal = null;
         app.engine.continueBonusClearing();
       },

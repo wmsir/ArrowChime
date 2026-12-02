@@ -1735,15 +1735,35 @@ for (const [W, H, mb, sb] of [
   assert(groupTexts.some((t) => t.includes('本微信群 · 共 3 位群友上榜')), 'T19d: ODC must render group rank summary');
   assert(groupTexts.some((t) => t.includes('满月宗师')), 'T19d: ODC must render friend monthly honor title badge');
   assert(groupTexts.some((t) => t.includes('听弦知音')), 'T19d: ODC must render self monthly honor title badge');
+  // Verify group empty state uses group-aware wording
+  groupTexts.length = 0;
+  odcMsg19({
+    type: 'show_friend_rank',
+    tab: 'daily',
+    scope: 'group',
+    shareTicket: 'st_group_test',
+    todayKey: todayK19,
+    weekKey: weekK19,
+    authState: 'granted',
+    self: { cleared: 18, stars: 50, parCrowns: 2, monthTitle: '听弦知音' },
+  });
+  assert(
+    groupTexts.some((t) => t.includes('尚无群友完赛')) && groupTexts.some((t) => t.includes('叫群友一起挑战今日同题')),
+    'T19d: ODC group empty daily state must render group-aware copy'
+  );
 
   // [T19e] Fail-Streak Protection (2 consecutive fails on campaign -> free opening hint + 1st-mistake shield; daily excluded!)
   {
     const failEvts = [];
     let lastGoData = null;
+    let shieldBreakHits = 0;
     const fEng = new ArrowChimeEngine({
       storage: { load: () => null, save: () => {} },
       analyticsHandler: (name, evt) => { if (name === 'level_fail') failEvts.push(evt); },
-      ui: { onGameOver: (d) => { lastGoData = d; } },
+      ui: {
+        onGameOver: (d) => { lastGoData = d; },
+        onShieldBreak: () => { shieldBreakHits++; },
+      },
     });
     fEng.save.unlockedLevelByMode.classic = 5;
     fEng.renderer.setViewport(375, 520, 2, 19, 17);
@@ -1762,10 +1782,10 @@ for (const [W, H, mb, sb] of [
     fEng.startLevel('classic', 2, { suppressMechanicIntro: true });
     assert(fEng.state.failAssistActive === true && fEng.state.hintArrowId != null, 'T19e: Retry after 2 fails must activate fail assist & highlight free opening hint');
     assert(fEng.getRemainingHints() === hintsBefore, 'T19e: Fail assist free opening hint must NOT consume dailyHints');
-    assert(fEng.state.failAssistShieldLeft === 1, 'T19e: Fail assist must grant 1 mistake shield');
+    assert(fEng.state.failAssistShieldLeft === 1 && fEng.getHudSnapshot().failAssistShieldLeft === 1, 'T19e: Fail assist must grant 1 mistake shield & expose in HUD snapshot');
     const dummyFailArrow = fEng.getActiveArrows()[0];
     fEng.onBounceImpact(dummyFailArrow);
-    assert(fEng.state.lives === 3 && fEng.state.failAssistShieldLeft === 0, 'T19e: First mistake under fail assist must be shielded without losing heart');
+    assert(fEng.state.lives === 3 && fEng.state.failAssistShieldLeft === 0 && shieldBreakHits === 1, 'T19e: First mistake under fail assist must be shielded without losing heart and fire onShieldBreak');
     // Daily mode must NEVER receive fail assist
     fEng.startLevel('daily', 0, { suppressMechanicIntro: true });
     fEng.deductHeart(); fEng.deductHeart(); fEng.deductHeart();
