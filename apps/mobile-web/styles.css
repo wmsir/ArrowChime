@@ -503,6 +503,14 @@ body[data-theme="blueprint"] .card-banner {
   border: 1px solid var(--dock-border);
   color: var(--text-primary);
 }
+.home-mode-btn.locked.is-next {
+  opacity: 1;
+  border: 1.5px dashed #f59e0b;
+  background: rgba(254, 243, 199, 0.55);
+}
+.home-mode-btn.locked.is-next .hm-hint { color: #b45309; font-weight: 800; }
+body[data-theme="blueprint"] .home-mode-btn.locked.is-next,
+body[data-theme="starry"] .home-mode-btn.locked.is-next { background: rgba(245, 158, 11, 0.12); }
 .home-mode-btn.is-new::after {
   content: 'NEW';
   position: absolute;

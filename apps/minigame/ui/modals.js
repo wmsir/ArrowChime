@@ -121,7 +121,12 @@ export function renderModalOverlay(app, ctx, W, H, snap, theme) {
   if (['rank', 'album', 'stats', 'levels'].includes(type)) desiredH = 492;
   else if (type === 'tower_boon') desiredH = 468;
   else if (type === 'settings') desiredH = 448;
-  else if (type === 'victory') desiredH = 420;
+  else if (type === 'victory') {
+    // 按实际内容收紧高度（底部不再留大片空白）：有「推荐给朋友」链接时多留一行
+    const vd = app.modal.data || {};
+    const showRec = (vd.stars || 0) >= 3 && !(app.social && app.social.hasRecommended);
+    desiredH = showRec ? 366 : 346;
+  }
   else if (type === 'gameover') desiredH = 368;
   else if (type === 'mechanic_intro') desiredH = 304;
   else if (type === 'relay') desiredH = 340;
@@ -182,7 +187,7 @@ export function renderModalOverlay(app, ctx, W, H, snap, theme) {
 function renderVictoryModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
   const { rrect, fitCanvasText, cleanCanvasText } = app.gfx;
   const d = app.modal.data || {};
-  const compact = mh < 395;
+  const compact = mh < 340;
 
   // 右上角快捷返回首页按钮（打完每日/主线无需先点下一关即可直返首页）
   const homeBtnSize = 28;

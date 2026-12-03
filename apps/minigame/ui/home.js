@@ -523,12 +523,14 @@ export function renderHomeScreen(app, ctx, W, H, snap) {
     const mx = padX + idx * (mpW + mpGap);
     const my = lay.modeStripY;
     const unlocked = Boolean(snap.unlocks?.modes?.[mp.id]);
+    const isNextUnlock = !unlocked && snap.unlocks?.nextUnlock?.id === mp.id;
 
     ctx.fillStyle = unlocked ? 'rgba(255,255,255,0.18)' : 'rgba(15,23,42,0.18)';
     rrect(ctx, mx, my, mpW, lay.modeStripH, 11);
     ctx.fill();
-    ctx.strokeStyle = unlocked ? 'rgba(255,255,255,0.24)' : 'rgba(255,255,255,0.12)';
-    ctx.lineWidth = 1;
+    // 下一个即将解锁的玩法：琥珀描边，提示「再过 N 关」就开放
+    ctx.strokeStyle = isNextUnlock ? '#FDE047' : unlocked ? 'rgba(255,255,255,0.24)' : 'rgba(255,255,255,0.12)';
+    ctx.lineWidth = isNextUnlock ? 1.6 : 1;
     ctx.stroke();
 
     ctx.fillStyle = unlocked ? '#FFFFFF' : 'rgba(255,255,255,0.62)';
@@ -541,12 +543,18 @@ export function renderHomeScreen(app, ctx, W, H, snap) {
       ctx.fillText(fitCanvasText(ctx, mp.lbl, mpW - 24), mx + mpW * 0.5 + 8, my + lay.modeStripH * 0.5);
     } else {
       const txt = unlocked ? `${mp.icon}${mp.lbl}` : `🔒${mp.lbl}`;
+      if (isNextUnlock) ctx.fillStyle = '#FDE047';
       ctx.fillText(fitCanvasText(ctx, txt, mpW - 6), mx + mpW * 0.5, my + lay.modeStripH * 0.5);
     }
 
     app._addBtn(mx, my, mpW, lay.modeStripH, () => {
       if (!unlocked) {
-        app._showToast(`🔒 ${mp.lbl}玩法：${journeyUnlockTip(mp.id)}（可在设置中一键全开）`, 2200);
+        app._showToast(
+          isNextUnlock
+            ? `🔒 ${mp.lbl}玩法：再过 ${snap.unlocks.nextUnlock.stepsLeft} 关开放（${journeyUnlockTip(mp.id)}）`
+            : `🔒 ${mp.lbl}玩法：${journeyUnlockTip(mp.id)}（可在设置中一键全开）`,
+          2200
+        );
         return;
       }
       const targetIdx =

@@ -789,7 +789,9 @@ class MobileApp {
       const btn = document.createElement('button');
       btn.type = 'button';
       const isFreshNew = unlocked && (m.id === 'echo' || m.id === 'relay') && !this.engine._hasModeProgress(m.id);
-      btn.className = 'home-mode-btn' + (unlocked ? '' : ' locked') + (isFreshNew ? ' is-new' : '');
+      const isNextUnlock = !unlocked && m.id === nextUnlockId;
+      btn.className =
+        'home-mode-btn' + (unlocked ? '' : ' locked') + (isFreshNew ? ' is-new' : '') + (isNextUnlock ? ' is-next' : '');
       let hint = unlocked ? '点击进入' : m.id === nextUnlockId ? `再过${unlocks.nextUnlock.stepsLeft}关` : reqText;
       if (unlocked && m.id === 'custom') hint = '22款剪影';
       if (unlocked && m.id === 'echo') hint = '听旋律·记顺序';

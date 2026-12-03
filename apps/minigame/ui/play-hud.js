@@ -115,17 +115,14 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
   const row1H = app.menuHeight;
   const mid1Y = row1Y + row1H * 0.5;
 
-  // 左侧「首页」键（新号冷启动 L1 也保留随时回首页）
+  // 左侧「首页」圆键（与右侧功能键同规格，把宽度让给关卡标题；新号冷启动 L1 也保留随时回首页）
   ctx.fillStyle = 'rgba(255,255,255,0.22)';
-  rrect(ctx, 12, row1Y, 56, row1H, row1H * 0.5);
+  rrect(ctx, 12, row1Y, row1H, row1H, row1H * 0.5);
   ctx.fill();
-  drawHeaderVectorIcon(ctx, 'home', 25, mid1Y);
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = 'bold 12px sans-serif';
-  ctx.textAlign = 'left';
+  drawHeaderVectorIcon(ctx, 'home', 12 + row1H * 0.5, mid1Y);
   ctx.textBaseline = 'middle';
-  ctx.fillText('首页', 36, mid1Y);
-  app._addBtn(12, row1Y, 56, row1H, () => app._returnHome());
+  app._addBtn(12, row1Y, row1H, row1H, () => app._returnHome());
+  const titleX = 12 + row1H + 10;
 
   // 右侧 3 枚功能圆键（严格左移避让微信胶囊）
   const iconBtns = [
@@ -146,7 +143,6 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
   // 关卡标题（绝不压扁；点击非塔模式直接选关）
   ctx.textAlign = 'left';
   ctx.fillStyle = snap.mode === 'tower' ? '#FDE047' : '#FFFFFF';
-  ctx.font = 'bold 14px sans-serif';
   const INTERLUDE_SHORT = { clear_all: '全清', twist: '机关', concert: '乐章', echo: '复刻' };
   const journeyTag = snap.journey
     ? snap.journey.isBoss
@@ -160,7 +156,7 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
       ? `👥 接龙第${snap.relay.myTurnNum}棒`
       : '👥 群接龙'
     : snap.journey && !snap.isShareChallenge
-      ? `第${snap.journey.num}关 · ${journeyTag}`
+      ? `第${snap.journey.num}关·${journeyTag}`
       : snap.mode === 'echo' && !snap.isShareChallenge
         ? `🎧 第${snap.spec.num}句 · ${snap.echo?.songName || snap.spec.name}`
         : snap.isShareChallenge
@@ -176,9 +172,14 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
         : snap.mode === 'concert'
           ? `第${snap.spec.num}乐章 · ${snap.spec.name}`
           : `第${snap.spec.num}关 · ${snap.spec.name}`;
-  const titleMaxW = Math.max(72, rightCursor - 82);
-  ctx.fillText(fitCanvasText(ctx, rawTitle, titleMaxW), 76, mid1Y);
-  app._addBtn(74, row1Y, titleMaxW, row1H, () => {
+  // 自适应字号：14 → 13 → 12px 仍放不下才省略，长标题不再一律被截成「第10关 · …」
+  const titleMaxW = Math.max(72, rightCursor - titleX - 6);
+  for (const fs of [14, 13, 12]) {
+    ctx.font = `bold ${fs}px sans-serif`;
+    if (ctx.measureText(rawTitle).width <= titleMaxW) break;
+  }
+  ctx.fillText(fitCanvasText(ctx, rawTitle, titleMaxW), titleX, mid1Y);
+  app._addBtn(titleX - 2, row1Y, titleMaxW, row1H, () => {
     if (snap.mode === 'tower') {
       const ts = snap.tower || app.engine.getTowerState();
       const bt = ts.activeRun?.buildTitle || '纯技破塔流';
