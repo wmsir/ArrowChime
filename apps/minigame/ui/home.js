@@ -12,6 +12,67 @@ import { JOURNEY_UNLOCKS } from '../core/engine.js';
 import { getTodayKey, getWeekKey } from '../core/levels.js';
 import { APP_VERSION } from '../core/version.js';
 
+/**
+ * 🗺 画闯关之路本轮 12 关路线图（首页主按钮 / 结算页共用）
+ * done=实心蓝，current=琥珀描边放大，locked=浅灰；插曲节点青色、关主节点金色且更大。
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {Array} nodes getJourneyBlockMap().nodes
+ * @param {number} x 左端
+ * @param {number} cy 中线 y
+ * @param {number} w 总宽
+ * @param {{justDoneStep?: number|null}} opts
+ */
+export function drawJourneyPathCanvas(ctx, nodes, x, cy, w, opts = {}) {
+  if (!Array.isArray(nodes) || nodes.length === 0) return;
+  const n = nodes.length;
+  const step = n > 1 ? w / (n - 1) : 0;
+  ctx.save();
+  ctx.strokeStyle = '#E2E8F0';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(x, cy);
+  ctx.lineTo(x + w, cy);
+  ctx.stroke();
+  // 已完成段高亮
+  const lastDone = nodes.reduce((acc, nd, i) => (nd.status === 'done' ? i : acc), -1);
+  const curIdx = nodes.findIndex((nd) => nd.status === 'current');
+  const litTo = curIdx >= 0 ? curIdx : lastDone;
+  if (litTo > 0) {
+    ctx.strokeStyle = '#3B82F6';
+    ctx.beginPath();
+    ctx.moveTo(x, cy);
+    ctx.lineTo(x + step * litTo, cy);
+    ctx.stroke();
+  }
+  nodes.forEach((nd, i) => {
+    const nx = x + step * i;
+    const special = nd.kind === 'interlude';
+    let r = nd.isBoss ? 5.5 : special ? 4.2 : 3.2;
+    if (nd.status === 'current') r += 1.2;
+    if (opts.justDoneStep != null && nd.stepIdx === opts.justDoneStep) r += 1;
+    const base = nd.isBoss ? '#F59E0B' : special ? '#14B8A6' : '#3B82F6';
+    ctx.beginPath();
+    ctx.arc(nx, cy, r, 0, Math.PI * 2);
+    if (nd.status === 'done') {
+      ctx.fillStyle = base;
+      ctx.fill();
+    } else if (nd.status === 'current') {
+      ctx.fillStyle = '#FDE047';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#F59E0B';
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = nd.isBoss ? '#FBBF24' : special ? '#99F6E4' : '#CBD5E1';
+      ctx.stroke();
+    }
+  });
+  ctx.restore();
+}
+
 /** 「主线 N 关解锁」统一短文案 */
 export function journeyUnlockTip(modeId) {
   const need = JOURNEY_UNLOCKS[modeId];
@@ -243,7 +304,6 @@ export function renderHomeScreen(app, ctx, W, H, snap) {
 
   // 2. 主按钮：闯关之路下一关（插曲 / 关主战自动编排）+ 内嵌境界进度条 + 右上角「琴心连胜」焰标胶囊
   const jInfo = app.engine.getJourneyContinueInfo();
-  const realmRatio = Math.max(0.04, Math.min(1, jInfo.realmStep / jInfo.realmSize));
 
   ctx.save();
   ctx.fillStyle = '#FFFFFF';
@@ -265,24 +325,15 @@ export function renderHomeScreen(app, ctx, W, H, snap) {
   ctx.fillStyle = '#64748B';
   ctx.font = '11px sans-serif';
   const bossTip = jInfo.isBoss ? '首通+20♪' : `距关主${jInfo.stepsToBoss}关`;
+  const roundTag = `${jInfo.realm.badge}第${jInfo.blockMap.block + 1}轮`;
   const playSub = jInfo.interlude
-    ? `${jInfo.realm.badge}${jInfo.realm.short} · ${jInfo.icon}${jInfo.modeTitle}插曲 · ${bossTip}`
-    : `${jInfo.realm.badge}${jInfo.realm.short} · ${jInfo.levelName} · ${jInfo.tierLabel} · ${bossTip}`;
+    ? `${roundTag} · ${jInfo.icon}${jInfo.label} · ${bossTip}`
+    : `${roundTag} · ${jInfo.levelName} · ${jInfo.tierLabel} · ${bossTip}`;
   ctx.fillText(fitCanvasText(ctx, playSub, contentW - 36), W * 0.5, lay.playY + (lay.ultraTight ? 36 : 42));
 
-  // 主按钮内嵌境界进度条（底部精致细轨）
-  const pBarW = contentW - 36;
-  const pBarX = padX + 18;
-  const pBarY = lay.playY + lay.playH - 10;
-  ctx.fillStyle = '#E2E8F0';
-  rrect(ctx, pBarX, pBarY, pBarW, 4, 2);
-  ctx.fill();
-  const progGrad = ctx.createLinearGradient(pBarX, pBarY, pBarX + pBarW, pBarY);
-  progGrad.addColorStop(0, '#38BDF8');
-  progGrad.addColorStop(1, '#2563EB');
-  ctx.fillStyle = progGrad;
-  rrect(ctx, pBarX, pBarY, Math.max(8, pBarW * realmRatio), 4, 2);
-  ctx.fill();
+  // 主按钮内嵌闯关之路本轮 12 关路线图（插曲青色 / 关主金色 / 当前关琥珀）
+  const pathW = Math.min(contentW - 48, 250);
+  drawJourneyPathCanvas(ctx, jInfo.blockMap.nodes, W * 0.5 - pathW * 0.5, lay.playY + lay.playH - (lay.ultraTight ? 7.5 : 9), pathW);
 
   // 琴心连胜右上角焰标（>=1 连胜展示，>=2 金橙热焰并提示开局预充能）
   const curStreak = snap.winStreak?.current || 0;

@@ -714,6 +714,19 @@ export class ArrowChimeMiniGame {
     return true;
   }
 
+  /** 统一的「进入某玩法」入口（结算页解锁卡 / 首页共用） */
+  _launchModeById(id) {
+    this.modal = null;
+    if (id === 'relay') return this._enterRelay(() => this.engine.startRelay());
+    if (id === 'tower') return this._enterTowerMode();
+    if (id === 'custom') {
+      this.screen = 'play';
+      return this._openLevelsModal('custom');
+    }
+    if (id === 'daily' || id === 'rush' || id === 'weekly') return this._enterPlayMode(id, 0);
+    return this._enterPlayMode(id, this.engine.getSavedLevelIdx(id));
+  }
+
   /** 👥 进入群接龙（发起或接棒），fn 返回引擎 startRelay / joinRelay 的结果 */
   _enterRelay(fn) {
     this._clearVictorySongPreviewTimer();

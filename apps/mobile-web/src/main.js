@@ -96,6 +96,31 @@ const HOME_MODE_CARDS = [
   { id: 'custom', icon: '🛠️', name: '工坊' },
 ];
 
+/**
+ * 🗺 渲染闯关之路本轮 12 关路线图（首页主按钮 / 结算页共用）
+ * @param {HTMLElement} el 容器
+ * @param {{nodes: Array}} blockMap engine 提供的 getJourneyBlockMap 结果
+ * @param {{justDoneStep?: number}} opts justDoneStep：刚通关的那一步，播放点亮动画
+ */
+function renderJourneyPath(el, blockMap, opts = {}) {
+  if (!el) return;
+  el.textContent = '';
+  if (!blockMap || !Array.isArray(blockMap.nodes)) return;
+  for (const n of blockMap.nodes) {
+    const node = document.createElement('i');
+    const special = n.kind === 'interlude';
+    node.className =
+      'jp-node ' +
+      n.status +
+      (special ? ' is-special' : '') +
+      (n.isBoss ? ' is-boss' : '') +
+      (opts.justDoneStep === n.stepIdx ? ' just-done' : '');
+    if (special || n.isBoss) node.textContent = n.icon;
+    node.title = `第 ${n.num} 关${n.isBoss ? ' · 关主战' : special ? ' · 插曲' : ''}`;
+    el.appendChild(node);
+  }
+}
+
 /** 「主线第 N 关解锁」统一文案 */
 function journeyReqText(modeId) {
   const need = JOURNEY_UNLOCKS[modeId];
@@ -241,6 +266,7 @@ class MobileApp {
     });
 
     this.bindEvents();
+    this._setupBackNavigation();
     this.registerServiceWorker();
     this._boot();
   }
@@ -414,8 +440,15 @@ class MobileApp {
       btnHomeContinue: $('btnHomeContinue'),
       homeStreakBadge: $('homeStreakBadge'),
       homePlayMain: $('homePlayMain'),
+      homeJourneyPath: $('homeJourneyPath'),
+      victoryJourney: $('victoryJourney'),
+      victoryJourneyPath: $('victoryJourneyPath'),
+      victoryJourneyText: $('victoryJourneyText'),
+      victoryUnlockCard: $('victoryUnlockCard'),
+      victoryUnlockIcon: $('victoryUnlockIcon'),
+      victoryUnlockTitle: $('victoryUnlockTitle'),
+      victoryUnlockPitch: $('victoryUnlockPitch'),
       homePlaySub: $('homePlaySub'),
-      homeRealmFill: $('homeRealmFill'),
       homeRealmText: $('homeRealmText'),
       btnHomeDaily: $('btnHomeDaily'),
       homeDailyMonth: $('homeDailyMonth'),
@@ -703,10 +736,13 @@ class MobileApp {
       this.dom.homeStreakBadge.textContent = `🔥 ${streakCur}连胜 · 预充${prePct}%`;
     }
 
-    // 主按钮内嵌境界进度条（闯关之路每 120 关一个境界）
-    const realmPct = Math.round((jInfo.realmStep / jInfo.realmSize) * 100);
-    this.dom.homeRealmFill.style.width = `${Math.max(4, Math.min(100, realmPct))}%`;
-    this.dom.homeRealmText.textContent = `${jInfo.realm.badge}${jInfo.realm.short} ${jInfo.realmStep}/${jInfo.realmSize}`;
+    // 主按钮内嵌闯关之路本轮路线图（12 关一轮，第 12 关为关主）
+    renderJourneyPath(this.dom.homeJourneyPath, jInfo.blockMap);
+    this.dom.homeRealmText.textContent = `${jInfo.realm.badge}第 ${jInfo.blockMap.block + 1} 轮`;
+    this.dom.btnHomeContinue.setAttribute(
+      'aria-label',
+      `${this.dom.homePlayMain.textContent}，${this.dom.homePlaySub.textContent}，本轮已完成 ${jInfo.blockDone}/${jInfo.blockSize} 关`
+    );
 
     // 每日挑战动态日历
     const todayStr = getTodayKey();
@@ -774,20 +810,29 @@ class MobileApp {
           this.showToast(`🔒 ${m.name}：${reqText}（也可在设置中一键全开）`);
           return;
         }
-        this.audio.ensureContext();
-        this.enterGameView();
-        if (m.id === 'custom') {
-          this.openLevelsModal();
-          this.setLevelsTab('custom');
-        } else if (m.id === 'relay') {
-          this.engine.startRelay();
-        } else {
-          const resumeIdx = m.id === 'rush' || m.id === 'weekly' ? 0 : this.engine.getSavedLevelIdx(m.id);
-          this.engine.startLevel(m.id, resumeIdx);
-        }
+        this.launchModeById(m.id);
       });
       this.dom.homeModesGrid.appendChild(btn);
     });
+  }
+
+  /** 统一的「进入某玩法」入口（首页玩法卡 / 结算页解锁卡 / 返回导航共用） */
+  launchModeById(id) {
+    this.audio.ensureContext();
+    this.hideAllModals();
+    this.enterGameView();
+    if (id === 'custom') {
+      this.openLevelsModal();
+      this.setLevelsTab('custom');
+    } else if (id === 'relay') {
+      this.engine.startRelay();
+    } else if (id === 'tower') {
+      this.engine.startTowerRun({ resume: Boolean(this.engine.getTowerState().activeRun) });
+    } else if (id === 'daily' || id === 'rush' || id === 'weekly') {
+      this.engine.startLevel(id, 0);
+    } else {
+      this.engine.startLevel(id, this.engine.getSavedLevelIdx(id));
+    }
   }
 
   getAllModals() {
@@ -809,6 +854,81 @@ class MobileApp {
 
   isAnyModalOpen() {
     return this.getAllModals().some((m) => m && !m.classList.contains('hidden'));
+  }
+
+  _isOpen(el) {
+    return Boolean(el) && !el.classList.contains('hidden');
+  }
+
+  /**
+   * ⬅ 统一「返回」语义（Android 物理返回键 / 浏览器与 PWA 返回手势 / Esc 共用）：
+   * 关闭最上层弹窗 → 结算或失败弹窗直接回首页 → 局内回首页；在首页时返回 false 交给系统。
+   * @returns {boolean} 是否已消费本次返回
+   */
+  handleBackAction() {
+    const d = this.dom;
+    if (this.isAnyModalOpen()) {
+      // 隐私协议：返回键交给系统（再按一次退出），不视为同意；试炼塔三选一必须明确选择
+      if (this._isOpen(d.privacyModal)) return false;
+      if (this._isOpen(d.towerBlessingModal)) return true;
+      if (this._isOpen(d.mechanicIntroModal)) {
+        d.btnMechIntroOk.click();
+        return true;
+      }
+      if (this._isOpen(d.victoryModal) || this._isOpen(d.gameOverModal) || this._isOpen(d.relayModal)) {
+        this.hideAllModals();
+        d.btnBackHome.click();
+        return true;
+      }
+      this.hideAllModals();
+      this.syncPauseState();
+      return true;
+    }
+    if (!this._inHome) {
+      d.btnBackHome.click();
+      return true;
+    }
+    return false;
+  }
+
+  /** Android（Capacitor）物理返回键 + 网页/PWA 历史返回：逐层返回，首页再按一次才退出 */
+  _setupBackNavigation() {
+    const capApp = window.Capacitor?.Plugins?.App;
+    const isNative = Boolean(window.Capacitor?.isNativePlatform?.());
+    if (isNative && capApp && typeof capApp.addListener === 'function') {
+      capApp.addListener('backButton', () => {
+        if (this.handleBackAction()) {
+          this._lastBackPressAt = 0; // 被游戏内消费的返回不计入「连按两次退出」
+          return;
+        }
+        const now = Date.now();
+        if (now - (this._lastBackPressAt || 0) < 2000) {
+          capApp.exitApp?.();
+          return;
+        }
+        this._lastBackPressAt = now;
+        this.showToast('再按一次返回键退出游戏', 1800);
+      });
+      return;
+    }
+    if (isNative || !window.history || typeof window.history.pushState !== 'function') return;
+    try {
+      window.history.replaceState({ acRoot: true }, '');
+      window.history.pushState({ acGuard: true }, '');
+    } catch {
+      return;
+    }
+    window.addEventListener('popstate', () => {
+      if (this.handleBackAction()) {
+        // 已在应用内消费：补回守卫记录，下一次返回仍由游戏接管
+        try {
+          window.history.pushState({ acGuard: true }, '');
+        } catch {}
+      } else {
+        // 首页无可关闭内容：真正离开（回到上一个网页 / 退出 PWA）
+        window.history.back();
+      }
+    });
   }
 
   syncPauseState() {
@@ -1313,15 +1433,33 @@ class MobileApp {
                 : data.isAllCleared
                   ? '全图完美清空！'
                   : '蓝箭成功逃脱！';
-    const journeyLine =
-      data.journey && data.journey.bossBonus > 0
-        ? ` · 关主首通 +${data.journey.bossBonus}🎵`
-        : data.journey && data.journey.next && data.journey.advanced
-          ? data.journey.next.isBoss
-            ? ' · 下一关是关主战！'
-            : ` · 距关主 ${data.journey.next.stepsToBoss} 关`
-          : '';
+    // 关主距离已由下方路线图展示，副标题只保留关主首通奖励
+    const journeyLine = data.journey && data.journey.bossBonus > 0 ? ` · 关主首通 +${data.journey.bossBonus}🎵` : '';
     this.dom.victorySub.textContent = `乐句完美收束 ·《${data.songName}》${journeyLine}`;
+
+    // 🗺 闯关之路：本轮路线图（刚打过的节点播放点亮动画）
+    const jv = data.journey;
+    const showJourney = Boolean(jv && jv.blockMap && !data.isShareChallenge);
+    this.dom.victoryJourney.classList.toggle('hidden', !showJourney);
+    if (showJourney) {
+      renderJourneyPath(this.dom.victoryJourneyPath, jv.blockMap, { justDoneStep: jv.advanced ? jv.stepNum - 1 : null });
+      const roundDone = jv.blockMap.nodes.filter((n) => n.status === 'done').length;
+      this.dom.victoryJourneyText.textContent = jv.isBoss
+        ? `第 ${jv.blockMap.block + 1} 轮完成！下一轮从第 ${jv.next.num} 关开始`
+        : jv.next.isBoss
+          ? `第 ${jv.blockMap.block + 1} 轮 ${roundDone}/12 · 下一关就是 👑关主战`
+          : `第 ${jv.blockMap.block + 1} 轮 ${roundDone}/12 · 距关主 ${jv.next.stepsToBoss} 关`;
+    }
+
+    // 🔓 新玩法解锁仪式（一次只展示一个，最新解锁优先）
+    const unlockCard = jv && Array.isArray(jv.unlockCards) && jv.unlockCards.length ? jv.unlockCards[jv.unlockCards.length - 1] : null;
+    this._victoryUnlockId = unlockCard ? unlockCard.id : null;
+    this.dom.victoryUnlockCard.classList.toggle('hidden', !unlockCard);
+    if (unlockCard) {
+      this.dom.victoryUnlockIcon.textContent = unlockCard.icon;
+      this.dom.victoryUnlockTitle.textContent = `🔓 新玩法：${unlockCard.name}`;
+      this.dom.victoryUnlockPitch.textContent = unlockCard.pitch;
+    }
 
     this.dom.victoryStarReason.textContent = data.starHint || '❤️ 满血通关可得 ★★★';
     this.dom.statMoves.textContent = String(data.moves);
@@ -2439,6 +2577,9 @@ class MobileApp {
       this.dom.tomorrowPreviewModal.classList.add('hidden');
       this.syncPauseState();
     });
+    this.dom.victoryUnlockCard.addEventListener('click', () => {
+      if (this._victoryUnlockId) this.launchModeById(this._victoryUnlockId);
+    });
     this.dom.victoryNewSongBanner.addEventListener('click', () => {
       if (this._newlyUnlockedSong) {
         this._clearNewSongPreviewTimer();
@@ -2864,10 +3005,18 @@ class MobileApp {
 
       if (this.isAnyModalOpen()) {
         if (k === 'escape' && this.dom.privacyModal.classList.contains('hidden') && this.dom.towerBlessingModal.classList.contains('hidden')) {
-          this.hideAllModals();
+          if (this._isOpen(this.dom.mechanicIntroModal)) this.dom.btnMechIntroOk.click();
+          else this.hideAllModals();
+          this.syncPauseState();
         } else if (k === 'enter' && !this.dom.victoryModal.classList.contains('hidden')) {
           e.preventDefault();
           this.dom.btnVictoryNext.click();
+        } else if (k === 'enter' && this._isOpen(this.dom.mechanicIntroModal)) {
+          e.preventDefault();
+          this.dom.btnMechIntroOk.click();
+        } else if (k === 'enter' && this._isOpen(this.dom.relayModal) && !this.dom.btnRelayShare.classList.contains('hidden')) {
+          e.preventDefault();
+          this.dom.btnRelayShare.click();
         }
         return;
       }
@@ -2880,7 +3029,9 @@ class MobileApp {
       if (k === ' ') {
         e.preventDefault();
         this.engine.triggerChordBurst();
-      } else if (k === 'h') this.dom.btnHint.click();
+      } else if (k === 'e' && this.engine.state.echo) this.engine.replayEchoPhrase();
+      else if ((k === 'p' || k === 'enter') && this.engine.state.relay) this.engine.endRelayTurn();
+      else if (k === 'h') this.dom.btnHint.click();
       else if (k === 'v') this.engine.toggleSightlines();
       else if (k === 'f') this.engine.toggleReverseMode();
       else if (k === 'u') this.engine.undo();

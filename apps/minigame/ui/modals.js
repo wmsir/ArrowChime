@@ -34,7 +34,7 @@ import { SONG_UNLOCK_RULES, SONGS, TIMBRE_CATALOG } from '../core/melodies.js';
 import { SHAPES } from '../core/shapes.js';
 import { SAFE_CHALLENGE_TAGS } from '../core/share-codec.js';
 import { TOWER_REROLL_COST } from '../core/tower.js';
-import { getUtc8CountdownText } from './home.js';
+import { drawJourneyPathCanvas, getUtc8CountdownText } from './home.js';
 
 /** 深色画纸夜间弹窗配色 / 暖瓷浅色弹窗配色 */
 export function getModalPalette(theme) {
@@ -180,7 +180,7 @@ export function renderModalOverlay(app, ctx, W, H, snap, theme) {
 
 /** 1. 胜利结算弹窗（0.6s 逐星弹入 + 1行临门一脚进度条 + 回敬战书 + 6选1安全战书签 + 日战报） */
 function renderVictoryModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
-  const { rrect, fitCanvasText } = app.gfx;
+  const { rrect, fitCanvasText, cleanCanvasText } = app.gfx;
   const d = app.modal.data || {};
   const compact = mh < 395;
 
@@ -279,7 +279,39 @@ function renderVictoryModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
   const teaser = d.nextGoalTeaser || app.engine.getNextGoalTeaser();
   const teaserY = hintY + (compact ? 14 : 16);
   const teaserH = compact ? 30 : 34;
-  if (firstNewSong) {
+  // 槽位优先级：🔓 新玩法解锁 > 🎉 新曲 > 可领取的目标 > 🗺 本轮路线图 > 其余目标进度
+  const jv = d.journey && !d.isShareChallenge ? d.journey : null;
+  const unlockCard = jv && Array.isArray(jv.unlockCards) && jv.unlockCards.length ? jv.unlockCards[jv.unlockCards.length - 1] : null;
+  const teaserReady = Boolean(
+    teaser && teaser.ratio >= 1 && ['daily_quest', 'daily_quest_bonus', 'newcomer_goal'].includes(teaser.kind)
+  );
+  const showJourneyStrip = Boolean(jv && jv.blockMap && !unlockCard && !firstNewSong && !teaserReady);
+  if (unlockCard) {
+    ctx.fillStyle = pal.okBg;
+    rrect(ctx, mx + 18, teaserY, mw - 36, teaserH, 10);
+    ctx.fill();
+    ctx.strokeStyle = '#10B981';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    const goW = 58;
+    ctx.fillStyle = '#059669';
+    rrect(ctx, mx + mw - 18 - goW - 6, teaserY + (teaserH - 22) * 0.5, goW, 22, 11);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('去试试', mx + mw - 18 - goW * 0.5 - 6, teaserY + teaserH * 0.5);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = pal.okFg;
+    ctx.font = 'bold 11px sans-serif';
+    ctx.fillText(
+      fitCanvasText(ctx, `${cleanCanvasText(unlockCard.icon)} 新玩法开放：${unlockCard.name}`, mw - 36 - goW - 26),
+      mx + 28,
+      teaserY + teaserH * 0.5
+    );
+    ctx.textAlign = 'center';
+    app._addBtn(mx + 18, teaserY, mw - 36, teaserH, () => app._launchModeById(unlockCard.id));
+  } else if (firstNewSong) {
     ctx.fillStyle = pal.warnBg;
     rrect(ctx, mx + 18, teaserY, mw - 36, teaserH, 10);
     ctx.fill();
@@ -299,8 +331,26 @@ function renderVictoryModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
       app.audio.playSongPreview(firstNewSong, { full: true });
       app._showToast(`🎧 正在试听新解锁曲目《${firstNewSong.name}》`, 2200);
     });
+  } else if (showJourneyStrip) {
+    ctx.fillStyle = pal.surface;
+    rrect(ctx, mx + 18, teaserY, mw - 36, teaserH, 10);
+    ctx.fill();
+    const roundDone = jv.blockMap.nodes.filter((n) => n.status === 'done').length;
+    const jText = jv.isBoss
+      ? `🗺 第${jv.blockMap.block + 1}轮完成！下一轮从第${jv.next.num}关开始`
+      : jv.next.isBoss
+        ? `🗺 第${jv.blockMap.block + 1}轮 ${roundDone}/12 · 下一关就是👑关主战`
+        : `🗺 第${jv.blockMap.block + 1}轮 ${roundDone}/12 · 距关主 ${jv.next.stepsToBoss} 关`;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = pal.subText;
+    ctx.font = 'bold 11px sans-serif';
+    ctx.fillText(fitCanvasText(ctx, jText, mw - 56), W * 0.5, teaserY + (compact ? 9 : 11));
+    const pw = Math.min(mw - 64, 230);
+    drawJourneyPathCanvas(ctx, jv.blockMap.nodes, W * 0.5 - pw * 0.5, teaserY + teaserH - (compact ? 8 : 9), pw, {
+      justDoneStep: jv.advanced ? jv.stepNum - 1 : null,
+    });
   } else if (teaser) {
-    const ready = teaser.ratio >= 1 && ['daily_quest', 'daily_quest_bonus', 'newcomer_goal'].includes(teaser.kind);
+    const ready = teaserReady;
     ctx.fillStyle = ready ? pal.warnBg : pal.surface;
     rrect(ctx, mx + 18, teaserY, mw - 36, teaserH, 10);
     ctx.fill();

@@ -29,10 +29,12 @@ import {
   REALMS,
 } from './levels.js';
 import {
+  getJourneyBlockMap,
   getJourneyBlockProgress,
   getJourneyStep,
   getJourneyStepForLevel,
   getNextJourneyUnlock,
+  JOURNEY_UNLOCK_INFO,
   JOURNEY_UNLOCKS,
 } from './journey.js';
 import { MelodyDirector, midiToHz, SONG_UNLOCK_RULES, SONGS, TIMBRE_CATALOG } from './melodies.js';
@@ -98,7 +100,7 @@ export const ARROW_SKIN_CATALOG = [
 ];
 export const ZOOM_STEPS = [1, 1.35, 1.75];
 export const CAMPAIGN_MODES = ['classic', 'clear_all', 'twist', 'concert', 'echo'];
-export { JOURNEY_UNLOCKS };
+export { JOURNEY_UNLOCK_INFO, JOURNEY_UNLOCKS };
 
 /** 👥 群接龙破阵：每棒最多放飞 4 支；同一设备同一条龙最多接 3 棒（且需有他人接过之后才可再接） */
 export const RELAY_MOVES_PER_TURN = 4;
@@ -166,6 +168,13 @@ export const MECHANIC_INTRO_CARDS = {
     title: '新机关 · 音高音阶箭',
     summary: '标有数字 1 / 2 / 3 的青色音高箭按顺序放飞可奏出华彩音阶，首通额外获赠 +5 音符币并快速充能！',
     tip: '乱序放飞不会扣心，按 1→2→3 顺序放飞即可领取连奏奖励。',
+  },
+  boss: {
+    id: 'boss',
+    icon: '👑',
+    title: '关主战 · 每 12 关一位关主',
+    summary: '关主的箭阵更密、通道更绕：先找出真正挡住蓝箭的那几支，再动手，别急着清边角。首次击败关主额外 +20 音符币！',
+    tip: '卡住时善用「提示」与「撤回」；同一关连败 2 次会自动开启连败护航。',
   },
   echo: {
     id: 'echo',
@@ -1968,6 +1977,7 @@ export class ArrowChimeEngine {
       realmSize,
       isFresh: idx === 0 && this.getClearedCampaignCount() === 0,
       isCompleted: Boolean(this.save.completed[this._journeyStepKey(step)]),
+      blockMap: getJourneyBlockMap(step.stepIdx, this.getJourneyCleared()),
     };
   }
 
@@ -2439,6 +2449,12 @@ export class ArrowChimeEngine {
   _detectFirstEncounterMechanic(arrows) {
     if (!Array.isArray(this.save.seenMechanics)) this.save.seenMechanics = [];
     const seen = new Set(this.save.seenMechanics);
+    // 👑 第一次走到关主战：先介绍关主（同一局最多一张说明卡）
+    if (!seen.has('boss') && this.journeyStepIdx != null && getJourneyStep(this.journeyStepIdx).isBoss && !this.state?.isShareChallenge) {
+      this.save.seenMechanics.push('boss');
+      this.persistSave();
+      return MECHANIC_INTRO_CARDS.boss;
+    }
     const checks = [
       ['keys', (a) => a.kind === 'key' || a.kind === 'lock'],
       ['ice', (a) => a.kind === 'ice'],
@@ -2501,6 +2517,7 @@ export class ArrowChimeEngine {
     }
     echo.autoDemoPending = false;
     echo.demoActive = true;
+    echo.demoManual = Boolean(options.manual);
     echo.demoToken = (echo.demoToken || 0) + 1;
     const token = echo.demoToken;
     const total = echo.total;
@@ -2531,6 +2548,7 @@ export class ArrowChimeEngine {
       const cur = this.state.echo;
       if (!cur || cur.demoToken !== token) return;
       cur.demoActive = false;
+      cur.demoManual = false;
       this.emitHud();
       if (this.state.status === 'playing') {
         this.ui.onToast?.(
@@ -3029,6 +3047,26 @@ export class ArrowChimeEngine {
 
   setPaused(paused) {
     this.paused = Boolean(paused);
+    // 🎧 示范进行中被暂停（切后台 / 弹窗）：作废这次示范，恢复后免费重放，避免玩家错过旋律
+    const echo = this.state?.echo;
+    if (this.paused && echo && echo.demoActive) {
+      echo.demoActive = false;
+      echo.demoToken = (echo.demoToken || 0) + 1;
+      if (echo.demoManual) echo.replaysLeft++;
+      echo.demoManual = false;
+      echo.autoDemoPending = true;
+      echo.demoWait = 0;
+      this.emitHud();
+    }
+  }
+
+  /** 输入被忽略时的轻提示（节流，避免「点了没反应」的困惑） */
+  _ignoredInputFeedback(text, key = 'default') {
+    const now = Date.now();
+    if (!this._ignoredFeedbackAt) this._ignoredFeedbackAt = {};
+    if (now - (this._ignoredFeedbackAt[key] || 0) < 1600) return;
+    this._ignoredFeedbackAt[key] = now;
+    this.ui.onToast?.(text, 1500);
   }
 
   _pushUndoSnapshot() {
@@ -3071,8 +3109,25 @@ export class ArrowChimeEngine {
   }
 
   /** 点击棋盘局部坐标 (localX, localY) */
+  /** 非对局状态下点棋盘的反馈（接龙等待 / 只读回放），其余状态保持静默 */
+  _nonPlayingTapFeedback() {
+    const st = this.state.status;
+    if (st === 'relay_wait') {
+      this._ignoredInputFeedback('👥 本棒已交出：点「分享」把接龙发到群里，等群友接力', 'relay');
+    } else if (st === 'relay_view') {
+      const r = this.state.relay;
+      this._ignoredInputFeedback(
+        r && r.status === 'active' ? '👥 这一棒还轮不到你：等群友接过后再打开最新链接' : '👥 这条龙已结束，可在首页发起一条新接龙',
+        'relay'
+      );
+    }
+  }
+
   tapAtLocal(localX, localY) {
-    if (this.state.status !== 'playing') return;
+    if (this.state.status !== 'playing') {
+      this._nonPlayingTapFeedback();
+      return;
+    }
     const hit = this.renderer.hitTestLocal(localX, localY, this.state.arrows);
     if (hit) this.handleArrowTap(hit);
   }
@@ -3192,10 +3247,19 @@ export class ArrowChimeEngine {
   }
 
   handleArrowTap(arrow) {
-    if (!arrow || this.state.status !== 'playing' || arrow.state !== 'idle') return;
+    if (!arrow) return;
+    if (this.state.status !== 'playing') {
+      this._nonPlayingTapFeedback();
+      return;
+    }
+    if (arrow.state !== 'idle') return;
     const echo = this.state.echo;
     if (echo && !this.state.bonusClearing) {
-      if (echo.demoActive) return; // 示范中只听不动
+      if (echo.demoActive) {
+        // 示范中只听不动
+        this._ignoredInputFeedback('🎧 正在示范，先听完这一句～', 'echo_demo');
+        return;
+      }
       if (arrow.kind === 'pitch' && arrow.pitchOrder !== this.state.nextPitchOrder && this.state.toolMode !== 'reverse') {
         this.state.hintArrowId = null;
         this._onEchoWrongNote(arrow);
@@ -3608,6 +3672,9 @@ export class ArrowChimeEngine {
       this.handleVictory('all_cleared');
     } else if (s.relay && s.relay.role === 'active' && s.relay.turnMoves >= RELAY_MOVES_PER_TURN && this.state.status === 'playing') {
       this._finishRelayTurn('turn_end');
+    } else if (s.relay && s.relay.role === 'active' && RELAY_MOVES_PER_TURN - s.relay.turnMoves === 1) {
+      this.ui.onToast?.('👥 本棒还剩最后 1 支，放飞后自动交棒', 1600);
+      this.haptic.light?.();
     }
   }
 
@@ -4491,6 +4558,10 @@ export class ArrowChimeEngine {
       cleared: this.getJourneyCleared(),
       bossBonus,
       newlyUnlocked: journeyAdvance ? journeyAdvance.newlyUnlocked : [],
+      unlockCards: (journeyAdvance ? journeyAdvance.newlyUnlocked : [])
+        .map((id) => (JOURNEY_UNLOCK_INFO[id] ? { id, ...JOURNEY_UNLOCK_INFO[id] } : null))
+        .filter(Boolean),
+      blockMap: getJourneyBlockMap(step.stepIdx, this.getJourneyCleared()),
       next: { num: next.num, label: next.label, icon: next.icon, isBoss: next.isBoss, stepsToBoss: next.stepsToBoss },
     };
   }

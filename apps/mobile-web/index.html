@@ -41,9 +41,10 @@
         <span class="home-streak-badge hidden" id="homeStreakBadge">🔥 3连胜 · 预充25%</span>
         <span class="hp-main" id="homePlayMain">▶ 开始第 1 关</span>
         <span class="hp-sub" id="homePlaySub">解救蓝箭 · 入门 ★</span>
-        <span class="home-realm-bar">
-          <span class="home-realm-track"><i id="homeRealmFill"></i></span>
-          <em id="homeRealmText">初弦 1/100</em>
+        <!-- 🗺 闯关之路：本轮 12 关路线图（插曲 / 关主 / 当前关高亮） -->
+        <span class="home-journey-row">
+          <span class="journey-path" id="homeJourneyPath" aria-hidden="true"></span>
+          <em id="homeRealmText">第 1 轮</em>
         </span>
       </button>
 
@@ -188,10 +189,10 @@
           <button class="chord-burst-btn hidden" id="btnChordBurst" title="共鸣已满！一键和弦扫飞自由箭头 [Space]">
             ✨ 共鸣齐飞
           </button>
-          <button class="chord-burst-btn echo-replay-btn hidden" id="btnEchoReplay" type="button" title="再听一遍示范旋律 [R]">
+          <button class="chord-burst-btn echo-replay-btn hidden" id="btnEchoReplay" type="button" title="再听一遍示范旋律 [E]">
             🎧 重听
           </button>
-          <button class="chord-burst-btn relay-pass-btn hidden" id="btnRelayPass" type="button" title="结束本棒，把链接发到群里让群友接力">
+          <button class="chord-burst-btn relay-pass-btn hidden" id="btnRelayPass" type="button" title="结束本棒，把链接发到群里让群友接力 [P]">
             👥 交棒
           </button>
         </div>
@@ -205,7 +206,7 @@
           <div class="tower-hud-bar hidden" id="towerBlessingsBar"></div>
           <button class="recenter-btn hidden" id="btnRecenter" title="重置缩放并居中棋盘 [C]">⌖ 居中</button>
           <div class="sub-banner hidden" id="subBanner"></div>
-          <div class="toast-msg hidden" id="toastMsg"></div>
+          <div class="toast-msg hidden" id="toastMsg" role="status" aria-live="polite"></div>
         </div>
 
         <!-- 底部手游触控道具栏（Flex 自适应居中，新手 2 键绝不偏左） -->
@@ -378,6 +379,10 @@
       <div class="star-reason" id="victoryStarReason">❤️ 满血 + 🎯 最优步数</div>
       <h2 class="modal-title" id="victoryTitle">蓝箭成功逃脱！</h2>
       <p class="modal-sub" id="victorySub">干得漂亮，余音袅袅！</p>
+      <div class="victory-journey hidden" id="victoryJourney">
+        <span class="journey-path journey-path-light" id="victoryJourneyPath" aria-hidden="true"></span>
+        <span class="victory-journey-text" id="victoryJourneyText">第 1 轮 · 距关主 11 关</span>
+      </div>
       <div class="stat-grid">
         <div class="stat-cell">
           <span class="stat-val" id="statMoves">5</span>
@@ -399,6 +404,15 @@
       <!-- 新曲解锁高光试听横幅（第 3 关 9★ 解锁首首新曲等即时欢呼！） -->
       <button class="new-song-unlock-banner hidden" id="victoryNewSongBanner" type="button">
         🎉 解锁新唱片《致爱丽丝》· 点击立即试听完整主题 🎧
+      </button>
+      <!-- 🔓 新玩法解锁仪式：主线推进到阈值时出现，可一键去体验 -->
+      <button class="unlock-card hidden" id="victoryUnlockCard" type="button">
+        <span class="unlock-card-icon" id="victoryUnlockIcon">🎧</span>
+        <span class="unlock-card-body">
+          <strong id="victoryUnlockTitle">🔓 新玩法开放：听音复刻</strong>
+          <em id="victoryUnlockPitch">听一句名曲，按顺序把它奏回来</em>
+        </span>
+        <span class="unlock-card-go">去试试 →</span>
       </button>
       <!-- 临门一脚元进度条 -->
       <div class="goal-teaser-bar hidden" id="victoryGoalTeaser" role="button" tabindex="0">

@@ -44,9 +44,11 @@ import {
   verifyPuzzle,
 } from '../packages/core/solver.js';
 import {
+  getJourneyBlockMap,
   getJourneyBlockProgress,
   getJourneyStep,
   getJourneyStepForLevel,
+  JOURNEY_UNLOCK_INFO,
   JOURNEY_UNLOCKS,
 } from '../packages/core/journey.js';
 import { MelodyDirector, SONGS } from '../packages/core/melodies.js';
@@ -2108,6 +2110,119 @@ for (const [W, H, mb, sb] of [
     for (const e of [A, B, C, capE]) e._clearTimers();
   }
   console.log('[T20] Journey mainline + boss/unlock pacing, Echo melody mode, Group relay & persistent fail streaks verified');
+}
+
+// [T21] v1.0.10 交互完善：闯关路线图 / 解锁仪式 / 关主说明卡 / 示范防切后台 / 忽略输入反馈 / 接龙末步预警
+{
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const mk = (ui = {}, audio = undefined) => {
+    const ref = { v: null };
+    return new ArrowChimeEngine({
+      storage: { load: () => ref.v, save: (d) => { ref.v = JSON.parse(JSON.stringify(d)); } },
+      ui,
+      audio,
+    });
+  };
+  const solve = (e) => {
+    let t = 0;
+    let g = 0;
+    while (e.state.status === 'playing' && g++ < 500) {
+      if (e.state.echo && e.state.echo.demoActive) {
+        e.state.echo.demoActive = false;
+        e.state.echo.demoToken++;
+      }
+      const h = e._bestHint(e.getActiveArrows());
+      if (!h) break;
+      e.handleArrowTap(h);
+      for (let k = 0; k < 30; k++) e.step(0.05, (t += 0.05));
+    }
+  };
+
+  // [T21a] 路线图：done / current / locked + 插曲与关主位置
+  const bm = getJourneyBlockMap(15, 15);
+  assert(bm.block === 1 && bm.nodes.length === 12, 'T21a: Block map must cover the 12 steps of the current round');
+  assert(bm.nodes[2].status === 'done' && bm.nodes[3].status === 'current' && bm.nodes[4].status === 'locked', 'T21a: Node statuses must follow cleared steps');
+  assert(bm.nodes[4].kind === 'interlude' && bm.nodes[9].interlude === 'echo' && bm.nodes[11].isBoss, 'T21a: Interlude and boss nodes must sit at slots 5/10/12');
+  assert(Object.keys(JOURNEY_UNLOCK_INFO).every((id) => JOURNEY_UNLOCKS[id] && JOURNEY_UNLOCK_INFO[id].pitch), 'T21a: Every unlockable mode needs a ceremony card');
+
+  // [T21b] 解锁仪式：跨过阈值的那一关结算携带 unlockCards + 路线图
+  {
+    let vData = null;
+    const e = mk({ onVictory: (d) => { vData = d; } });
+    e.save.journey.cleared = JOURNEY_UNLOCKS.clear_all - 1;
+    e.startLevel('journey', e.getJourneyCleared(), { suppressMechanicIntro: true });
+    solve(e);
+    await sleep(520);
+    assert(vData && vData.journey && vData.journey.blockMap, 'T21b: Victory payload must carry the journey block map');
+    assert(vData.journey.unlockCards.length === 1 && vData.journey.unlockCards[0].id === 'clear_all', 'T21b: Crossing an unlock threshold must emit its ceremony card');
+    assert(e.getJourneyContinueInfo().blockMap.nodes[JOURNEY_UNLOCKS.clear_all].status === 'current', 'T21b: Continue info must expose the refreshed block map');
+    e._clearTimers();
+  }
+
+  // [T21c] 第一次关主战弹关主说明卡，之后不再弹
+  {
+    const cards = [];
+    const e = mk({ onMechanicIntro: (c) => cards.push(c.id) });
+    e.save.journey.cleared = 11;
+    e.startLevel('journey', 11);
+    assert(cards[0] === 'boss' && e.state.pendingMechanicIntro, 'T21c: First boss must queue the boss intro card');
+    e.acknowledgeMechanicIntro();
+    e.startLevel('journey', 11);
+    assert(cards.length === 1, 'T21c: Boss intro card must only show once');
+    e._clearTimers();
+  }
+
+  // [T21d] 示范中暂停（切后台/弹窗）作废示范、退还手动重听并在恢复后免费重放
+  {
+    const notes = [];
+    const e = mk({}, { playEchoNote: (hz) => notes.push(hz) });
+    e.save.settings.unlockAllModes = true;
+    e.startLevel('echo', 0, { suppressMechanicIntro: true });
+    let t = 0;
+    for (let i = 0; i < 20; i++) e.step(0.05, (t += 0.05));
+    assert(e.state.echo.demoActive, 'T21d: Auto demo must start');
+    e.setPaused(true);
+    assert(!e.state.echo.demoActive && e.state.echo.autoDemoPending, 'T21d: Pausing mid-demo must cancel and re-queue the demo');
+    await sleep(320 + e.state.echo.total * e.state.echo.demoStepMs);
+    assert(notes.length <= 1, `T21d: Cancelled demo must stop playing notes (played ${notes.length})`);
+    e.setPaused(false);
+    for (let i = 0; i < 20; i++) e.step(0.05, (t += 0.05));
+    assert(e.state.echo.demoActive && e.state.echo.replaysLeft === 2, 'T21d: Resumed demo must replay for free');
+    e.state.echo.demoActive = false;
+    e.state.echo.demoToken++;
+    assert(e.replayEchoPhrase() && e.state.echo.replaysLeft === 1, 'T21d: Manual replay must cost one');
+    e.setPaused(true);
+    assert(e.state.echo.replaysLeft === 2, 'T21d: Interrupted manual replay must be refunded');
+    // 示范中点箭头：有反馈、不扣心、不放飞
+    const toasts = [];
+    e.ui.onToast = (txt) => toasts.push(txt);
+    e.setPaused(false);
+    for (let i = 0; i < 20; i++) e.step(0.05, (t += 0.05));
+    const lv = e.state.lives;
+    const any = e.getActiveArrows()[0];
+    e.handleArrowTap(any);
+    assert(toasts.some((x) => x.includes('正在示范')) && e.state.lives === lv && any.state === 'idle', 'T21d: Taps during demo must give feedback without side effects');
+    e._clearTimers();
+  }
+
+  // [T21e] 接龙：末步预警 + 交棒后点棋盘有引导
+  {
+    const toasts = [];
+    const e = mk({ onToast: (txt) => toasts.push(txt) });
+    e.save.journey.cleared = 30;
+    e.startRelay({ seed: 4242 });
+    let t = 0;
+    for (let i = 0; i < RELAY_MOVES_PER_TURN; i++) {
+      e.handleArrowTap(e._bestHint(e.getActiveArrows()));
+      for (let k = 0; k < 30; k++) e.step(0.05, (t += 0.05));
+    }
+    assert(toasts.some((x) => x.includes('最后 1 支')), 'T21e: Relay must warn before the last move of a turn');
+    assert(e.state.status === 'relay_wait', 'T21e: Turn must end after the last move');
+    e.handleArrowTap(e.getActiveArrows()[0]);
+    assert(toasts.some((x) => x.includes('本棒已交出')), 'T21e: Tapping after hand-off must explain what to do next');
+    e._clearTimers();
+  }
+  console.log('[T21] Journey path map, unlock ceremony, boss intro, demo pause-safety & ignored-input feedback verified');
 }
 
 const sourceListingJson = JSON.parse(

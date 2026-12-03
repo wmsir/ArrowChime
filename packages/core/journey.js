@@ -58,6 +58,20 @@ export const JOURNEY_UNLOCK_LABELS = {
   custom: '自定义工坊',
 };
 
+/** 新玩法解锁仪式卡片文案：图标 + 名称 + 一句话卖点（结算页「🔓 新玩法开放 · 去试试」） */
+export const JOURNEY_UNLOCK_INFO = {
+  clear_all: { icon: '✨', name: '全图清空', pitch: '把整盘箭头一支不剩全部放飞' },
+  daily: { icon: '📅', name: '每日挑战', pitch: '每天一道全球同题，连签拿奖励' },
+  echo: { icon: '🎧', name: '听音复刻', pitch: '听一句名曲，按顺序把它奏回来' },
+  relay: { icon: '👥', name: '群接龙破阵', pitch: '每人 4 支箭，和群友接力救蓝箭' },
+  twist: { icon: '🧩', name: '机关奇遇', pitch: '钥匙、冰封、炸弹等六大机关轮番登场' },
+  weekly: { icon: '🗓', name: '每周试炼', pitch: '一周一题的高难同题挑战' },
+  concert: { icon: '🎼', name: '音律乐章', pitch: '踩着真节拍放飞，冲击 SSS 评级' },
+  rush: { icon: '⚡', name: '限时冲刺', pitch: '60 秒连闯，越快越高分' },
+  tower: { icon: '🗼', name: '清音试炼塔', pitch: '每周爬塔，三选一音律祝福' },
+  custom: { icon: '🛠', name: '自定义工坊', pitch: '自选剪影、难度与机关，出题考好友' },
+};
+
 function toStepIdx(stepIdx) {
   const n = Math.floor(Number(stepIdx));
   return Number.isFinite(n) && n > 0 ? n : 0;
@@ -123,6 +137,33 @@ export function getJourneyStep(stepIdx) {
     label: isBoss ? '关主战' : '解救蓝箭',
     icon: isBoss ? '👑' : '🏹',
   };
+}
+
+/**
+ * 本轮 12 关路线图：用于首页主按钮与结算页的路线可视化。
+ * @param {number} stepIdx 关注的那一步（决定显示哪一轮）
+ * @param {number} cleared 已完成步数（决定 done/current/locked）
+ * @returns {{block:number, nodes:Array<{stepIdx:number,num:number,kind:string,icon:string,isBoss:boolean,interlude:string|null,status:'done'|'current'|'locked'}>}}
+ */
+export function getJourneyBlockMap(stepIdx, cleared) {
+  const idx = toStepIdx(stepIdx);
+  const done = toStepIdx(cleared);
+  const block = Math.floor(idx / JOURNEY_BLOCK_SIZE);
+  const start = block * JOURNEY_BLOCK_SIZE;
+  const nodes = [];
+  for (let i = 0; i < JOURNEY_BLOCK_SIZE; i++) {
+    const st = getJourneyStep(start + i);
+    nodes.push({
+      stepIdx: st.stepIdx,
+      num: st.num,
+      kind: st.kind,
+      icon: st.icon,
+      isBoss: st.isBoss,
+      interlude: st.interlude,
+      status: st.stepIdx < done ? 'done' : st.stepIdx === done ? 'current' : 'locked',
+    });
+  }
+  return { block, nodes };
 }
 
 /**
