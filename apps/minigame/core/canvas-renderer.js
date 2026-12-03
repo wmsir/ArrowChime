@@ -1191,9 +1191,9 @@ export class BoardRenderer {
 
     if (arrow.flashTimer > 0) {
       color = arrow.flashColor || theme.blockedFlash;
-      glowColor = 'rgba(239, 68, 68, 0.48)';
-      glowBlur = 10;
-      widthMul = 1.26;
+      glowColor = arrow.flashGlow || 'rgba(239, 68, 68, 0.48)';
+      glowBlur = arrow.flashGlow ? 16 : 10;
+      widthMul = arrow.flashGlow ? 1.34 : 1.26;
     } else if (isHint) {
       color = arrow.kind === 'blue' ? theme.blue : theme.hintGlow;
       glowColor = 'rgba(16, 185, 129, 0.58)';
@@ -1541,7 +1541,7 @@ export class BoardRenderer {
       ctx.fillText(label, bx, by + (this.colorblindMode && isBomb ? 2 : 0.5));
     } else if (isPitch) {
       ctx.font = `bold ${Math.round(r * 1.22)}px sans-serif`;
-      ctx.fillText(String(arrow.pitchOrder || 1), bx, by + 0.5);
+      ctx.fillText(arrow.pitchLabel ? String(arrow.pitchLabel) : String(arrow.pitchOrder || 1), bx, by + 0.5);
     } else if (isChime) {
       ctx.font = `bold ${Math.round(r * 1.32)}px sans-serif`;
       ctx.fillText('♪', bx, by + 0.5);

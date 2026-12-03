@@ -21,7 +21,40 @@ export const VALID_SHARE_MODES = [
   'rush',
   'custom',
   'tower',
+  'echo',
+  'relay',
 ];
+
+/** 👥 群接龙：落子历史最大长度（与 engine RELAY_MAX_MOVES 对齐） */
+export const RELAY_MAX_SHARE_MOVES = 300;
+
+/** 接龙落子历史：箭头 id 以 base36 编码，'.' 分隔（纯 [0-9a-z.]，天然免 XSS） */
+export function encodeRelayMoves(ids) {
+  if (!Array.isArray(ids)) return '';
+  return ids
+    .filter((id) => Number.isInteger(id) && id >= 0 && id < 46656)
+    .slice(0, RELAY_MAX_SHARE_MOVES)
+    .map((id) => id.toString(36))
+    .join('.');
+}
+
+export function decodeRelayMoves(str) {
+  if (typeof str !== 'string' || !str) return [];
+  if (!/^[0-9a-z.]{1,1200}$/.test(str)) return [];
+  const out = [];
+  for (const seg of str.split('.')) {
+    if (!seg || seg.length > 3) continue;
+    const n = parseInt(seg, 36);
+    if (Number.isInteger(n) && n >= 0) out.push(n);
+    if (out.length >= RELAY_MAX_SHARE_MOVES) break;
+  }
+  return out;
+}
+
+function sanitizeRelayId(raw) {
+  const s = String(raw == null ? '' : raw).trim().toLowerCase();
+  return /^[a-z0-9]{6,12}$/.test(s) ? s : null;
+}
 
 const VALID_TWIST_PRESETS = ['none', 'basic', 'all', 'chime'];
 
@@ -190,6 +223,25 @@ export function encodeShareQuery(opts = {}) {
     const twist = VALID_TWIST_PRESETS.includes(twistRaw) ? twistRaw : 'none';
     const seed = clampInt(spec.customSeed ?? spec.seed ?? 2026, 1, 999999) ?? 2026;
     pairs.push(['shape', shape], ['diff', String(diff)], ['obj', obj], ['twist', twist], ['seed', String(seed)]);
+  } else if (mode === 'relay') {
+    const spec = opts.spec || opts.customSpec || {};
+    const shape = SHAPES[spec.shapeId || spec.shape] ? spec.shapeId || spec.shape : 'note';
+    const diff = parseStrictFloat(spec.difficulty ?? spec.diff ?? 3.0, 1.0, 10.0, 1) ?? 3.0;
+    const seed = clampInt(spec.customSeed ?? spec.seed ?? 2026, 1, 999999) ?? 2026;
+    const rid = sanitizeRelayId(opts.rid) || 'relay000';
+    const rlv = clampInt(opts.rlv ?? 3, 1, 3) ?? 3;
+    const rpc = clampInt(opts.rpc ?? 0, 0, 99) ?? 0;
+    const rst = opts.rst === 'd' || opts.rst === 'f' ? opts.rst : 'a';
+    pairs.push(
+      ['shape', shape],
+      ['diff', String(diff)],
+      ['seed', String(seed)],
+      ['rid', rid],
+      ['rmv', encodeRelayMoves(opts.rmv)],
+      ['rlv', String(rlv)],
+      ['rpc', String(rpc)],
+      ['rst', rst]
+    );
   } else if (mode === 'daily') {
     const dateKey = isValidDateKey(opts.date) ? opts.date : getTodayKey();
     pairs.push(['date', dateKey]);
@@ -248,6 +300,7 @@ export function parseShareQuery(input, options = {}) {
     rawMode === 'daily' ||
     rawMode === 'weekly' ||
     rawMode === 'custom' ||
+    rawMode === 'relay' ||
     rawMode === 'tower' ||
     rawMode === 'rush' ||
     raw.level !== undefined;
@@ -268,6 +321,7 @@ export function parseShareQuery(input, options = {}) {
   let dateKey = null;
   let parsedWeekKey = null;
   let customSpec = null;
+  let relay = null;
   let isPastPeriod = false;
 
   if (rawMode === 'custom') {
@@ -277,6 +331,21 @@ export function parseShareQuery(input, options = {}) {
     const twistPreset = VALID_TWIST_PRESETS.includes(raw.twist) ? raw.twist : 'none';
     const seed = clampInt(raw.seed ?? 2026, 1, 999999) ?? 2026;
     customSpec = { shapeId, difficulty, objective, twistPreset, seed };
+    levelNum = seed;
+  } else if (rawMode === 'relay') {
+    const rid = sanitizeRelayId(raw.rid);
+    if (!rid) return { valid: false, reason: 'invalid_relay', launchKey: '' };
+    const shapeId = SHAPES[raw.shape] ? raw.shape : 'note';
+    const difficulty = parseStrictFloat(raw.diff ?? 3.0, 1.0, 10.0, 1) ?? 3.0;
+    const seed = clampInt(raw.seed ?? 2026, 1, 999999) ?? 2026;
+    customSpec = { shapeId, difficulty, objective: 'free_blue', twistPreset: 'none', seed };
+    relay = {
+      chainId: rid,
+      moves: decodeRelayMoves(raw.rmv),
+      lives: clampInt(raw.rlv ?? 3, 1, 3) ?? 3,
+      turns: clampInt(raw.rpc ?? 0, 0, 99) ?? 0,
+      status: raw.rst === 'd' ? 'done' : raw.rst === 'f' ? 'failed' : 'active',
+    };
     levelNum = seed;
   } else if (rawMode === 'daily') {
     dateKey = isValidDateKey(raw.date) ? raw.date : todayKey;
@@ -314,7 +383,17 @@ export function parseShareQuery(input, options = {}) {
         }
       : null;
 
-  const canonical = encodeShareQuery({
+  const canonical = relay
+    ? encodeShareQuery({
+        mode: 'relay',
+        spec: customSpec,
+        rid: relay.chainId,
+        rmv: relay.moves,
+        rlv: relay.lives,
+        rpc: relay.turns,
+        rst: relay.status === 'done' ? 'd' : relay.status === 'failed' ? 'f' : 'a',
+      })
+    : encodeShareQuery({
     mode: rawMode,
     level: levelNum,
     floor,
@@ -339,6 +418,7 @@ export function parseShareQuery(input, options = {}) {
     dateKey,
     weekKey: parsedWeekKey,
     customSpec,
+    relay,
     isPastPeriod,
     isHelpRequest,
     isChallenge: Boolean(fm != null || isHelpRequest || isPastPeriod),
@@ -367,6 +447,12 @@ export function formatShareLevelLabel(data = {}) {
   if (mode === 'concert') {
     return stripVariationSelectors(`第 ${spec.num || 1} 乐章 · ${spec.name || '音律乐章'}`);
   }
+  if (mode === 'echo') {
+    return stripVariationSelectors(`听音复刻 · 第 ${spec.num || 1} 句${spec.echoSongName ? `《${spec.echoSongName}》` : ''}`);
+  }
+  if (mode === 'relay') {
+    return stripVariationSelectors('群接龙破阵');
+  }
   if (mode === 'rush') {
     return stripVariationSelectors(`限时冲刺 · 连闯 ${data.rushStage ?? spec.num ?? 1} 波`);
   }
@@ -382,6 +468,22 @@ export function formatShareTitle(data = {}) {
 
   if (data.isHelpRequest || data.help) {
     return stripVariationSelectors(`🆘 我被《箭弦清音》${label}${fp}难住了，谁能帮我破阵？`);
+  }
+
+  if (mode === 'relay') {
+    const turns = clampInt(data.relayTurns ?? 0, 0, 99) ?? 0;
+    const lives = clampInt(data.relayLives ?? 3, 0, 3) ?? 3;
+    if (data.relayStatus === 'done') {
+      return stripVariationSelectors(`🎉 我们群 ${turns} 棒接力破阵成功！快来看看《箭弦清音》群接龙全程`);
+    }
+    if (data.relayStatus === 'failed') {
+      return stripVariationSelectors(`💔 群接龙第 ${turns} 棒心碎了…《箭弦清音》谁来重开一条龙？`);
+    }
+    return stripVariationSelectors(
+      turns > 0
+        ? `👥 群接龙第 ${turns + 1} 棒等你！《箭弦清音》已有 ${turns} 位群友接力，剩 ${lives} 颗心，接住这一棒`
+        : '👥 《箭弦清音》群接龙开始啦！每人放飞 4 支箭，一起把蓝箭救出来'
+    );
   }
 
   if (mode === 'tower' && (data.towerFloor || data.victoryData)) {

@@ -34,7 +34,7 @@ import { SONG_UNLOCK_RULES, SONGS, TIMBRE_CATALOG } from '../core/melodies.js';
 import { SHAPES } from '../core/shapes.js';
 import { SAFE_CHALLENGE_TAGS } from '../core/share-codec.js';
 import { TOWER_REROLL_COST } from '../core/tower.js';
-import { getUtc8CountdownText } from './home.js';
+import { drawJourneyPathCanvas, getUtc8CountdownText } from './home.js';
 
 /** 深色画纸夜间弹窗配色 / 暖瓷浅色弹窗配色 */
 export function getModalPalette(theme) {
@@ -121,9 +121,15 @@ export function renderModalOverlay(app, ctx, W, H, snap, theme) {
   if (['rank', 'album', 'stats', 'levels'].includes(type)) desiredH = 492;
   else if (type === 'tower_boon') desiredH = 468;
   else if (type === 'settings') desiredH = 448;
-  else if (type === 'victory') desiredH = 420;
+  else if (type === 'victory') {
+    // 按实际内容收紧高度（底部不再留大片空白）：有「推荐给朋友」链接时多留一行
+    const vd = app.modal.data || {};
+    const showRec = (vd.stars || 0) >= 3 && !(app.social && app.social.hasRecommended);
+    desiredH = showRec ? 366 : 346;
+  }
   else if (type === 'gameover') desiredH = 368;
   else if (type === 'mechanic_intro') desiredH = 304;
+  else if (type === 'relay') desiredH = 340;
   else if (type === 'tomorrow_preview') desiredH = 312;
   else if (type === 'confirm_buy') desiredH = 248;
 
@@ -168,6 +174,8 @@ export function renderModalOverlay(app, ctx, W, H, snap, theme) {
     renderLevelsModal(app, ctx, W, mx, my, mw, mh, snap, pal);
   } else if (type === 'mechanic_intro') {
     renderMechanicIntroModal(app, ctx, W, mx, my, mw, mh, pal);
+  } else if (type === 'relay') {
+    renderRelayModal(app, ctx, W, mx, my, mw, mh, pal);
   } else if (type === 'tomorrow_preview') {
     renderTomorrowPreviewModal(app, ctx, W, mx, my, mw, mh, pal);
   } else if (type === 'confirm_buy') {
@@ -177,9 +185,9 @@ export function renderModalOverlay(app, ctx, W, H, snap, theme) {
 
 /** 1. 胜利结算弹窗（0.6s 逐星弹入 + 1行临门一脚进度条 + 回敬战书 + 6选1安全战书签 + 日战报） */
 function renderVictoryModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
-  const { rrect, fitCanvasText } = app.gfx;
+  const { rrect, fitCanvasText, cleanCanvasText } = app.gfx;
   const d = app.modal.data || {};
-  const compact = mh < 395;
+  const compact = mh < 340;
 
   // 右上角快捷返回首页按钮（打完每日/主线无需先点下一关即可直返首页）
   const homeBtnSize = 28;
@@ -233,7 +241,13 @@ function renderVictoryModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
       ? '⚔ 反杀破阵成功！'
       : d.isHelpSolved
         ? '🆘 破局救援成功！'
-        : '通关成功！';
+        : d.mode === 'echo'
+          ? d.echoWrongNotes > 0
+            ? '🎧 旋律复刻成功！'
+            : '🎧 一音不差 · 完美复刻！'
+          : d.journey && d.journey.isBoss
+            ? '👑 关主战告捷！'
+            : '通关成功！';
   ctx.fillText(mainTitle, W * 0.5, titleY);
 
   // 音符币与步数战绩行（宝箱与基础双倍基数严格区分！）
@@ -244,6 +258,7 @@ function renderVictoryModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
   const totalShow = effectiveBase + chestCoins;
   const badgeParts = [];
   if (d.earnedPar) badgeParts.push('👑最优');
+  if (Number(d.bossBonus) > 0) badgeParts.push(`关主+${d.bossBonus}♪`);
   if ((d.winStreak || 0) >= 2 && !d.isShareChallenge) badgeParts.push(`🔥${d.winStreak}连胜`);
   const badgePrefix = badgeParts.length > 0 ? badgeParts.join(' · ') + ' · ' : '';
 
@@ -269,7 +284,39 @@ function renderVictoryModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
   const teaser = d.nextGoalTeaser || app.engine.getNextGoalTeaser();
   const teaserY = hintY + (compact ? 14 : 16);
   const teaserH = compact ? 30 : 34;
-  if (firstNewSong) {
+  // 槽位优先级：🔓 新玩法解锁 > 🎉 新曲 > 可领取的目标 > 🗺 本轮路线图 > 其余目标进度
+  const jv = d.journey && !d.isShareChallenge ? d.journey : null;
+  const unlockCard = jv && Array.isArray(jv.unlockCards) && jv.unlockCards.length ? jv.unlockCards[jv.unlockCards.length - 1] : null;
+  const teaserReady = Boolean(
+    teaser && teaser.ratio >= 1 && ['daily_quest', 'daily_quest_bonus', 'newcomer_goal'].includes(teaser.kind)
+  );
+  const showJourneyStrip = Boolean(jv && jv.blockMap && !unlockCard && !firstNewSong && !teaserReady);
+  if (unlockCard) {
+    ctx.fillStyle = pal.okBg;
+    rrect(ctx, mx + 18, teaserY, mw - 36, teaserH, 10);
+    ctx.fill();
+    ctx.strokeStyle = '#10B981';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    const goW = 58;
+    ctx.fillStyle = '#059669';
+    rrect(ctx, mx + mw - 18 - goW - 6, teaserY + (teaserH - 22) * 0.5, goW, 22, 11);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('去试试', mx + mw - 18 - goW * 0.5 - 6, teaserY + teaserH * 0.5);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = pal.okFg;
+    ctx.font = 'bold 11px sans-serif';
+    ctx.fillText(
+      fitCanvasText(ctx, `${cleanCanvasText(unlockCard.icon)} 新玩法开放：${unlockCard.name}`, mw - 36 - goW - 26),
+      mx + 28,
+      teaserY + teaserH * 0.5
+    );
+    ctx.textAlign = 'center';
+    app._addBtn(mx + 18, teaserY, mw - 36, teaserH, () => app._launchModeById(unlockCard.id));
+  } else if (firstNewSong) {
     ctx.fillStyle = pal.warnBg;
     rrect(ctx, mx + 18, teaserY, mw - 36, teaserH, 10);
     ctx.fill();
@@ -289,8 +336,26 @@ function renderVictoryModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
       app.audio.playSongPreview(firstNewSong, { full: true });
       app._showToast(`🎧 正在试听新解锁曲目《${firstNewSong.name}》`, 2200);
     });
+  } else if (showJourneyStrip) {
+    ctx.fillStyle = pal.surface;
+    rrect(ctx, mx + 18, teaserY, mw - 36, teaserH, 10);
+    ctx.fill();
+    const roundDone = jv.blockMap.nodes.filter((n) => n.status === 'done').length;
+    const jText = jv.isBoss
+      ? `🗺 第${jv.blockMap.block + 1}轮完成！下一轮从第${jv.next.num}关开始`
+      : jv.next.isBoss
+        ? `🗺 第${jv.blockMap.block + 1}轮 ${roundDone}/12 · 下一关就是👑关主战`
+        : `🗺 第${jv.blockMap.block + 1}轮 ${roundDone}/12 · 距关主 ${jv.next.stepsToBoss} 关`;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = pal.subText;
+    ctx.font = 'bold 11px sans-serif';
+    ctx.fillText(fitCanvasText(ctx, jText, mw - 56), W * 0.5, teaserY + (compact ? 9 : 11));
+    const pw = Math.min(mw - 64, 230);
+    drawJourneyPathCanvas(ctx, jv.blockMap.nodes, W * 0.5 - pw * 0.5, teaserY + teaserH - (compact ? 8 : 9), pw, {
+      justDoneStep: jv.advanced ? jv.stepNum - 1 : null,
+    });
   } else if (teaser) {
-    const ready = teaser.ratio >= 1 && ['daily_quest', 'daily_quest_bonus', 'newcomer_goal'].includes(teaser.kind);
+    const ready = teaserReady;
     ctx.fillStyle = ready ? pal.warnBg : pal.surface;
     rrect(ctx, mx + 18, teaserY, mw - 36, teaserH, 10);
     ctx.fill();
@@ -1255,8 +1320,9 @@ function renderLevelsModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
       { id: 'clear_all', lbl: '全清' },
       { id: 'twist', lbl: '机关' },
       { id: 'concert', lbl: '乐章' },
-    ];
-    const mwBtn = (mw - 32 - 15) / 4;
+      { id: 'echo', lbl: '复刻' },
+    ].filter((m) => m.id === 'classic' || m.id === app._levelsMode || Boolean(snap.unlocks?.modes?.[m.id]));
+    const mwBtn = (mw - 32 - 5 * (mList.length - 1)) / mList.length;
     mList.forEach((m, i) => {
       const bx = mx + 16 + i * (mwBtn + 5);
       const on = app._levelsMode === m.id;
@@ -2156,6 +2222,157 @@ function renderMechanicIntroModal(app, ctx, W, mx, my, mw, mh, pal) {
   ctx.font = 'bold 14px sans-serif';
   ctx.fillText('知道了，开始挑战！', W * 0.5, my + mh - 32);
   app._addBtn(mx + 22, my + mh - 50, mw - 44, 36, () => app._closeModal());
+}
+
+/** 👥 群接龙：交棒 / 破阵 / 心碎 / 只读回放 结算弹窗 */
+export function describeRelayModal(p = {}) {
+  const t = p.type;
+  if (t === 'turn_end') {
+    return {
+      icon: '👥',
+      title: `第 ${p.turns} 棒交棒成功！`,
+      sub: '把卡片发到群里，下一位群友点开就能接着拆。全群共享红心，一起把蓝箭救出来！',
+      tip: '🎁 破阵后，接过棒的群友点开最终捷报卡片都能领 +15♪',
+      canShare: true,
+      shareLabel: '📤 发到群里接龙',
+    };
+  }
+  if (t === 'done') {
+    return {
+      icon: '🎉',
+      title: '接龙破阵成功！',
+      sub: p.coins > 0 ? `第 ${p.turns} 棒由你救出蓝箭 · +${p.coins}♪` : `第 ${p.turns} 棒由你救出蓝箭！`,
+      tip: '📤 把捷报发回群里：接过棒的群友点开即可领参与奖',
+      canShare: true,
+      shareLabel: '📤 把捷报发回群里',
+    };
+  }
+  if (t === 'failed') {
+    return {
+      icon: '💔',
+      title: '共享红心耗尽 · 接龙失败',
+      sub: `在第 ${p.turns} 棒心碎了…告诉群友结果，或者马上重开一条新龙！`,
+      tip: '',
+      canShare: true,
+      shareLabel: '📤 告诉群友接龙结果',
+    };
+  }
+  if (p.reason === 'corrupt') {
+    return { icon: '⚠', title: '接龙卡片已损坏', sub: '请让群友重新转发，或者发起一条新接龙。', tip: '', canShare: false };
+  }
+  if (p.status === 'done') {
+    return {
+      icon: '🎉',
+      title: `这条龙 ${p.turns} 棒已破阵！`,
+      sub: p.coins > 0 ? `你也接过棒，领取参与奖 +${p.coins}♪！` : '棋盘上就是全群接力的最终局面，想玩就发起一条新接龙吧。',
+      tip: '',
+      canShare: false,
+    };
+  }
+  if (p.status === 'failed') {
+    return { icon: '💔', title: '这条龙已心碎', sub: '共享红心已经用完啦，发起一条新接龙重新挑战吧！', tip: '', canShare: false };
+  }
+  if (p.reason === 'wait_others') {
+    return {
+      icon: '⏳',
+      title: '等待群友接棒中',
+      sub: `你刚接过第 ${p.turns} 棒，需要其他群友接过之后才能再接，可以再发一次催催大家！`,
+      tip: '',
+      canShare: true,
+      shareLabel: '📤 再发一次催接龙',
+    };
+  }
+  if (p.reason === 'stale') {
+    return { icon: '🕰', title: '这是一条旧的接龙卡片', sub: '你已经接过后面的棒啦，请点开群里最新的接龙卡片继续。', tip: '', canShare: false };
+  }
+  if (p.reason === 'max_turns') {
+    return { icon: '🙌', title: '你已接满 3 棒', sub: '把机会留给群友吧！破阵后点开最终卡片即可领参与奖。', tip: '', canShare: false };
+  }
+  return { icon: '👥', title: '群接龙', sub: '当前只能查看这条龙的进度。', tip: '', canShare: false };
+}
+
+function renderRelayModal(app, ctx, W, mx, my, mw, mh, pal) {
+  const { rrect, fitCanvasText, cleanCanvasText } = app.gfx;
+  const p = app.modal.data || {};
+  const info = describeRelayModal(p);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '30px sans-serif';
+  ctx.fillText(cleanCanvasText(info.icon), W * 0.5, my + 34);
+
+  ctx.fillStyle = pal.text;
+  ctx.font = 'bold 17px sans-serif';
+  ctx.fillText(fitCanvasText(ctx, info.title, mw - 32), W * 0.5, my + 68);
+
+  const subLines = wrapCanvasLines(ctx, cleanCanvasText, info.sub, mw - 44, '12px sans-serif', 3);
+  ctx.fillStyle = pal.subText;
+  subLines.forEach((ln, i) => ctx.fillText(ln, W * 0.5, my + 96 + i * 18));
+
+  // 进度胶囊
+  const chips = [];
+  if (p.reason !== 'corrupt') {
+    chips.push(`已传 ${p.turns || 0} 棒`, `全龙 ${p.totalMoves || 0} 步`);
+    if (p.status === 'active') chips.push(`共享❤${p.lives}`);
+  }
+  let chipY = my + 96 + subLines.length * 18 + 10;
+  if (chips.length > 0) {
+    ctx.font = 'bold 11px sans-serif';
+    const widths = chips.map((c) => ctx.measureText(c).width + 18);
+    const total = widths.reduce((a, b) => a + b, 0) + (chips.length - 1) * 6;
+    let cx = W * 0.5 - total * 0.5;
+    chips.forEach((c, i) => {
+      ctx.fillStyle = pal.surfaceAlt;
+      rrect(ctx, cx, chipY, widths[i], 22, 11);
+      ctx.fill();
+      ctx.fillStyle = pal.text;
+      ctx.fillText(c, cx + widths[i] * 0.5, chipY + 11);
+      cx += widths[i] + 6;
+    });
+    chipY += 30;
+  }
+  if (info.tip) {
+    ctx.fillStyle = pal.okBg;
+    rrect(ctx, mx + 18, chipY, mw - 36, 30, 10);
+    ctx.fill();
+    ctx.fillStyle = pal.okFg;
+    ctx.font = '11px sans-serif';
+    ctx.fillText(fitCanvasText(ctx, info.tip, mw - 50), W * 0.5, chipY + 15);
+  }
+
+  // 底部按钮：主分享 + 发起新接龙 / 回主线
+  const btnH = 36;
+  const rowY = my + mh - 14 - btnH;
+  const primaryY = rowY - 8 - btnH;
+  if (info.canShare) {
+    ctx.fillStyle = '#059669';
+    rrect(ctx, mx + 22, primaryY, mw - 44, btnH, 11);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 14px sans-serif';
+    ctx.fillText(fitCanvasText(ctx, info.shareLabel || '📤 发到群里', mw - 60), W * 0.5, primaryY + btnH * 0.5);
+    app._addBtn(mx + 22, primaryY, mw - 44, btnH, () => app._shareRelay(p));
+  }
+  const halfW = (mw - 44 - 8) * 0.5;
+  const secondary = [
+    { lbl: '🔁 新接龙', fn: () => app._enterRelay(() => app.engine.startRelay({ force: true })) },
+    {
+      lbl: '回主线',
+      fn: () => {
+        app.modal = null;
+        app._enterPlayMode('journey', app.engine.getJourneyCleared());
+      },
+    },
+  ];
+  secondary.forEach((b, i) => {
+    const bx = mx + 22 + i * (halfW + 8);
+    ctx.fillStyle = pal.surfaceAlt;
+    rrect(ctx, bx, rowY, halfW, btnH, 11);
+    ctx.fill();
+    ctx.fillStyle = pal.text;
+    ctx.font = 'bold 13px sans-serif';
+    ctx.fillText(b.lbl, bx + halfW * 0.5, rowY + btnH * 0.5);
+    app._addBtn(bx, rowY, halfW, btnH, b.fn);
+  });
 }
 
 /** 10. 首日/日常「明日清音预告」弹窗（每日最多主动展示 1 次，附带下一首新曲试听入口） */

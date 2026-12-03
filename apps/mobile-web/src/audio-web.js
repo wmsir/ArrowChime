@@ -287,6 +287,16 @@ export class WebAudioMusicEngine {
     this._routeOutput(ctx, out, pan);
   }
 
+  /** 🎧 听音复刻：单个清晰的乐句音（示范与玩家复刻共用，音色固定、无和声干扰） */
+  playEchoNote(hz, timbre = 'harp', pan = 0, volMul = 1) {
+    const ctx = this.ensureContext();
+    if (!ctx || !hz) return;
+    const now = ctx.currentTime;
+    const vol = Math.max(0.02, Math.min(0.26, 0.18 * volMul));
+    this._playTimbreNote(ctx, hz, now, timbre, vol, volMul < 0.6 ? 0.28 : 0.62, pan);
+    if (volMul >= 0.6) this._playTimbreNote(ctx, hz * 2, now + 0.01, 'celesta', vol * 0.22, 0.4, pan * 0.5);
+  }
+
   /** 演奏连点成曲的旋律事件 */
   playMelodyNote(evt, isBlue = false) {
     const ctx = this.ensureContext();
