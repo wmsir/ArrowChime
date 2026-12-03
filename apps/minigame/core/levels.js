@@ -22,7 +22,7 @@ import {
   hashString,
 } from './generator.js';
 import { SONGS } from './melodies.js';
-import { verifyPuzzle } from './solver.js';
+import { computeEchoParMoves, verifyPuzzle } from './solver.js';
 import { buildTowerFloorSpec } from './tower.js';
 
 export const CAMPAIGN_LEVEL_COUNT = 1000;
@@ -55,6 +55,13 @@ export const MODE_INFO = {
     title: '音律乐章',
     subtitle: '随节拍连点或拨弦扫箭奏响整首名曲，蓄满共鸣释放和弦齐飞！',
     objective: 'clear_all',
+  },
+  echo: {
+    id: 'echo',
+    banner: '听音复刻旋律',
+    title: '听音复刻',
+    subtitle: '先听示范：记住音符箭的发光顺序，再按同样顺序放飞，把旋律原样奏回来！',
+    objective: 'echo',
   },
   daily: {
     id: 'daily',
@@ -396,6 +403,77 @@ function twistTagAndDesc(cfg, mode) {
   return { tag, desc: `本关启用 ${parts.join(' · ')} 复合机关，步步为营规划逃脱顺序！` };
 }
 
+/** 听音复刻可选曲库（排除算法即兴曲，保证每句都是能哼出来的名曲片段） */
+const ECHO_SONGS = SONGS.filter((s) => !s.algorithmic && Array.isArray(s.melody) && s.melody.length >= 12);
+
+/** 听音复刻乐句长度阶梯：3 音入门 → 7 音大师（每 12 步主线才出现 1 关，曲线刻意平缓） */
+export function getEchoPhraseLength(num) {
+  if (num <= 2) return 3;
+  if (num <= 5) return 4;
+  if (num <= 14) return 5;
+  if (num <= 40) return 6;
+  return 7;
+}
+
+/** 听音复刻关卡规格（确定性：同关号全员同棋盘、同乐句） */
+function buildEchoSpec(num, chapter, pos, realm, wave) {
+  const phraseLen = getEchoPhraseLength(num);
+  const song = ECHO_SONGS[(num - 1) % ECHO_SONGS.length];
+  const cycle = Math.floor((num - 1) / ECHO_SONGS.length);
+  const span = Math.max(1, song.melody.length - phraseLen);
+  // 首轮取名曲开头（最好认），之后每轮按 4 拍小节后移取新乐句
+  const rawOffset = cycle === 0 ? 0 : (cycle * 8) % span;
+  const offset = Math.max(0, Math.min(span, rawOffset - (rawOffset % 4)));
+  const phrase = song.melody.slice(offset, offset + phraseLen);
+
+  const macro = getMacroBase(chapter);
+  const difficulty = Math.max(1.0, Math.round(macro * wave.mul * 0.78 * 10) / 10);
+  const normD = Math.min(1, (difficulty - 1.0) / 9.0);
+  const shapes = realm.shapes && realm.shapes.length > 0 ? realm.shapes : SHAPE_ROTATION;
+  const shapeId = shapes[(num * 5 + pos + 7) % shapes.length];
+  const scale = Math.round((0.88 + normD * 0.3) * 100) / 100;
+  const seed = hashString(`${GENERATOR_VERSION}:echo:L${num}:${song.id}:${offset}`);
+  // 示范节奏：随关号逐步加快（450ms → 330ms / 音）
+  const beatMs = Math.round(60000 / (song.bpm || 100));
+  const demoStepMs = Math.max(330, Math.min(620, Math.round(beatMs * 0.78 * (1 - Math.min(0.22, (num - 1) * 0.006)))));
+  const diffTier = formatDifficultyTier(difficulty);
+
+  return {
+    id: `e${num}`,
+    num,
+    chapter: chapter + 1,
+    pos,
+    realm,
+    tier: chapter + 1,
+    tierName: `${realm.short} · 听音 ${phraseLen} 音`,
+    difficulty,
+    diffTier,
+    wave,
+    shapeId,
+    scale,
+    name: `${song.shortName} · ${SHAPES[shapeId].name}`,
+    tag: `🎧 听音 ${phraseLen} 音`,
+    desc: `🎧 先听示范：${phraseLen} 支音符箭会按旋律顺序依次发光，记住顺序后按同样顺序放飞，复刻《${song.shortName}》！`,
+    forcedSongId: song.id,
+    echoSongId: song.id,
+    echoSongName: song.shortName,
+    echoTimbre: song.timbre || 'harp',
+    echoPhrase: phrase,
+    echoPhraseLen: phraseLen,
+    echoDemoStepMs: demoStepMs,
+    handcrafted: false,
+    seed,
+    minBlueMoves: 6,
+    targetMaxLen: Math.min(16, Math.round(10 + normD * 6)),
+    spiralRate: Math.round((0.15 + normD * 0.12) * 100) / 100,
+    trapLayers: Math.min(7, Math.round(3 + normD * 4)),
+    bombSlack: 5,
+    twistConfig: { pitches: phraseLen },
+    reverseCharges: 0,
+    variant: seed % 3,
+  };
+}
+
 /**
  * 按需计算任意关号 (num >= 1，支持 1..1000 及 1001+ 无尽关) 的确定性规格配方。
  */
@@ -447,6 +525,11 @@ export function getLevelSpec(mode, levelIndex) {
       reverseCharges: 2,
       variant: seed % 3,
     };
+  }
+
+  // 🎧 听音复刻：示范一句旋律 → 按发光顺序放飞音符箭复刻（无蓝箭、无其他机关，100% 无死锁）
+  if (mode === 'echo') {
+    return buildEchoSpec(num, chapter, pos, realm, wave);
   }
 
   // 主线 1–1000 关保持 V1 精确曲线；1001+ 无尽神域平滑处于 9.6 → 11.5+ 神话区（不回落至 7.1！）
@@ -628,6 +711,17 @@ export function getChapterSummary(mode, chapterIdx) {
     };
   }
 
+  if (mode === 'echo') {
+    return {
+      chapter: chapterIdx + 1,
+      range: `${startNum}-${endNum}`,
+      realm,
+      minDiff: first.difficulty,
+      maxDiff: last.difficulty,
+      summary: `🎧 听音复刻 · ${first.echoPhraseLen}~${last.echoPhraseLen} 音乐句 · 先听后奏`,
+    };
+  }
+
   const hasTwists = Boolean(last.twistConfig || getLevelSpec(mode, startNum + 3).twistConfig);
   const mechanicNote =
     mode === 'clear_all'
@@ -667,7 +761,7 @@ function cacheSet(key, val) {
 }
 
 export function getCampaignLength(mode) {
-  if (mode === 'classic' || mode === 'clear_all' || mode === 'twist') {
+  if (mode === 'classic' || mode === 'clear_all' || mode === 'twist' || mode === 'echo') {
     return CAMPAIGN_LEVEL_COUNT;
   }
   if (mode === 'concert') {
@@ -799,7 +893,7 @@ export function buildLevel(mode, levelIndexOrSpec) {
   const hasBlue =
     mode === 'custom'
       ? spec.objective !== 'clear_all'
-      : mode !== 'clear_all' && mode !== 'concert';
+      : mode !== 'clear_all' && mode !== 'concert' && mode !== 'echo';
 
   const cacheKey = `${mode}:${spec.id}:${spec.seed}`;
   let base = cacheGet(cacheKey);
@@ -837,6 +931,9 @@ export function buildLevel(mode, levelIndexOrSpec) {
         attempts: spec.maxBlueMoves != null && spec.maxBlueMoves <= 13 ? 12 : 8,
       });
     }
+    if (mode === 'echo') {
+      base.echoPar = computeEchoParMoves(base.arrows, base.width, base.height);
+    }
     if (mode !== 'rush') {
       cacheSet(cacheKey, base);
     }
@@ -849,6 +946,20 @@ export function buildLevel(mode, levelIndexOrSpec) {
   }));
 
   const isClearAllObj = !hasBlue;
+  const isEcho = mode === 'echo';
+  let parMoves = isClearAllObj ? arrows.length : Math.max(1, base.report.minMovesToFreeBlue);
+  let echo = null;
+  if (isEcho) {
+    const pitchCount = arrows.filter((a) => a.kind === 'pitch').length;
+    parMoves = Math.max(1, base.echoPar || pitchCount);
+    echo = {
+      songId: spec.echoSongId,
+      songName: spec.echoSongName,
+      timbre: spec.echoTimbre,
+      phrase: (spec.echoPhrase || []).slice(0, pitchCount),
+      demoStepMs: spec.echoDemoStepMs || 450,
+    };
+  }
   return {
     mode,
     spec,
@@ -858,7 +969,8 @@ export function buildLevel(mode, levelIndexOrSpec) {
     maskGrid: base.maskGrid,
     arrows,
     fingerprint: base.fingerprint,
-    parMoves: isClearAllObj ? arrows.length : Math.max(1, base.report.minMovesToFreeBlue),
+    parMoves,
+    echo,
     report: base.report,
   };
 }
@@ -866,7 +978,7 @@ export function buildLevel(mode, levelIndexOrSpec) {
 /** 胜利弹窗期间异步预热下一关缓存，彻底消除大棋盘进关卡顿！ */
 export function prewarmLevel(mode, levelIndexOrSpec) {
   try {
-    if (mode === 'classic' || mode === 'clear_all' || mode === 'twist' || mode === 'concert') {
+    if (mode === 'classic' || mode === 'clear_all' || mode === 'twist' || mode === 'concert' || mode === 'echo') {
       buildLevel(mode, Math.max(0, levelIndexOrSpec | 0));
     } else if (mode === 'tower' && levelIndexOrSpec && typeof levelIndexOrSpec === 'object') {
       buildLevel('tower', levelIndexOrSpec);

@@ -431,6 +431,69 @@ export function validateReverseMove(activeArrows, targetArrowId, width, height) 
 /**
  * Select the single best hint arrow for the current board state.
  */
+/**
+ * 🎧 听音复刻：按乐句顺序放飞全部音高箭所需的最少步数
+ * = 全部音高箭 + 它们传递阻挡依赖的并集大小（移除箭头永不新增阻挡，乐句顺序本身不增加步数）。
+ */
+export function computeEchoParMoves(arrows, width, height) {
+  const pitches = arrows.filter((a) => a.kind === 'pitch');
+  if (pitches.length === 0) return 0;
+  const arrowMap = new Map(arrows.map((a) => [a.id, a]));
+  const { blockedBy } = buildBlockingGraph(arrows, width, height);
+  const need = new Set();
+  for (const p of pitches) {
+    need.add(p.id);
+    for (const d of computeDependencies(p.id, arrowMap, blockedBy)) need.add(d);
+  }
+  return need.size;
+}
+
+/**
+ * 🎧 听音复刻提示：返回推进「下一个音」所需、当前可立即放飞的一支箭。
+ * 下一个音高箭本身畅通则直接返回它；否则返回它阻挡链上的畅通普通箭；绝不返回乱序音高箭。
+ */
+export function getEchoHint(activeArrows, width, height, nextOrder) {
+  if (!activeArrows || activeArrows.length === 0) return null;
+  const target = activeArrows.find((a) => a.kind === 'pitch' && a.pitchOrder === nextOrder);
+  if (!target) return null;
+  const activeMap = new Map(activeArrows.map((a) => [a.id, a]));
+  const { occ, blockedBy, blocks } = buildBlockingGraph(activeArrows, width, height);
+  if (checkArrowEscape(target, activeMap, occ, width, height).ok) return target;
+  const deps = computeDependencies(target.id, activeMap, blockedBy);
+  const helpers = activeArrows.filter(
+    (a) =>
+      deps.has(a.id) &&
+      (a.kind !== 'pitch' || a.pitchOrder === nextOrder) &&
+      checkArrowEscape(a, activeMap, occ, width, height).ok
+  );
+  if (helpers.length === 0) return null;
+  helpers.sort((a, b) => {
+    const aDirect = blockedBy.get(target.id)?.has(a.id) ? 1 : 0;
+    const bDirect = blockedBy.get(target.id)?.has(b.id) ? 1 : 0;
+    if (aDirect !== bDirect) return bDirect - aDirect;
+    return (blocks.get(b.id)?.size || 0) - (blocks.get(a.id)?.size || 0);
+  });
+  return helpers[0];
+}
+
+/**
+ * 🎧 听音复刻可解性校验：严格按 1→N 顺序放飞音高箭（只允许借助普通箭开路）能否奏完整句。
+ * 返回 { ok, flown, total }。
+ */
+export function verifyEchoOrder(arrows, width, height) {
+  let active = arrows.map((a) => ({ ...a, state: 'idle', cells: a.cells.map((c) => [c[0], c[1]]) }));
+  const total = active.filter((a) => a.kind === 'pitch').length;
+  let next = 1;
+  let guard = active.length + 5;
+  while (next <= total && guard-- > 0) {
+    const pick = getEchoHint(active, width, height, next);
+    if (!pick) return { ok: false, flown: next - 1, total };
+    if (pick.kind === 'pitch') next++;
+    active = active.filter((a) => a.id !== pick.id);
+  }
+  return { ok: next > total, flown: next - 1, total };
+}
+
 export function getOptimalHint(activeArrows, width, height, objective = 'free_blue') {
   if (activeArrows.length === 0) return null;
   const activeMap = new Map(activeArrows.map((a) => [a.id, a]));

@@ -274,6 +274,19 @@ export class MiniGameAudioEngine {
     } catch {}
   }
 
+  /** 🎧 听音复刻：单个清晰的乐句音（示范与玩家复刻共用） */
+  playEchoNote(hz, timbre = 'harp', pan = 0, volMul = 1) {
+    if (this.muted || !hz) return;
+    const ctx = this._ensureCtx();
+    if (!ctx) {
+      this._playFallbackTone(hz, volMul < 0.6 ? 0.12 : 0.3);
+      return;
+    }
+    const now = ctx.currentTime;
+    const vol = Math.max(0.02, Math.min(0.26, 0.18 * volMul));
+    this._playOsc(ctx, hz, now, timbre, vol, volMul < 0.6 ? 0.26 : 0.55, pan);
+  }
+
   playMelodyNote(evt, isBlue = false) {
     if (this.muted || !evt) return;
     const ctx = this._ensureCtx();

@@ -378,7 +378,15 @@ export class ArrowChimeMiniGame {
             this.engine.setPaused(true);
             this.modal = { type: 'mechanic_intro', data: card };
             this._dirty = true;
+          } else {
+            // 未展示说明卡时立即确认，避免听音复刻一直等待说明卡关闭而不开始示范
+            this.engine.acknowledgeMechanicIntro();
           }
+        },
+        onRelayEvent: (payload) => {
+          if (!payload || payload.type === 'turn_start') return;
+          this.modal = { type: 'relay', data: payload };
+          this._dirty = true;
         },
         onTowerBlessingChoice: (payload) => {
           this.modal = { type: 'tower_boon', data: payload };
@@ -537,14 +545,15 @@ export class ArrowChimeMiniGame {
       this._prewarmTimer = null;
     }
     if (!this.engine) return;
-    const idx = this.engine.getSavedLevelIdx('classic');
-    const key = `classic:${idx}`;
+    const jInfo = this.engine.getJourneyContinueInfo();
+    const idx = jInfo.levelIdx;
+    const key = `${jInfo.mode}:${idx}`;
     if (this._prewarmedKey === key) return;
     this._prewarmTimer = setTimeout(() => {
       this._prewarmTimer = null;
       if (this._stopped || this.screen !== 'home') return;
       try {
-        prewarmLevel('classic', idx);
+        prewarmLevel(jInfo.mode, idx);
         this._prewarmedKey = key;
       } catch {}
     }, 180);
@@ -705,6 +714,79 @@ export class ArrowChimeMiniGame {
     return true;
   }
 
+  /** 👥 进入群接龙（发起或接棒），fn 返回引擎 startRelay / joinRelay 的结果 */
+  _enterRelay(fn) {
+    this._clearVictorySongPreviewTimer();
+    this.audio.stopRecital();
+    this.screen = 'play';
+    this.modal = null;
+    this._heartBreakAnim = null;
+    this._shieldBreakAnim = null;
+    this.engine.setPaused(false);
+    const ok = typeof fn === 'function' ? fn() : this.engine.startRelay();
+    if (ok === false) {
+      if (!this.engine.state || !this.engine.state.relay) this.screen = 'home';
+      this._dirty = true;
+      return false;
+    }
+    this.hud = this.engine.getHudSnapshot();
+    if (Boolean(this.hud.showL1HealthNotice) !== this._l1NoticeReserved) {
+      this._recalcPlayMetrics(Boolean(this.hud.showL1HealthNotice));
+      this.engine.resize(this.screenW, this.boardHeight, this.dpr);
+    }
+    this.engine.renderer.render(this.engine.state, 0.016, Date.now() / 1000);
+    this._dirty = true;
+    return true;
+  }
+
+  /** 👥 群接龙分享卡：标题按棒次/结果动态生成，query 携带完整落子历史 */
+  _buildRelaySharePayload(payload = null) {
+    const opts = (payload && payload.shareOpts) || this.engine.getRelayShareOpts();
+    if (!opts) return null;
+    let imageUrl = 'assets/share-cover.jpg';
+    try {
+      const visual = this._buildShareVisualData(null, { mode: 'custom' });
+      visual.modeTitle = '群接龙破阵';
+      visual.levelLabel = `第 ${opts.rpc + (opts.rst === 'a' ? 1 : 0)} 棒 · 共享❤${opts.rlv}`;
+      if (!this._shareCanvas) this._shareCanvas = this.api.createCanvas();
+      drawShareCard(this._shareCanvas, visual);
+      if (typeof this._shareCanvas.toTempFilePathSync === 'function') {
+        imageUrl = this._shareCanvas.toTempFilePathSync({
+          x: 0,
+          y: 0,
+          width: 750,
+          height: 600,
+          destWidth: 500,
+          destHeight: 400,
+          fileType: 'jpg',
+          quality: 0.85,
+        });
+      }
+    } catch {}
+    const title = formatShareTitle({
+      mode: 'relay',
+      relayTurns: opts.rpc,
+      relayLives: opts.rlv,
+      relayStatus: opts.rst === 'd' ? 'done' : opts.rst === 'f' ? 'failed' : 'active',
+    });
+    const query = encodeShareQuery(opts);
+    this.engine.analytics.track('share_click', { mode: 'relay', levelNum: opts.rpc, hasVictory: opts.rst === 'd' }, this.engine.save);
+    return { title, query, imageUrl };
+  }
+
+  _shareRelay(payload = null) {
+    const relay = this.engine.state && this.engine.state.relay;
+    if (!payload && relay && relay.role === 'active' && relay.turnMoves > 0) {
+      this._showToast('👥 先点「交棒」结束本棒，再发到群里接力', 2200);
+      return null;
+    }
+    const sharePayload = this._buildRelaySharePayload(payload);
+    if (sharePayload && this.api && typeof this.api.shareAppMessage === 'function') {
+      this.api.shareAppMessage(sharePayload);
+    }
+    return sharePayload;
+  }
+
   _enterTowerMode() {
     this._clearVictorySongPreviewTimer();
     this.audio.stopRecital();
@@ -765,6 +847,11 @@ export class ArrowChimeMiniGame {
     const parsed = parseShareQuery(opts, { todayKey: getTodayKey(), weekKey: getWeekKey() });
     if (parsed.valid) {
       this._lastHandledLaunchKey = parsed.launchKey;
+      if (parsed.mode === 'relay' && parsed.relay) {
+        // 👥 群接龙卡片：任何进度的玩家都能接棒（不受主线解锁限制）
+        this._enterRelay(() => this.engine.joinRelay(parsed));
+        return;
+      }
       if (parsed.mode === 'custom') {
         this._enterPlayMode('custom', parsed.customSpec, {
           isShareChallenge: Boolean(parsed.isChallenge),
@@ -813,18 +900,12 @@ export class ArrowChimeMiniGame {
     }
 
     if (isInitialLaunch) {
-      // B2 新号冷启动直入 Classic 第 1 关（顶栏留首页键 + 底栏下强制常驻 32 字健康忠告 + 隐藏游戏圈）
+      // B2 新号冷启动直入闯关之路第 1 关（顶栏留首页键 + 底栏下强制常驻 32 字健康忠告 + 隐藏游戏圈）
       if (this.engine.shouldAutoEnterFirstLevel(false)) {
-        this._enterPlayMode('classic', 0, {
-          clampToUnlocked: true,
-          suppressMechanicIntro: true,
-        });
+        this._enterPlayMode('journey', 0, { suppressMechanicIntro: true });
         return;
       }
-      this.engine.startLevel('classic', this.engine.getSavedLevelIdx('classic'), {
-        clampToUnlocked: true,
-        suppressMechanicIntro: true,
-      });
+      this.engine.startLevel('journey', this.engine.getJourneyCleared(), { suppressMechanicIntro: true });
       this.engine.setPaused(true);
       this.screen = 'home';
       this._scheduleIdlePrewarm();
@@ -1363,7 +1444,7 @@ export class ArrowChimeMiniGame {
 
   _openLevelsModal(defaultTab = 'campaign') {
     const curMode = this.engine.mode;
-    if (['classic', 'clear_all', 'twist', 'concert'].includes(curMode)) {
+    if (['classic', 'clear_all', 'twist', 'concert', 'echo'].includes(curMode)) {
       this._levelsMode = curMode;
       this._levelsChapter = Math.floor(this.engine.levelIdx / 10);
     } else {
@@ -1403,6 +1484,9 @@ export class ArrowChimeMiniGame {
     if (this.modal && this.modal.type === 'rank') {
       this._closeFriendRank();
       return;
+    }
+    if (this.modal && this.modal.type === 'mechanic_intro') {
+      this.engine.acknowledgeMechanicIntro();
     }
     this.modal = null;
     if (this.screen === 'play') {
@@ -1751,9 +1835,13 @@ export class ArrowChimeMiniGame {
     try {
       api.showShareMenu && api.showShareMenu({ withShareTicket: true, menus: ['shareAppMessage', 'shareTimeline'] });
       api.onShareAppMessage &&
-        api.onShareAppMessage(() =>
-          this._buildDynamicSharePayload(this.modal && this.modal.type === 'victory' ? this.modal.data : null)
-        );
+        api.onShareAppMessage(() => {
+          if (this.screen === 'play' && this.engine.state && this.engine.state.relay) {
+            const rp = this._buildRelaySharePayload(this.modal && this.modal.type === 'relay' ? this.modal.data : null);
+            if (rp) return rp;
+          }
+          return this._buildDynamicSharePayload(this.modal && this.modal.type === 'victory' ? this.modal.data : null);
+        });
       api.onShareTimeline &&
         api.onShareTimeline(() =>
           this._buildDynamicSharePayload(this.modal && this.modal.type === 'victory' ? this.modal.data : null)

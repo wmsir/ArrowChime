@@ -18,6 +18,12 @@ import {
   ARROW_SKIN_CATALOG,
   ArrowChimeEngine,
   buildLaunchQueryKey,
+  JOURNEY_BOSS_BONUS_COINS,
+  MAX_DAILY_RELAY_COINS,
+  RELAY_FINISH_COINS,
+  RELAY_MOVES_PER_TURN,
+  RELAY_PAR_RANGE,
+  RELAY_PARTICIPANT_COINS,
   computeConsecutiveStreak,
   MAX_DAILY_QUEST_COINS,
   MAX_DAILY_REPLAY_COINS,
@@ -29,12 +35,28 @@ import {
 import { ALL_SHAPE_IDS, buildLevel, getLevelSpec, getTodayKey, getWeekKey } from '../packages/core/levels.js';
 import { generateShapePuzzle } from '../packages/core/generator.js';
 import { SHAPES, getScaledShape } from '../packages/core/shapes.js';
-import { checkArrowEscape, getFreeArrows, validateReverseMove, verifyPuzzle } from '../packages/core/solver.js';
+import {
+  checkArrowEscape,
+  getEchoHint,
+  getFreeArrows,
+  validateReverseMove,
+  verifyEchoOrder,
+  verifyPuzzle,
+} from '../packages/core/solver.js';
+import {
+  getJourneyBlockProgress,
+  getJourneyStep,
+  getJourneyStepForLevel,
+  JOURNEY_UNLOCKS,
+} from '../packages/core/journey.js';
 import { MelodyDirector, SONGS } from '../packages/core/melodies.js';
 import {
   buildDailyEmojiReport,
   buildShareEntrancePath,
+  decodeRelayMoves,
+  encodeRelayMoves,
   encodeShareQuery,
+  formatShareTitle,
   formatShareLevelLabel,
   parseShareQuery,
   pickDefaultChallengeTagId,
@@ -1829,6 +1851,263 @@ for (const [W, H, mb, sb] of [
     eng19._clearTimers();
     eng19Reload._clearTimers();
   }
+}
+
+
+// [T20] v1.0.9 闯关之路主线整合 + 🎧 听音复刻 + 👥 群接龙破阵 + 连败计数持久化
+{
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const mkEngine = (blobRef = { v: null }, ui = {}, audio = undefined) =>
+    new ArrowChimeEngine({
+      storage: { load: () => blobRef.v, save: (d) => { blobRef.v = JSON.parse(JSON.stringify(d)); } },
+      ui,
+      audio,
+    });
+  // 用引擎自己的提示把当前关打通（每步快进动画）
+  const autoSolve = (e, maxSteps = 600) => {
+    let t = 0;
+    let guard = 0;
+    while (e.state.status === 'playing' && guard++ < maxSteps) {
+      if (e.state.echo && e.state.echo.demoActive) {
+        e.state.echo.demoActive = false;
+        e.state.echo.demoToken++;
+      }
+      const h = e._bestHint(e.getActiveArrows());
+      if (!h) break;
+      e.handleArrowTap(h);
+      for (let i = 0; i < 30; i++) {
+        t += 0.05;
+        e.step(0.05, t);
+      }
+    }
+  };
+
+  // [T20a] 闯关之路编排：12 关一轮（插曲 5/10 关 + 第 12 关关主），解锁阈值单调递增
+  assert(getJourneyStep(0).mode === 'classic' && getJourneyStep(0).levelIdx === 0, 'T20a: Journey step 1 must be classic L1');
+  assert(getJourneyStep(4).mode === 'clear_all' && getJourneyStep(4).kind === 'interlude', 'T20a: Journey step 5 must be a clear_all interlude');
+  assert(getJourneyStep(9).mode === 'echo' && getJourneyStep(9).levelIdx === 0, 'T20a: Journey step 10 must be echo L1 interlude');
+  assert(getJourneyStep(11).isBoss === true && getJourneyStep(11).mode === 'classic', 'T20a: Journey step 12 must be a classic boss level');
+  assert(getJourneyStep(16).mode === 'twist' && getJourneyStep(28).mode === 'concert', 'T20a: Variation slot must rotate clear_all -> twist -> concert');
+  {
+    let lastClassic = -1;
+    for (let i = 0; i < 240; i++) {
+      const st = getJourneyStep(i);
+      if (st.mode === 'classic') {
+        assert(st.levelIdx === lastClassic + 1, `T20a: Classic levels must be consecutive along journey (step ${i + 1})`);
+        lastClassic = st.levelIdx;
+        assert(getJourneyStepForLevel('classic', st.levelIdx) === i, `T20a: getJourneyStepForLevel must invert step ${i + 1}`);
+      }
+    }
+    assert(getJourneyBlockProgress(11).stepsToBoss === 0 && getJourneyBlockProgress(0).stepsToBoss === 11, 'T20a: Block progress must count steps to boss');
+    const needs = Object.values(JOURNEY_UNLOCKS);
+    assert(needs.every((n) => Number.isInteger(n) && n > 0), 'T20a: Journey unlock thresholds must be positive ints');
+    assert(JOURNEY_UNLOCKS.echo <= 10 && JOURNEY_UNLOCKS.relay <= 12, 'T20a: Echo/relay must open within the first boss block');
+  }
+
+  // [T20b] 新号：只开放主线；按闯关之路推进逐步解锁 + 关主首通 +20
+  {
+    const ref = { v: null };
+    const toasts = [];
+    const jEng = mkEngine(ref, { onToast: (t) => toasts.push(t) });
+    const u0 = jEng.getUnlockState();
+    assert(u0.modes.classic === true && !u0.modes.clear_all && !u0.modes.daily && !u0.modes.echo && !u0.modes.relay && !u0.modes.tower, 'T20b: Fresh save must only open the mainline');
+    assert(jEng.startLevel('journey', 5) !== false && jEng.state.journey.stepIdx === 0, 'T20b: Journey must clamp to the first uncleared step');
+    let bossCoinsDelta = null;
+    for (let k = 0; k < 12; k++) {
+      const stepIdx = jEng.getJourneyCleared();
+      jEng.startLevel('journey', stepIdx, { suppressMechanicIntro: true });
+      assert(jEng.state.journey && jEng.state.journey.stepIdx === stepIdx, `T20b: state.journey must track step ${stepIdx + 1}`);
+      const coinsBefore = jEng.save.coins;
+      autoSolve(jEng);
+      assert(jEng.state.status === 'victory', `T20b: Journey step ${stepIdx + 1} (${jEng.mode}) must be solvable via engine hints`);
+      assert(jEng.getJourneyCleared() === stepIdx + 1, `T20b: Clearing step ${stepIdx + 1} must advance the journey`);
+      if (jEng.state.journey.isBoss) bossCoinsDelta = jEng.save.coins - coinsBefore;
+      if (stepIdx + 1 === JOURNEY_UNLOCKS.clear_all) assert(jEng.getUnlockState().modes.clear_all, 'T20b: clear_all must open at its journey threshold');
+    }
+    assert(jEng.getUnlockState().modes.echo && jEng.getUnlockState().modes.relay && jEng.getUnlockState().modes.daily, 'T20b: Echo/relay/daily must be open after the first boss block');
+    assert(!jEng.getUnlockState().modes.tower, 'T20b: Tower must stay locked early (spaced unlocks)');
+    assert(bossCoinsDelta != null && bossCoinsDelta >= JOURNEY_BOSS_BONUS_COINS + 30, `T20b: First boss clear must grant +${JOURNEY_BOSS_BONUS_COINS} bonus (delta=${bossCoinsDelta})`);
+    assert(toasts.some((t) => t.includes('新玩法开放') && t.includes('听音复刻')), 'T20b: Unlocking echo must announce a toast');
+    const t = jEng.resolveNextLevelTarget();
+    assert(t.mode === 'journey' && t.arg === 12, 'T20b: Next target after boss must be journey step 13');
+    // 主线语境下 canGoNext / nextLabel
+    jEng.startLevel('journey', 3, { suppressMechanicIntro: true });
+    assert(jEng.getHudSnapshot().canGoNext === true, 'T20b: Replaying a cleared journey step must allow next');
+    jEng._clearTimers();
+  }
+
+  // [T20c] 老存档迁移：按经典进度映射闯关之路 + legacy 用户已开放玩法不回收
+  {
+    const legacy = mkEngine({ v: { unlockedLevelByMode: { classic: 30 }, completed: Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`classic:c${i + 1}`, { stars: 3, moves: 5, time: 9 }])) } });
+    assert(legacy.getJourneyCleared() === getJourneyStepForLevel('classic', 30), `T20c: Legacy classic L31 frontier must map to its journey step (got ${legacy.getJourneyCleared()})`);
+    const lu = legacy.getUnlockState().modes;
+    assert(lu.tower && lu.twist && lu.concert && lu.rush && lu.weekly && lu.custom, 'T20c: Legacy players (>=5 clears) must keep every previously opened mode');
+    const fresh3 = mkEngine({ v: { unlockedLevelByMode: { classic: 2 }, completed: { 'classic:c1': { stars: 3, moves: 5, time: 9 }, 'classic:c2': { stars: 3, moves: 5, time: 9 } } } });
+    assert(fresh3.getJourneyCleared() === 2 && !fresh3.getUnlockState().modes.tower, 'T20c: Early saves migrate without grandfathering');
+    legacy._clearTimers();
+    fresh3._clearTimers();
+  }
+
+  // [T20d] 连败计数写入存档：重启后第 3 次挑战仍触发连败护航
+  {
+    const ref = { v: null };
+    const fsEng = mkEngine(ref);
+    fsEng.save.unlockedLevelByMode.classic = 5;
+    for (let n = 0; n < 2; n++) {
+      fsEng.startLevel('classic', 3, { suppressMechanicIntro: true });
+      fsEng.deductHeart(); fsEng.deductHeart(); fsEng.deductHeart();
+    }
+    fsEng._clearTimers();
+    const reloaded = mkEngine(ref);
+    reloaded.startLevel('classic', 3, { suppressMechanicIntro: true });
+    assert(reloaded.state.failAssistActive === true, 'T20d: Fail streak must survive app restart and activate fail assist');
+    autoSolve(reloaded);
+    assert(!reloaded.save.failStreaks['classic:c4'], 'T20d: Clearing the level must reset its persisted fail streak');
+    reloaded._clearTimers();
+  }
+
+  // [T20e] 听音复刻：40 关顺序可解 + 示范 / 错音扣心 / 提示不乱序 / 复刻完成即胜
+  {
+    for (let i = 0; i < 40; i++) {
+      const b = buildLevel('echo', i);
+      const pitches = b.arrows.filter((a) => a.kind === 'pitch');
+      assert(pitches.length >= 3 && b.echo && b.echo.phrase.length === pitches.length, `T20e: Echo L${i + 1} must expose a phrase matching its ${pitches.length} pitch arrows`);
+      assert(!b.arrows.some((a) => ['ice', 'bomb', 'twin', 'key', 'lock', 'chime'].includes(a.kind)), `T20e: Echo L${i + 1} must not mix other mechanics`);
+      const vr = verifyEchoOrder(b.arrows, b.width, b.height);
+      assert(vr.ok === true, `T20e: Echo L${i + 1} must be solvable strictly in phrase order`);
+    }
+    const notes = [];
+    const toasts = [];
+    const eEng = mkEngine({ v: null }, { onToast: (t) => toasts.push(t), onMechanicIntro: () => {} }, { playEchoNote: (hz) => notes.push(hz) });
+    eEng.save.settings.unlockAllModes = true;
+    eEng.save.unlockedLevelByMode.echo = 10;
+    eEng.startLevel('echo', 3);
+    assert(eEng.state.echo && eEng.state.pendingMechanicIntro, 'T20e: First echo level must queue the echo intro card');
+    assert(eEng.state.arrows.filter((a) => a.kind === 'pitch').every((a) => a.pitchLabel === '♪'), 'T20e: Echo pitch arrows must hide order numbers');
+    let tt = 0;
+    for (let i = 0; i < 20; i++) eEng.step(0.05, (tt += 0.05));
+    assert(!eEng.state.echo.demoActive, 'T20e: Demo must wait for the intro card');
+    eEng.acknowledgeMechanicIntro();
+    for (let i = 0; i < 20; i++) eEng.step(0.05, (tt += 0.05));
+    assert(eEng.state.echo.demoActive, 'T20e: Demo must auto-start after the intro card');
+    await sleep(320 + eEng.state.echo.total * eEng.state.echo.demoStepMs + 260);
+    assert(!eEng.state.echo.demoActive && notes.length === eEng.state.echo.total, `T20e: Demo must play every phrase note once (got ${notes.length})`);
+    assert(eEng.state.echo.replaysLeft === 2 && eEng.replayEchoPhrase() === true && eEng.state.echo.replaysLeft === 1, 'T20e: Manual replay must cost one of 2 free replays');
+    eEng.state.echo.demoActive = false;
+    eEng.state.echo.demoToken++;
+    const freeNow = getFreeArrows(eEng.getActiveArrows(), eEng.state.width, eEng.state.height);
+    const wrong = freeNow.find((a) => a.kind === 'pitch' && a.pitchOrder !== eEng.state.nextPitchOrder);
+    if (wrong) {
+      const lv = eEng.state.lives;
+      eEng.handleArrowTap(wrong);
+      assert(eEng.state.lives === lv - 1 && wrong.state === 'idle', 'T20e: Wrong-order pitch tap must cost 1 heart and keep the arrow');
+      eEng.state.echo.demoActive = false;
+      eEng.state.echo.demoToken++;
+    }
+    for (let k = 0; k < 30; k++) {
+      const h = getEchoHint(eEng.getActiveArrows(), eEng.state.width, eEng.state.height, eEng.state.nextPitchOrder);
+      if (!h) break;
+      assert(h.kind !== 'pitch' || h.pitchOrder === eEng.state.nextPitchOrder, 'T20e: Echo hint must never suggest an out-of-order pitch arrow');
+      break;
+    }
+    assert(eEng.triggerChordBurst() === false || eEng.state.chordReady === false, 'T20e: Echo must not charge chord burst');
+    let victoryData = null;
+    eEng.ui.onVictory = (d) => { victoryData = d; };
+    autoSolve(eEng);
+    assert(eEng.state.status === 'victory' && eEng.state.nextPitchOrder > eEng.state.echo.total, 'T20e: Echo victory must trigger once the phrase is complete');
+    await sleep(520);
+    assert(victoryData && victoryData.mode === 'echo', 'T20e: Echo victory payload must be emitted');
+    eEng.startLevel('echo', 3, { suppressMechanicIntro: true });
+    eEng.toggleReverseMode();
+    assert(eEng.state.toolMode !== 'reverse' && eEng.buyReverseWithCoins(1) === false, 'T20e: Reverse must be blocked in echo mode');
+    eEng._clearTimers();
+  }
+
+  // [T20f] 群接龙：分享编解码 + 接力回放一致 + 每棒步数 + 同设备轮替 + 损坏链接 + 奖励与日上限 + 道具禁用
+  {
+    const ids = [0, 7, 35, 36, 200, 1295];
+    assert(JSON.stringify(decodeRelayMoves(encodeRelayMoves(ids))) === JSON.stringify(ids), 'T20f: Relay move history must round-trip via base36');
+    assert(decodeRelayMoves('<script>').length === 0 && decodeRelayMoves('1.2.zzzz.3').join(',') === '1,2,3', 'T20f: Relay move decoder must reject unsafe text');
+    assert(parseShareQuery('mode=relay&rid=%3Cx%3E&seed=5').valid === false, 'T20f: Invalid relay ids must be rejected');
+    assert(parseShareQuery('mode=echo&level=7').levelIdx === 6, 'T20f: Echo share links must parse');
+    assert(!/[︎️‍]/.test(formatShareTitle({ mode: 'relay', relayTurns: 3, relayLives: 2, relayStatus: 'active' })), 'T20f: Relay share title must be compliance-safe');
+
+    const evA = [];
+    const evB = [];
+    const A = mkEngine({ v: null }, { onRelayEvent: (p) => evA.push(p) });
+    const B = mkEngine({ v: null }, { onRelayEvent: (p) => evB.push(p) });
+    const C = mkEngine({ v: null }, { onRelayEvent: () => {} });
+    for (const e of [A, B, C]) e.save.journey.cleared = 24;
+    const fresh = mkEngine({ v: null });
+    assert(fresh.startRelay() === false, 'T20f: Starting a relay must be gated before its journey threshold');
+    fresh._clearTimers();
+
+    assert(A.startRelay({ seed: 777 }) !== false && A.state.relay && A.state.relay.role === 'active', 'T20f: Initiator must start as turn 1');
+    const par = A.state.parMoves;
+    assert(par >= RELAY_PAR_RANGE[0] - 6 && par <= RELAY_PAR_RANGE[1] + 6, `T20f: Relay board par (${par}) must sit near the relay window`);
+    assert(A.state.undoCharges === 0 && A.undo() === false && A.restartCurrentLevel() === false, 'T20f: Undo/restart must be blocked in relay');
+    A.toggleReverseMode();
+    assert(A.state.toolMode !== 'reverse', 'T20f: Reverse must be blocked in relay');
+    const playN = (e, n) => {
+      let t = 0;
+      for (let i = 0; i < n && e.state.status === 'playing'; i++) {
+        e.handleArrowTap(e._bestHint(e.getActiveArrows()));
+        for (let k = 0; k < 30; k++) e.step(0.05, (t += 0.05));
+      }
+    };
+    playN(A, RELAY_MOVES_PER_TURN);
+    assert(A.state.relay.role === 'finished' && A.state.status === 'relay_wait', `T20f: Turn must auto-end after ${RELAY_MOVES_PER_TURN} moves`);
+    let q = encodeShareQuery(A.getRelayShareOpts());
+    A.joinRelay(parseShareQuery(q));
+    assert(A.state.relay.role === 'view' && A.state.relay.reason === 'wait_others', 'T20f: Same device must wait for someone else before its next turn');
+    B.joinRelay(parseShareQuery(q));
+    assert(B.state.relay.role === 'active' && B.state.moves === RELAY_MOVES_PER_TURN && B.getActiveArrows().length === A.getActiveArrows().length, 'T20f: Joiner must replay the exact board state');
+    const corrupt = parseShareQuery(q.replace(/rmv=[^&]*/, 'rmv=zz.zy'));
+    C.joinRelay(corrupt);
+    assert(C.state.relay.reason === 'corrupt' && C.state.status === 'relay_view', 'T20f: Corrupted relay history must open read-only');
+    playN(B, 1);
+    assert(B.endRelayTurn() === true && B.state.relay.turns === 2, 'T20f: Manual hand-off after >=1 move must work');
+    // 轮流接力直到破阵
+    let cur = B;
+    q = encodeShareQuery(B.getRelayShareOpts());
+    let guard = 0;
+    while (guard++ < 40) {
+      const nxt = [A, C, B].find((e) => {
+        e.joinRelay(parseShareQuery(q));
+        return e.state.relay.role === 'active';
+      });
+      if (!nxt) break;
+      cur = nxt;
+      const coinsBefore = cur.save.coins;
+      playN(cur, RELAY_MOVES_PER_TURN);
+      if (cur.state.relay.status === 'done') {
+        assert(cur.save.coins - coinsBefore === RELAY_FINISH_COINS, `T20f: Finisher must earn +${RELAY_FINISH_COINS}`);
+        break;
+      }
+      q = encodeShareQuery(cur.getRelayShareOpts());
+    }
+    const doneQ = encodeShareQuery(cur.getRelayShareOpts());
+    if (cur.state.relay.status === 'done') {
+      const others = [A, B, C].filter((e) => e !== cur && e.save.relay.chains[cur.state.relay.chainId]?.turns > 0);
+      for (const e of others) {
+        const c0 = e.save.coins;
+        e.joinRelay(parseShareQuery(doneQ));
+        assert(e.save.coins - c0 === RELAY_PARTICIPANT_COINS && e.state.relay.status === 'done', 'T20f: Participants must claim the participant reward once');
+        const c1 = e.save.coins;
+        e.joinRelay(parseShareQuery(doneQ));
+        assert(e.save.coins === c1, 'T20f: Participant reward must not be claimable twice');
+      }
+    } else {
+      assert(false, 'T20f: Relay chain among 3 devices should reach the blue arrow');
+    }
+    // 日上限
+    const capE = mkEngine({ v: null });
+    let got = 0;
+    for (let i = 0; i < 6; i++) got += capE._grantRelayCoins(RELAY_FINISH_COINS);
+    assert(got === MAX_DAILY_RELAY_COINS, `T20f: Relay coins must be capped at ${MAX_DAILY_RELAY_COINS}/day`);
+    for (const e of [A, B, C, capE]) e._clearTimers();
+  }
+  console.log('[T20] Journey mainline + boss/unlock pacing, Echo melody mode, Group relay & persistent fail streaks verified');
 }
 
 const sourceListingJson = JSON.parse(

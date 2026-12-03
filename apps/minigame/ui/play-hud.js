@@ -23,6 +23,9 @@ export const MODE_HEADER_THEMES = {
   rush: { stops: ['#F97316', '#C2410C'], border: null, accent: '#FEF08A' },
   custom: { stops: ['#06B6D4', '#0E7490'], border: null, accent: '#FEF08A' },
   tower: { stops: ['#3B1C63', '#1E1038'], border: '#F59E0B', accent: '#FDE047' },
+  echo: { stops: ['#14B8A6', '#0E7490'], border: null, accent: '#FEF08A' },
+  relay: { stops: ['#10B981', '#065F46'], border: '#FDE047', accent: '#FEF08A' },
+  boss: { stops: ['#F59E0B', '#B45309'], border: '#FEF08A', accent: '#FFFFFF' },
 };
 
 /** 绘制小型矢量护盾徽标（试炼塔清音护盾） */
@@ -96,7 +99,8 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
   ctx.fillRect(0, 0, W, H);
 
   // 1. 9 模式专属语义渐变顶栏
-  const modeTheme = MODE_HEADER_THEMES[snap.mode] || MODE_HEADER_THEMES.classic;
+  const themeKey = snap.relay ? 'relay' : snap.journey && snap.journey.isBoss && !snap.isShareChallenge ? 'boss' : snap.mode;
+  const modeTheme = MODE_HEADER_THEMES[themeKey] || MODE_HEADER_THEMES.classic;
   const hdrGrad = ctx.createLinearGradient(0, 0, W, app.headerHeight);
   hdrGrad.addColorStop(0, modeTheme.stops[0]);
   hdrGrad.addColorStop(1, modeTheme.stops[1]);
@@ -143,7 +147,23 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
   ctx.textAlign = 'left';
   ctx.fillStyle = snap.mode === 'tower' ? '#FDE047' : '#FFFFFF';
   ctx.font = 'bold 14px sans-serif';
-  const rawTitle = snap.isShareChallenge
+  const INTERLUDE_SHORT = { clear_all: '全清', twist: '机关', concert: '乐章', echo: '复刻' };
+  const journeyTag = snap.journey
+    ? snap.journey.isBoss
+      ? '👑关主'
+      : snap.journey.interlude
+        ? `${snap.journey.icon}${INTERLUDE_SHORT[snap.journey.interlude] || snap.modeInfo?.title || ''}`
+        : snap.spec.name
+    : '';
+  const rawTitle = snap.relay
+    ? snap.relay.role === 'active'
+      ? `👥 接龙第${snap.relay.myTurnNum}棒`
+      : '👥 群接龙'
+    : snap.journey && !snap.isShareChallenge
+      ? `第${snap.journey.num}关 · ${journeyTag}`
+      : snap.mode === 'echo' && !snap.isShareChallenge
+        ? `🎧 第${snap.spec.num}句 · ${snap.echo?.songName || snap.spec.name}`
+        : snap.isShareChallenge
     ? snap.challengeMeta?.isHelpRequest
       ? '🆘 好友求援破阵'
       : snap.challengeMeta?.isPastPeriod
@@ -184,7 +204,21 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
   const shieldCx = heartsLeftEdge - 10;
   const rightStatsLimit = showShieldSlot ? shieldCx - 16 : heartsLeftEdge - 8;
 
-  if (snap.mode === 'rush') {
+  if (snap.relay) {
+    ctx.fillStyle = 'rgba(255,255,255,0.95)';
+    ctx.font = 'bold 12px sans-serif';
+    const r = snap.relay;
+    const relayMeta =
+      r.role === 'active'
+        ? `本棒剩 ${r.turnMovesLeft}/${r.movesPerTurn} 步 · 全龙 ${r.totalMoves} 步`
+        : `已传 ${r.turns} 棒 · 全龙 ${r.totalMoves} 步`;
+    ctx.fillText(fitCanvasText(ctx, relayMeta, rightStatsLimit - 18), 14, row2Y);
+  } else if (snap.echo) {
+    ctx.fillStyle = 'rgba(255,255,255,0.95)';
+    ctx.font = 'bold 12px sans-serif';
+    const echoMeta = `🎧 复刻 ${snap.echo.played}/${snap.echo.total} · ${snap.moves}步 · ♪${snap.coins}`;
+    ctx.fillText(fitCanvasText(ctx, echoMeta, rightStatsLimit - 18), 14, row2Y);
+  } else if (snap.mode === 'rush') {
     ctx.fillStyle = 'rgba(255,255,255,0.95)';
     ctx.font = 'bold 12px sans-serif';
     ctx.fillText(`⏰ ${Math.max(0, app.engine.rushTimeLeft).toFixed(1)}秒 · 积分 ${snap.rushScore}`, 14, row2Y);
@@ -311,7 +345,11 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
 
   // 2. 音乐律动条（4 柱动态 EQ + 共鸣满格金色流光边 + 预充能动画）
   const barY = app.headerHeight + 4;
-  const barW = snap.chordReady ? W - 126 : W - 28;
+  // 右侧动作键：共鸣齐飞 / 🎧 重听 / 👥 交棒（同一槽位，互斥）
+  const showEchoBtn = Boolean(snap.echo) && snap.status === 'playing';
+  const showRelayBtn = Boolean(snap.relay) && snap.relay.role === 'active';
+  const hasSideBtn = snap.chordReady || showEchoBtn || showRelayBtn;
+  const barW = hasSideBtn ? W - 126 : W - 28;
   ctx.fillStyle = theme.isDark ? '#1E293B' : '#F1F5F9';
   rrect(ctx, 14, barY, barW, 28, 14);
   ctx.fill();
@@ -364,7 +402,9 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
   ctx.font = 'bold 12px sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  const barLabel = `${snap.songShortName} (${snap.phraseProgress?.stepInPhrase || 0}/${snap.phraseProgress?.phraseLength || 8}) · ${ENSEMBLE_LABELS[snap.musicTier] || '清音独奏'}`;
+  const barLabel = snap.echo
+    ? `《${snap.echo.songName}》 ${snap.echo.played}/${snap.echo.total} 音${snap.echo.demoActive ? ' · 示范中' : ''}`
+    : `${snap.songShortName} (${snap.phraseProgress?.stepInPhrase || 0}/${snap.phraseProgress?.phraseLength || 8}) · ${ENSEMBLE_LABELS[snap.musicTier] || '清音独奏'}`;
   ctx.fillText(fitCanvasText(ctx, barLabel, barW - 44), 48, barY + 14);
   app._addBtn(14, barY, barW, 28, () => app._openAlbumModal('songs1'));
 
@@ -390,6 +430,38 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
     ctx.fillText('✨ 共鸣齐飞', 0, 0.5);
     ctx.restore();
     app._addBtn(cbX, barY, 92, 28, () => app.engine.triggerChordBurst());
+  } else if (showEchoBtn || showRelayBtn) {
+    const sbX = W - 106;
+    const enabled = showEchoBtn
+      ? !snap.echo.demoActive && snap.echo.replaysLeft > 0
+      : Boolean(snap.relay.canEndTurn);
+    const label = showEchoBtn
+      ? snap.echo.demoActive
+        ? '🎧 示范中'
+        : `🎧 重听×${snap.echo.replaysLeft}`
+      : snap.relay.canEndTurn
+        ? '👥 交棒'
+        : '👥 先放1支';
+    ctx.save();
+    ctx.globalAlpha = enabled ? 1 : 0.55;
+    const sbGrad = ctx.createLinearGradient(sbX, barY, sbX + 92, barY + 28);
+    sbGrad.addColorStop(0, showEchoBtn ? '#06B6D4' : '#10B981');
+    sbGrad.addColorStop(1, showEchoBtn ? '#0E7490' : '#047857');
+    ctx.fillStyle = sbGrad;
+    rrect(ctx, sbX, barY, 92, 28, 14);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.fillText(label, sbX + 46, barY + 14.5);
+    ctx.restore();
+    if (enabled) {
+      app._addBtn(sbX, barY, 92, 28, () => {
+        if (showEchoBtn) app.engine.replayEchoPhrase();
+        else app.engine.endRelayTurn();
+      });
+    }
   }
 
   // 3. 主棋盘画布
@@ -403,6 +475,37 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
         Number(snap.challengeMeta.friendMoves) > 0 ||
         snap.challengeMeta.isPastPeriod)
   );
+  let modeCapsule = null;
+  if (snap.relay) {
+    const r = snap.relay;
+    modeCapsule =
+      r.role === 'active'
+        ? { bg: '#059669', txt: `👥 第${r.myTurnNum}棒 · 还可放飞 ${r.turnMovesLeft} 支 · 共享❤${snap.lives}` }
+        : r.status === 'done'
+          ? { bg: '#D97706', txt: `🎉 ${r.turns} 棒接力破阵成功` }
+          : r.status === 'failed'
+            ? { bg: '#DC2626', txt: `💔 第 ${r.turns} 棒心碎` }
+            : { bg: '#475569', txt: `⏳ 等待群友接第 ${r.turns + 1} 棒` };
+  } else if (snap.echo && snap.status === 'playing') {
+    modeCapsule = snap.echo.demoActive
+      ? { bg: '#0891B2', txt: '🎧 认真听：发光的音符箭就是演奏顺序' }
+      : { bg: '#0F766E', txt: `🎧 下一个音：第 ${snap.echo.nextOrder}/${snap.echo.total} 个` };
+  }
+  if (!hasPkCapsule && modeCapsule) {
+    ctx.font = 'bold 11px sans-serif';
+    const maxCapW = snap.isPannedOrZoomed ? Math.max(130, W - 168) : W - 40;
+    const capTxt = fitCanvasText(ctx, modeCapsule.txt, maxCapW - 22);
+    const cw = Math.min(maxCapW, ctx.measureText(capTxt).width + 24);
+    const cx0 = snap.isPannedOrZoomed ? Math.min((W - cw) * 0.5, W - 82 - cw) : (W - cw) * 0.5;
+    const cy0 = app.boardTop + 6;
+    ctx.fillStyle = modeCapsule.bg;
+    rrect(ctx, Math.max(12, cx0), cy0, cw, 24, 12);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(capTxt, Math.max(12, cx0) + cw * 0.5, cy0 + 12);
+  }
   if (hasPkCapsule) {
     const meta = snap.challengeMeta;
     let pillBg = '#475569';
@@ -451,6 +554,10 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
   else if (snap.eagleEyeRemainingSec > 0)
     subText = `🔦 灵眸透视生效中（剩余 ${Math.ceil(snap.eagleEyeRemainingSec)} 秒免费射线预览）`;
   else if (snap.isOnboarding) subText = '👆 点击前方无遮挡的黑色箭头飞出，解救中央蓝箭！';
+  else if (snap.relay && snap.relay.role === 'active')
+    subText = `👥 每棒最多 ${snap.relay.movesPerTurn} 支，用完自动交棒 · 救出蓝箭的人 +30♪`;
+  else if (snap.relay) subText = '👥 点「分享」把接龙卡片发到群里，或回首页发起一条新接龙';
+  else if (snap.echo && !snap.bonusClearing) subText = '🎧 按示范的发光顺序放飞音符箭；奏错扣 1 心，普通箭可随意开路';
   else if (snap.bonusClearing) subText = '✨ 蓝箭已脱困！全向自由拨弦清场领 +15♪！';
   else if (snap.spec && snap.spec.desc) subText = snap.spec.desc;
   if (subText) {
@@ -503,7 +610,7 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
     },
     {
       key: 'reverse',
-      show: Boolean(uTools.reverse),
+      show: Boolean(uTools.reverse) && !snap.relay && !snap.echo,
       val: String(snap.reverseCharges),
       name: '反转',
       color: '#7C3AED',
@@ -513,7 +620,7 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
     },
     {
       key: 'undo',
-      show: Boolean(uTools.undo),
+      show: Boolean(uTools.undo) && !snap.relay,
       val: String(snap.undoCharges),
       name: '撤回',
       color: '#475569',
@@ -534,12 +641,12 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
     {
       key: 'restart',
       show: true,
-      val: '↻',
-      name: snap.mode === 'tower' && !snap.isShareChallenge ? '重爬' : '重来',
-      color: '#DC2626',
+      val: snap.relay ? '📤' : '↻',
+      name: snap.mode === 'tower' && !snap.isShareChallenge ? '重爬' : snap.relay ? '分享' : '重来',
+      color: snap.relay ? '#059669' : '#DC2626',
       active: false,
       disabled: false,
-      fn: () => app._restartCurrentLevel(),
+      fn: () => (snap.relay ? app._shareRelay() : app._restartCurrentLevel()),
     },
   ];
   const tools = allTools.filter((t) => t.show);
@@ -578,5 +685,6 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
     ctx.fillText(HEALTH_NOTICE_LINE2, W * 0.5, noticeY + 22);
   }
 
-  return { hasPkCapsule };
+  // 听音复刻 / 群接龙状态胶囊与 Ghost PK 胶囊占同一位置：Toast 统一下移避让
+  return { hasPkCapsule: hasPkCapsule || Boolean(modeCapsule) };
 }

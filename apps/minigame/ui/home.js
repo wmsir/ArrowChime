@@ -8,8 +8,15 @@
  *  - 严格零 U+FE0E/U+FE0F/U+200D、纯 arcTo 圆角绘制
  */
 
-import { formatDifficultyTier, getLevelSpec, getTodayKey, getWeekKey, REALMS } from '../core/levels.js';
+import { JOURNEY_UNLOCKS } from '../core/engine.js';
+import { getTodayKey, getWeekKey } from '../core/levels.js';
 import { APP_VERSION } from '../core/version.js';
+
+/** 「主线 N 关解锁」统一短文案 */
+export function journeyUnlockTip(modeId) {
+  const need = JOURNEY_UNLOCKS[modeId];
+  return need ? `主线${need}关解锁` : '继续闯关解锁';
+}
 
 export const HEALTH_NOTICE_LINE1 = '抵制不良游戏，拒绝盗版游戏。注意自我保护，谨防受骗上当。';
 export const HEALTH_NOTICE_LINE2 = '适度游戏益脑，沉迷游戏伤身。合理安排时间，享受健康生活。';
@@ -234,14 +241,9 @@ export function renderHomeScreen(app, ctx, W, H, snap) {
     lay.heroY + lay.heroH - (lay.ultraTight ? 6 : 8)
   );
 
-  // 2. 主按钮：开始/继续第 N 关 + 内嵌境界进度条 + 右上角「琴心连胜」焰标胶囊
-  const classicIdx = app.engine.getSavedLevelIdx('classic');
-  const classicSpec = getLevelSpec('classic', classicIdx);
-  const tier = formatDifficultyTier(classicSpec.difficulty);
-  const realmIdx = Math.min(REALMS.length - 1, Math.floor(classicIdx / 100));
-  const realm = REALMS[realmIdx];
-  const realmPos = (classicIdx % 100) + 1;
-  const realmRatio = Math.max(0.04, Math.min(1, realmPos / 100));
+  // 2. 主按钮：闯关之路下一关（插曲 / 关主战自动编排）+ 内嵌境界进度条 + 右上角「琴心连胜」焰标胶囊
+  const jInfo = app.engine.getJourneyContinueInfo();
+  const realmRatio = Math.max(0.04, Math.min(1, jInfo.realmStep / jInfo.realmSize));
 
   ctx.save();
   ctx.fillStyle = '#FFFFFF';
@@ -249,21 +251,24 @@ export function renderHomeScreen(app, ctx, W, H, snap) {
   ctx.fill();
   ctx.restore();
 
-  ctx.fillStyle = '#1D4ED8';
+  ctx.fillStyle = jInfo.isBoss ? '#B45309' : '#1D4ED8';
   ctx.font = lay.ultraTight ? 'bold 17px sans-serif' : 'bold 19px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const playTitle =
-    classicIdx === 0 && snap.clearedCount === 0 ? '▶ 开始第 1 关' : `▶ 继续第 ${classicIdx + 1} 关`;
-  ctx.fillText(playTitle, W * 0.5, lay.playY + (lay.ultraTight ? 19 : 22));
+  const playTitle = jInfo.isFresh
+    ? '▶ 开始第 1 关'
+    : jInfo.isBoss
+      ? `👑 挑战第 ${jInfo.num} 关 · 关主`
+      : `▶ 继续第 ${jInfo.num} 关`;
+  ctx.fillText(fitCanvasText(ctx, playTitle, contentW - 24), W * 0.5, lay.playY + (lay.ultraTight ? 19 : 22));
 
   ctx.fillStyle = '#64748B';
   ctx.font = '11px sans-serif';
-  ctx.fillText(
-    fitCanvasText(ctx, `${realm.badge}${realm.short} · ${classicSpec.name} · ${tier.label}`, contentW - 36),
-    W * 0.5,
-    lay.playY + (lay.ultraTight ? 36 : 42)
-  );
+  const bossTip = jInfo.isBoss ? '首通+20♪' : `距关主${jInfo.stepsToBoss}关`;
+  const playSub = jInfo.interlude
+    ? `${jInfo.realm.badge}${jInfo.realm.short} · ${jInfo.icon}${jInfo.modeTitle}插曲 · ${bossTip}`
+    : `${jInfo.realm.badge}${jInfo.realm.short} · ${jInfo.levelName} · ${jInfo.tierLabel} · ${bossTip}`;
+  ctx.fillText(fitCanvasText(ctx, playSub, contentW - 36), W * 0.5, lay.playY + (lay.ultraTight ? 36 : 42));
 
   // 主按钮内嵌境界进度条（底部精致细轨）
   const pBarW = contentW - 36;
@@ -311,7 +316,7 @@ export function renderHomeScreen(app, ctx, W, H, snap) {
     ctx.fillText(streakLabel, stX + stW * 0.5, stY + stH * 0.5 + 0.5);
   }
 
-  app._addBtn(padX, lay.playY, contentW, lay.playH, () => app._enterPlayMode('classic', classicIdx));
+  app._addBtn(padX, lay.playY, contentW, lay.playH, () => app._enterPlayMode('journey', jInfo.stepIdx));
 
   // 3. 2×2 核心玩法与留存卡：每日挑战 | 清音试炼塔 | 唱片装扮 | 悬赏手账
   const todayStr = getTodayKey();
@@ -321,8 +326,9 @@ export function renderHomeScreen(app, ctx, W, H, snap) {
 
   const towerInfo = snap.tower || app.engine.getTowerState();
   const towerUnlocked = Boolean(snap.unlocks?.modes?.tower);
+  const dailyUnlocked = Boolean(snap.unlocks?.modes?.daily);
   const towerSub = !towerUnlocked
-    ? '过3关解锁'
+    ? journeyUnlockTip('tower')
     : towerInfo.activeRun
       ? `续爬 F${towerInfo.activeRun.floor} · ❤×${towerInfo.activeRun.lives}`
       : towerInfo.bestFloor > 0
@@ -337,12 +343,26 @@ export function renderHomeScreen(app, ctx, W, H, snap) {
     {
       id: 'daily',
       label: `每日挑战 ${todayMonth}/${todayDay}`,
-      sub: snap.dailyCompletedToday ? `✓ 已破 · 余${countdownHM}` : `全球同题 · 余${countdownHM}`,
-      bg: 'rgba(255,255,255,0.18)',
-      border: snap.dailyCompletedToday ? 'rgba(52,211,153,0.55)' : 'rgba(254,240,138,0.45)',
+      sub: !dailyUnlocked
+        ? `🔒 ${journeyUnlockTip('daily')}`
+        : snap.dailyCompletedToday
+          ? `✓ 已破 · 余${countdownHM}`
+          : `全球同题 · 余${countdownHM}`,
+      bg: dailyUnlocked ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.12)',
+      border: !dailyUnlocked
+        ? 'rgba(255,255,255,0.2)'
+        : snap.dailyCompletedToday
+          ? 'rgba(52,211,153,0.55)'
+          : 'rgba(254,240,138,0.45)',
       liveCal: true,
       badgeCount: 0,
-      fn: () => app._enterPlayMode('daily', 0),
+      fn: () => {
+        if (!dailyUnlocked) {
+          app._showToast(`🔒 每日挑战：${journeyUnlockTip('daily')}（可在设置中一键全开）`, 2200);
+          return;
+        }
+        app._enterPlayMode('daily', 0);
+      },
     },
     {
       id: 'tower',
@@ -355,7 +375,7 @@ export function renderHomeScreen(app, ctx, W, H, snap) {
       highlight: towerUnlocked && Boolean(towerInfo.activeRun),
       fn: () => {
         if (!towerUnlocked) {
-          app._showToast('🔒 清音试炼塔：过 3 关解锁（可在设置中一键全开）', 2200);
+          app._showToast(`🔒 清音试炼塔：${journeyUnlockTip('tower')}（可在设置中一键全开）`, 2200);
           return;
         }
         app._enterTowerMode();
@@ -435,22 +455,23 @@ export function renderHomeScreen(app, ctx, W, H, snap) {
     app._addBtn(cx, cy, cw, lay.cardH, c.fn);
   });
 
-  // 4. 紧凑 5 玩法胶囊条：全清 | 机关 | 乐章 | 冲刺 | 周试（矢量实时周历徽标，告别固定 7月17日 Emoji）
+  // 4. 紧凑 6 玩法胶囊条：复刻 | 全清 | 机关 | 乐章 | 冲刺 | 周试（随主线闯关之路逐步开放）
   const weekKeyStr = getWeekKey();
   const weekNumLabel = `W${String(Number(weekKeyStr.slice(6)) || 1)}`;
   const modePills = [
-    { id: 'clear_all', icon: '✨', lbl: '全清', unlockTip: '过2关解锁' },
-    { id: 'twist', icon: '🧩', lbl: '机关', unlockTip: '过4关解锁' },
-    { id: 'concert', icon: '🎼', lbl: '乐章', unlockTip: '过5关解锁' },
-    { id: 'rush', icon: '⚡', lbl: '冲刺', unlockTip: '过3关解锁' },
-    { id: 'weekly', icon: '', liveWeek: true, lbl: snap.weeklyCompletedThisWeek ? '周✓' : '周试', unlockTip: '每周同题' },
+    { id: 'echo', icon: '🎧', lbl: '复刻' },
+    { id: 'clear_all', icon: '✨', lbl: '全清' },
+    { id: 'twist', icon: '🧩', lbl: '机关' },
+    { id: 'concert', icon: '🎼', lbl: '乐章' },
+    { id: 'rush', icon: '⚡', lbl: '冲刺' },
+    { id: 'weekly', icon: '', liveWeek: true, lbl: snap.weeklyCompletedThisWeek ? '周✓' : '周试' },
   ];
   const mpGap = 6;
   const mpW = (contentW - mpGap * (modePills.length - 1)) / modePills.length;
   modePills.forEach((mp, idx) => {
     const mx = padX + idx * (mpW + mpGap);
     const my = lay.modeStripY;
-    const unlocked = mp.id === 'weekly' ? true : Boolean(snap.unlocks?.modes?.[mp.id]);
+    const unlocked = Boolean(snap.unlocks?.modes?.[mp.id]);
 
     ctx.fillStyle = unlocked ? 'rgba(255,255,255,0.18)' : 'rgba(15,23,42,0.18)';
     rrect(ctx, mx, my, mpW, lay.modeStripH, 11);
@@ -474,7 +495,7 @@ export function renderHomeScreen(app, ctx, W, H, snap) {
 
     app._addBtn(mx, my, mpW, lay.modeStripH, () => {
       if (!unlocked) {
-        app._showToast(`🔒 ${mp.lbl}玩法：${mp.unlockTip}（可在设置中一键全开）`, 2200);
+        app._showToast(`🔒 ${mp.lbl}玩法：${journeyUnlockTip(mp.id)}（可在设置中一键全开）`, 2200);
         return;
       }
       const targetIdx =
@@ -483,19 +504,31 @@ export function renderHomeScreen(app, ctx, W, H, snap) {
     });
   });
 
-  // 5. 双键功能栏：选关与工坊 | 微信好友排行（彻底消除工坊重复入口）
-  const utilGap = 10;
-  const uw = (contentW - utilGap) * 0.5;
+  // 5. 三键功能栏：选关与工坊 | 👥 群接龙 | 微信好友排行
+  const utilGap = 8;
+  const uw = (contentW - utilGap * 2) / 3;
+  const relayUnlocked = Boolean(snap.unlocks?.modes?.relay);
   const utils = [
-    { lbl: '🗺 选关与工坊', fn: () => app._openLevelsModal('campaign') },
+    { lbl: '🗺 选关工坊', fn: () => app._openLevelsModal('campaign') },
     {
-      lbl: app._activeShareTicket ? '👥 本群 / 好友榜' : '🏆 微信好友排行',
+      lbl: relayUnlocked ? '👥 群接龙' : '🔒 群接龙',
+      highlight: relayUnlocked,
+      fn: () => {
+        if (!relayUnlocked) {
+          app._showToast(`🔒 群接龙破阵：${journeyUnlockTip('relay')}（可在设置中一键全开）`, 2200);
+          return;
+        }
+        app._enterRelay(() => app.engine.startRelay());
+      },
+    },
+    {
+      lbl: app._activeShareTicket ? '👥 本群榜' : '🏆 好友排行',
       fn: () => app._openFriendRank('campaign'),
     },
   ];
   utils.forEach((ub, i) => {
     const ux = padX + i * (uw + utilGap);
-    ctx.fillStyle = 'rgba(255,255,255,0.21)';
+    ctx.fillStyle = ub.highlight ? 'rgba(16, 185, 129, 0.42)' : 'rgba(255,255,255,0.21)';
     rrect(ctx, ux, lay.utilY, uw, lay.utilH, 12);
     ctx.fill();
     ctx.fillStyle = '#FFFFFF';

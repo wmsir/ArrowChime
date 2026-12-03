@@ -16,21 +16,31 @@ import { AnalyticsTracker } from './analytics.js';
 import { ARROW_SKINS, BoardRenderer, sampleArrowTrack, THEMES } from './canvas-renderer.js';
 import { createRng, hashString } from './generator.js';
 import {
+  ALL_SHAPE_IDS,
   buildLevel,
   CAMPAIGN_LEVEL_COUNT,
   formatDifficultyTier,
   getChapterSummary,
+  getLevelSpec,
   getTodayKey,
   getWeekKey,
   MODE_INFO,
   prewarmLevel,
   REALMS,
 } from './levels.js';
-import { MelodyDirector, SONG_UNLOCK_RULES, SONGS, TIMBRE_CATALOG } from './melodies.js';
+import {
+  getJourneyBlockProgress,
+  getJourneyStep,
+  getJourneyStepForLevel,
+  getNextJourneyUnlock,
+  JOURNEY_UNLOCKS,
+} from './journey.js';
+import { MelodyDirector, midiToHz, SONG_UNLOCK_RULES, SONGS, TIMBRE_CATALOG } from './melodies.js';
 import {
   buildOccupancyGrid,
   checkArrowEscape,
   getDirection,
+  getEchoHint,
   getFreeArrows,
   getHead,
   getOptimalHint,
@@ -87,7 +97,22 @@ export const ARROW_SKIN_CATALOG = [
   { id: 'starlight', name: '星尘羽箭', icon: '★', desc: '紫金星尘箭锋与梦幻星光尾迹（过500关免费解锁）', coins: 320, milestoneLevel: 500 },
 ];
 export const ZOOM_STEPS = [1, 1.35, 1.75];
-export const CAMPAIGN_MODES = ['classic', 'clear_all', 'twist', 'concert'];
+export const CAMPAIGN_MODES = ['classic', 'clear_all', 'twist', 'concert', 'echo'];
+export { JOURNEY_UNLOCKS };
+
+/** 👥 群接龙破阵：每棒最多放飞 4 支；同一设备同一条龙最多接 3 棒（且需有他人接过之后才可再接） */
+export const RELAY_MOVES_PER_TURN = 4;
+export const RELAY_MAX_TURNS_PER_DEVICE = 3;
+/** 接龙棋盘最优步窗口：约 3–5 棒理论可破，真实群聊 4–8 棒，人人都有参与感 */
+export const RELAY_PAR_RANGE = [10, 20];
+export const RELAY_FINISH_COINS = 30;
+export const RELAY_PARTICIPANT_COINS = 15;
+export const MAX_DAILY_RELAY_COINS = 90;
+export const RELAY_MAX_MOVES = 300;
+/** 🎧 听音复刻：每关可主动重听示范 2 次（错音后的自动重放不占次数） */
+export const ECHO_FREE_REPLAYS = 2;
+/** 👑 主线关主战首通额外奖励（独立于双倍领币基数） */
+export const JOURNEY_BOSS_BONUS_COINS = 20;
 export const FREE_DAILY_HINTS = 5;
 export const HINT_PACK_COST = 15;
 export const REVERSE_PACK_COST = 20;
@@ -142,12 +167,19 @@ export const MECHANIC_INTRO_CARDS = {
     summary: '标有数字 1 / 2 / 3 的青色音高箭按顺序放飞可奏出华彩音阶，首通额外获赠 +5 音符币并快速充能！',
     tip: '乱序放飞不会扣心，按 1→2→3 顺序放飞即可领取连奏奖励。',
   },
+  echo: {
+    id: 'echo',
+    icon: '🎧',
+    title: '新玩法 · 听音复刻',
+    summary: '开局会示范一句旋律：标着 ♪ 的青色音符箭按顺序依次发光并奏响。记住顺序，再按同样顺序把它们放飞，就能把旋律原样奏回来！',
+    tip: '普通黑箭可以随时放飞来开路；音符箭放错顺序会扣 1 颗心并自动重放示范。记不住时点「🎧 重听」。',
+  },
 };
 
 /** 规范化启动/分享参数签名（用于小游戏 onShow 防切后台重复开局） */
 export function buildLaunchQueryKey(opts) {
   const q = (opts && opts.query) || {};
-  const fields = ['mode', 'level', 'fm', 'fs', 'ft', 'help', 'tag', 'date', 'week', 'floor', 'shape', 'diff', 'obj', 'twist', 'seed'];
+  const fields = ['mode', 'level', 'fm', 'fs', 'ft', 'help', 'tag', 'date', 'week', 'floor', 'shape', 'diff', 'obj', 'twist', 'seed', 'rid', 'rmv', 'rlv', 'rpc', 'rst'];
   const parts = [];
   for (const k of fields) {
     if (q[k] !== undefined && q[k] !== null && String(q[k]) !== '') {
@@ -301,13 +333,25 @@ const DEFAULT_SAVE = {
     clear_all: 0,
     twist: 0,
     concert: 0,
+    echo: 0,
   },
   unlockedLevelByMode: {
     classic: 0,
     clear_all: 0,
     twist: 0,
     concert: 0,
+    echo: 0,
   },
+  journey: {
+    cleared: 0,
+    legacy: false,
+  },
+  relay: {
+    chains: {},
+    coinsDate: '',
+    coinsToday: 0,
+  },
+  failStreaks: {},
   achievements: [],
   telemetry: {
     levels: {},
@@ -405,7 +449,7 @@ export function mergeSave(raw, nowTs = Date.now()) {
     for (const [k, rec] of Object.entries(base.completed)) {
       if (typeof k !== 'string' || !k.includes(':') || !rec || typeof rec !== 'object') continue;
       const modePrefix = k.split(':')[0];
-      if (!['classic', 'clear_all', 'twist', 'concert', 'daily', 'weekly', 'custom'].includes(modePrefix)) continue;
+      if (!['classic', 'clear_all', 'twist', 'concert', 'echo', 'daily', 'weekly', 'custom'].includes(modePrefix)) continue;
       const stars = Math.max(1, Math.min(3, sanitizeNonNegInt(rec.stars, 1, 3)));
       const moves = sanitizeNonNegInt(rec.moves, 1, 99999);
       const timeNum = Number(rec.time);
@@ -596,6 +640,64 @@ export function mergeSave(raw, nowTs = Date.now()) {
       ? base.lastTomorrowPreviewDate
       : '';
 
+  // 🗺 闯关之路：新存档从第 1 步开始；v1.0.8 及更早的老存档按蓝箭主线进度无缝落位（之前错过的插曲不追补），
+  // 且老玩家（旧规则下已全开模式）保留全部模式解锁，绝不因新解锁节奏「倒退」。
+  let journey;
+  const rawJourney = base.journey && typeof base.journey === 'object' ? base.journey : null;
+  if (rawJourney && Number.isFinite(Number(rawJourney.cleared))) {
+    journey = {
+      cleared: sanitizeNonNegInt(rawJourney.cleared, 0, 999999),
+      legacy: Boolean(rawJourney.legacy),
+    };
+  } else {
+    const oldClears = Math.max(
+      Object.keys(completed).filter((k) => ['classic', 'clear_all', 'twist', 'concert'].includes(k.split(':')[0])).length,
+      sanitizeNonNegInt(base.stats?.totalLevelsCleared, 0)
+    );
+    journey = {
+      cleared: Math.max(0, getJourneyStepForLevel('classic', unlockedLevelByMode.classic)),
+      legacy: oldClears >= 5,
+    };
+  }
+
+  // 👥 群接龙参与记录清洗（最多保留 40 条最近的龙）
+  const relayChains = {};
+  const rawRelay = base.relay && typeof base.relay === 'object' ? base.relay : {};
+  if (rawRelay.chains && typeof rawRelay.chains === 'object') {
+    const entries = Object.entries(rawRelay.chains)
+      .filter(([cid, rec]) => /^[a-z0-9]{6,12}$/.test(cid) && rec && typeof rec === 'object')
+      .map(([cid, rec]) => [
+        cid,
+        {
+          turns: sanitizeNonNegInt(rec.turns, 0, RELAY_MAX_TURNS_PER_DEVICE),
+          lastPc: sanitizeNonNegInt(rec.lastPc, 0, 99),
+          claimed: Boolean(rec.claimed),
+          ts: sanitizeNonNegInt(rec.ts, 0, 99999999999999),
+        },
+      ])
+      .sort((a, b) => b[1].ts - a[1].ts)
+      .slice(0, 40);
+    for (const [cid, rec] of entries) relayChains[cid] = rec;
+  }
+  const relayCoinsDate =
+    typeof rawRelay.coinsDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rawRelay.coinsDate) ? rawRelay.coinsDate : '';
+  const relay = {
+    chains: relayChains,
+    coinsDate: relayCoinsDate,
+    coinsToday: relayCoinsDate === today ? sanitizeNonNegInt(rawRelay.coinsToday, 0, MAX_DAILY_RELAY_COINS) : 0,
+  };
+
+  // 连败次数跨重启持久化（关掉游戏再进仍能触发连败护航；最多保留 30 条）
+  const failStreaks = {};
+  if (base.failStreaks && typeof base.failStreaks === 'object') {
+    for (const [k, v] of Object.entries(base.failStreaks).slice(-30)) {
+      if (typeof k === 'string' && k.includes(':') && k.length <= 64 && CAMPAIGN_MODES.includes(k.split(':')[0])) {
+        const n = sanitizeNonNegInt(v, 0, 99);
+        if (n > 0) failStreaks[k] = n;
+      }
+    }
+  }
+
   return {
     completed,
     theme,
@@ -642,6 +744,9 @@ export function mergeSave(raw, nowTs = Date.now()) {
     },
     lastLevelByMode,
     unlockedLevelByMode,
+    journey,
+    relay,
+    failStreaks,
     achievements: Array.isArray(base.achievements)
       ? Array.from(new Set(base.achievements.filter((a) => VALID_ACH_IDS.has(a))))
       : [],
@@ -715,7 +820,8 @@ export class ArrowChimeEngine {
     this._lastConcertBeatIdx = -1;
     this._lastVictoryCoins = 0;
     this._doubleCoinsClaimed = false;
-    this._consecutiveFailsByKey = {};
+    /** 当前对局所属闯关之路步号（0-based；非主线进入时为 null） */
+    this.journeyStepIdx = null;
 
     this.state = {
       width: 19,
@@ -774,6 +880,12 @@ export class ArrowChimeEngine {
     };
 
     this._pendingTimers = [];
+  }
+
+  /** 连败次数（v1.0.9 起持久化在存档 failStreaks 中，重启后仍可触发连败护航；保留旧字段名兼容） */
+  get _consecutiveFailsByKey() {
+    if (!this.save.failStreaks || typeof this.save.failStreaks !== 'object') this.save.failStreaks = {};
+    return this.save.failStreaks;
   }
 
   attachCanvas(canvas, ctx, cssW, cssH, dpr) {
@@ -905,21 +1017,53 @@ export class ArrowChimeEngine {
     return maxLvl;
   }
 
-  /** 渐进式模式与工具解锁状态（避免新手首屏信息过载；老玩家或开启「全模式预览」则全开） */
+  /** 闯关之路已完成步数（主线进度） */
+  getJourneyCleared() {
+    return Math.max(0, Number(this.save.journey?.cleared) || 0);
+  }
+
+  /** 玩家是否已在某模式留下过进度（老玩家/已玩过的模式永不因新解锁节奏被重新上锁） */
+  _hasModeProgress(id) {
+    const sv = this.save;
+    if (isCampaignMode(id)) {
+      if ((sv.unlockedLevelByMode?.[id] || 0) > 0) return true;
+      return Object.keys(sv.completed || {}).some((k) => k.startsWith(`${id}:`));
+    }
+    if (id === 'daily') return (sv.stats?.dailyCompletedDates || []).length > 0;
+    if (id === 'weekly') return (sv.stats?.weeklyCompletedKeys || []).length > 0;
+    if (id === 'tower') return (sv.tower?.bestFloor || 0) > 0 || Boolean(sv.tower?.activeRun);
+    if (id === 'rush') return (sv.bestRush || 0) > 0;
+    if (id === 'relay') return Object.keys(sv.relay?.chains || {}).length > 0;
+    if (id === 'custom') return Object.keys(sv.completed || {}).some((k) => k.startsWith('custom:'));
+    return false;
+  }
+
+  /**
+   * 渐进式模式与工具解锁状态：按闯关之路进度把新玩法拉开到前 60 步逐个开放（不再前 5 关全塞给新手）；
+   * 老玩家（旧规则下已全开）、已玩过的模式或开启「全模式预览」则直接开放。
+   */
   getUnlockState() {
-    const clears = Math.max(this.getClearedCampaignCount(), this.save.stats?.totalLevelsCleared || 0);
-    const all = Boolean(this.save.settings?.unlockAllModes) || clears >= 5;
+    const legacyClears = Math.max(this.getClearedCampaignCount(), this.save.stats?.totalLevelsCleared || 0);
+    const journeyCleared = this.getJourneyCleared();
+    const clears = Math.max(legacyClears, journeyCleared);
+    const all = Boolean(this.save.settings?.unlockAllModes) || Boolean(this.save.journey?.legacy);
+    const reach = (id) => all || journeyCleared >= (JOURNEY_UNLOCKS[id] || 0) || this._hasModeProgress(id);
     return {
       clears,
+      journeyCleared,
+      nextUnlock: all ? null : getNextJourneyUnlock(journeyCleared),
       modes: {
         classic: true,
-        clear_all: all || clears >= 2,
-        daily: all || clears >= 2,
-        weekly: all || clears >= 3,
-        rush: all || clears >= 3,
-        tower: all || clears >= 3,
-        twist: all || clears >= 4,
-        concert: all || clears >= 5,
+        clear_all: reach('clear_all'),
+        daily: reach('daily'),
+        weekly: reach('weekly'),
+        rush: reach('rush'),
+        tower: reach('tower'),
+        twist: reach('twist'),
+        concert: reach('concert'),
+        echo: reach('echo'),
+        relay: reach('relay'),
+        custom: reach('custom'),
       },
       tools: {
         hint: true,
@@ -1128,6 +1272,19 @@ export class ArrowChimeEngine {
         current: 1,
         target: 1,
         ratio: 1,
+      };
+    }
+
+    const nextUnlock = this.getUnlockState().nextUnlock;
+    if (nextUnlock && nextUnlock.stepsLeft <= 6) {
+      const jc = this.getJourneyCleared();
+      return {
+        kind: 'journey_unlock',
+        icon: '🔓',
+        label: `再过 ${nextUnlock.stepsLeft} 关开放新玩法「${nextUnlock.name}」`,
+        current: jc,
+        target: nextUnlock.need,
+        ratio: Math.max(0.08, Math.min(1, jc / Math.max(1, nextUnlock.need))),
       };
     }
 
@@ -1771,14 +1928,102 @@ export class ArrowChimeEngine {
     return true;
   }
 
+  /** 闯关之路某一步对应的 completed 记录 key */
+  _journeyStepKey(step) {
+    const spec = getLevelSpec(step.mode, step.levelIdx);
+    return `${step.mode}:${spec.id}`;
+  }
+
+  /**
+   * 🗺 闯关之路「继续」信息（首页大按钮 / 结算页下一关文案，双端共用）。
+   */
+  getJourneyContinueInfo(stepIdx = this.getJourneyCleared()) {
+    const cleared = this.getJourneyCleared();
+    const idx = Math.max(0, Math.min(cleared, Math.floor(Number(stepIdx)) || 0));
+    const step = getJourneyStep(idx);
+    const spec = getLevelSpec(step.mode, step.levelIdx);
+    const prog = getJourneyBlockProgress(idx);
+    const realmIdx = Math.min(REALMS.length - 1, Math.floor(step.block / 10));
+    const realm = REALMS[realmIdx];
+    const realmSize = 120;
+    return {
+      stepIdx: idx,
+      num: idx + 1,
+      cleared,
+      mode: step.mode,
+      levelIdx: step.levelIdx,
+      kind: step.kind,
+      interlude: step.interlude,
+      isBoss: step.isBoss,
+      label: step.label,
+      icon: step.icon,
+      modeTitle: MODE_INFO[step.mode]?.title || '',
+      levelName: spec.name,
+      tierLabel: (spec.diffTier || formatDifficultyTier(spec.difficulty)).label,
+      stepsToBoss: prog.stepsToBoss,
+      blockDone: prog.doneInBlock,
+      blockSize: prog.blockSize,
+      realm: { badge: realm.badge, short: realm.short, name: realm.name },
+      realmStep: (idx % realmSize) + 1,
+      realmSize,
+      isFresh: idx === 0 && this.getClearedCampaignCount() === 0,
+      isCompleted: Boolean(this.save.completed[this._journeyStepKey(step)]),
+    };
+  }
+
+  /** 进入闯关之路第 stepIdx 步（默认下一步；不允许越过已解锁进度） */
+  startJourneyStep(stepIdx = this.getJourneyCleared(), options = {}) {
+    const cleared = this.getJourneyCleared();
+    const idx = Math.max(0, Math.min(cleared, Math.floor(Number(stepIdx)) || 0));
+    const step = getJourneyStep(idx);
+    if (step.levelIdx > this.getMaxUnlockedIdx(step.mode)) {
+      this.save.unlockedLevelByMode[step.mode] = step.levelIdx;
+    }
+    const { clampToUnlocked, ...rest } = options || {};
+    return this.startLevel(step.mode, step.levelIdx, { ...rest, journeyStep: idx });
+  }
+
+  /**
+   * 通关后推进闯关之路：与进入方式无关，只要打通的正是「主线下一步」对应关卡就前进，
+   * 并顺带跳过之后已在自由模式里打通过的步（最多连跳 24 步）。
+   */
+  _advanceJourneyOnClear(mode, levelIdx) {
+    if (!this.save.journey || typeof this.save.journey !== 'object') this.save.journey = { cleared: 0, legacy: false };
+    const j = this.save.journey;
+    const exp = getJourneyStep(j.cleared);
+    if (exp.mode !== mode || exp.levelIdx !== levelIdx) return null;
+    const fromStep = j.cleared;
+    j.cleared++;
+    let guard = 0;
+    while (guard++ < 24) {
+      const nxt = getJourneyStep(j.cleared);
+      if (!this.save.completed[this._journeyStepKey(nxt)]) break;
+      j.cleared++;
+    }
+    const newlyUnlocked = this.save.journey.legacy || this.save.settings?.unlockAllModes
+      ? []
+      : Object.entries(JOURNEY_UNLOCKS)
+          // 主线插曲模式（消除/机关/乐章/复刻）在解锁前就会作为插曲关玩到，因此不以「已有进度」排除
+          .filter(([id, need]) => need > fromStep && need <= j.cleared && (isCampaignMode(id) || !this._hasModeProgress(id)))
+          .map(([id]) => id);
+    return { fromStep, cleared: j.cleared, step: exp, newlyUnlocked };
+  }
+
   /** 跨端统一：计算点击「下一关」时的目标模式与参数 */
   resolveNextLevelTarget() {
     const s = this.state;
+    if (s.relay) {
+      return { mode: 'journey', arg: this.getJourneyCleared(), options: {} };
+    }
     if (s.isShareChallenge) {
-      return { mode: 'classic', arg: this.getMaxUnlockedIdx('classic'), options: {} };
+      return { mode: 'journey', arg: this.getJourneyCleared(), options: {} };
+    }
+    if (this.journeyStepIdx != null && isCampaignMode(this.mode)) {
+      const nextStep = Math.min(this.getJourneyCleared(), this.journeyStepIdx + 1);
+      return { mode: 'journey', arg: nextStep, options: {} };
     }
     if (this.mode === 'daily' || this.mode === 'weekly') {
-      return { mode: 'classic', arg: this.getSavedLevelIdx('classic'), options: { clampToUnlocked: true } };
+      return { mode: 'journey', arg: this.getJourneyCleared(), options: {} };
     }
     if (this.mode === 'tower') {
       return { mode: 'tower', arg: 1, options: {} };
@@ -1795,6 +2040,10 @@ export class ArrowChimeEngine {
 
   /** 跨端统一：重开当前关（自动保留好友同题挑战态或自定义种子；试炼塔重开视为放弃本轮从 F1 重爬） */
   restartCurrentLevel(reason = 'restart') {
+    if (this.state.relay) {
+      this.ui.onToast?.('👥 接龙进行中不能重来：每一步都会传给下一位群友哦', 2200);
+      return false;
+    }
     this.abandonCurrentLevel(reason);
     if (this.mode === 'tower' && !this.state.isShareChallenge) {
       return this.startTowerRun({ resume: false, skipAbandon: true });
@@ -1835,10 +2084,16 @@ export class ArrowChimeEngine {
       skipAbandon: true,
       isShareChallenge: Boolean(this.state.isShareChallenge),
       challengeMeta: this.state.challengeMeta,
+      journeyStep: this.journeyStepIdx != null ? this.journeyStepIdx : undefined,
     });
   }
 
   startLevel(mode, idxOrSpec = 0, options = {}) {
+    // 🗺 闯关之路统一入口：startLevel('journey', stepIdx) 自动映射到对应模式关卡（三端「下一关/继续」零改造复用）
+    if (mode === 'journey') {
+      const stepArg = typeof idxOrSpec === 'number' ? idxOrSpec : this.getJourneyCleared();
+      return this.startJourneyStep(stepArg, options);
+    }
     let targetIdx = Math.max(0, typeof idxOrSpec === 'number' ? idxOrSpec | 0 : 0);
     const isShareChallenge = Boolean(options.isShareChallenge);
 
@@ -1867,6 +2122,8 @@ export class ArrowChimeEngine {
     this.sessionId++;
     this._clearTimers();
     this.mode = mode;
+    this.journeyStepIdx =
+      Number.isInteger(options.journeyStep) && isCampaignMode(mode) && !isShareChallenge ? options.journeyStep : null;
 
     if (mode === 'rush' && !options.continueRush) {
       this.rushStage = 0;
@@ -1963,7 +2220,19 @@ export class ArrowChimeEngine {
       bounceMeta: null,
       flashTimer: 0,
       flashColor: null,
+      flashGlow: null,
     }));
+
+    // 🎧 听音复刻：音符箭只显示 ♪（不显示顺序数字，顺序要靠听示范记住）
+    const echoMeta = built.echo && built.echo.phrase && built.echo.phrase.length > 0 ? built.echo : null;
+    if (echoMeta) {
+      for (const a of runtimeArrows) {
+        if (a.kind === 'pitch') a.pitchLabel = '♪';
+      }
+    }
+
+    // 👥 群接龙：接力参数（共享红心、已走步数、棒次）
+    const relayOpt = options.relay && typeof options.relay === 'object' && mode === 'custom' ? options.relay : null;
 
     // 试炼塔开局祝福应用（零改 DAG，100% 保持可解性）
     let initUndoCharges = mode === 'rush' ? 1 : 2;
@@ -2012,8 +2281,11 @@ export class ArrowChimeEngine {
     const failAssistObjective =
       mode === 'custom' && built.spec?.objective ? built.spec.objective : MODE_INFO[mode]?.objective || 'free_blue';
     const freeOpeningHint = failAssistActive
-      ? getOptimalHint(runtimeArrows, built.width, built.height, failAssistObjective)
+      ? failAssistObjective === 'echo'
+        ? getEchoHint(runtimeArrows, built.width, built.height, 1)
+        : getOptimalHint(runtimeArrows, built.width, built.height, failAssistObjective)
       : null;
+    const relayLives = relayOpt ? Math.max(1, Math.min(3, Number(relayOpt.lives) || 3)) : 0;
 
     this.state = {
       width: built.width,
@@ -2061,10 +2333,28 @@ export class ArrowChimeEngine {
       towerBlessings: towerRun ? towerRun.blessings.slice() : [],
       status: 'playing',
       bonusClearing: false,
-      lives: towerRun ? Math.max(1, Number(towerRun.lives) || TOWER_MAX_LIVES) : 3,
+      lives: relayOpt ? relayLives : towerRun ? Math.max(1, Number(towerRun.lives) || TOWER_MAX_LIVES) : 3,
       maxLives: 3,
       moves: 0,
       parMoves: built.parMoves,
+      journey: this.journeyStepIdx != null ? getJourneyStep(this.journeyStepIdx) : null,
+      echo: echoMeta
+        ? {
+            phrase: echoMeta.phrase.slice(),
+            total: echoMeta.phrase.length,
+            songName: echoMeta.songName || '',
+            timbre: echoMeta.timbre || 'harp',
+            demoStepMs: echoMeta.demoStepMs || 450,
+            demoActive: false,
+            autoDemoPending: true,
+            demoWait: 0,
+            demoToken: 0,
+            replaysLeft: ECHO_FREE_REPLAYS,
+            wrongNotes: 0,
+            showNumbers: (built.spec?.num || 1) <= 2,
+          }
+        : null,
+      relay: null,
       combo: 0,
       maxCombo: 0,
       lastEscapeTime: -99,
@@ -2073,13 +2363,20 @@ export class ArrowChimeEngine {
       hintArrowId: freeOpeningHint ? freeOpeningHint.id : null,
       showSightlines: initSightlines,
       toolMode: 'normal',
-      reverseCharges: built.spec.reverseCharges != null ? built.spec.reverseCharges : mode === 'rush' ? 1 : 2,
+      reverseCharges: relayOpt ? 0 : built.spec.reverseCharges != null ? built.spec.reverseCharges : mode === 'rush' ? 1 : 2,
       spec: built.spec,
       shape: built.shape,
       musicTier: 0,
       musicPulse: 0,
       lastMusicEvent: null,
     };
+
+    if (relayOpt) {
+      this.state.undoCharges = 0;
+      this.state.harmonyCharge = 0;
+      this.state.preChargeApplied = 0;
+      this._setupRelayState(relayOpt);
+    }
 
     this._refreshOnboardingGuide();
     this.renderer.resetCamera(built.width, built.height);
@@ -2097,16 +2394,22 @@ export class ArrowChimeEngine {
     this.emitHud();
 
     // 首次遇见新机关时弹出清晰说明卡（每个机关生涯仅自动展示 1 次，不打扰老玩家！）
-    if (!options.suppressMechanicIntro) {
+    if (!options.suppressMechanicIntro && typeof this.ui.onMechanicIntro === 'function') {
       const introCard = this._detectFirstEncounterMechanic(runtimeArrows);
       if (introCard) {
         this.state.pendingMechanicIntro = introCard;
-        this.ui.onMechanicIntro?.(introCard);
+        this.ui.onMechanicIntro(introCard);
       }
     }
 
-    if (failAssistActive) {
+    if (this.state.relay) {
+      // 接龙落地提示由 _setupRelayState 统一发出
+    } else if (failAssistActive) {
       this.ui.onToast?.('💡 连败护航已开启：免费送首步提示 + 本局首错免扣心！', 2800);
+    } else if (this.state.journey && this.state.journey.isBoss) {
+      this.ui.onToast?.(`👑 第 ${this.state.journey.num} 关 · 关主战！首通额外 +${JOURNEY_BOSS_BONUS_COINS} 音符币`, 2600);
+    } else if (this.state.journey && this.state.journey.interlude) {
+      this.ui.onToast?.(`${this.state.journey.icon} 第 ${this.state.journey.num} 关 · ${this.state.journey.label}`, 2200);
     } else if (isShareChallenge) {
       const meta = options.challengeMeta || {};
       if (meta.isHelpRequest) {
@@ -2142,7 +2445,7 @@ export class ArrowChimeEngine {
       ['bombs', (a) => a.kind === 'bomb'],
       ['twins', (a) => a.kind === 'twin'],
       ['chimes', (a) => a.kind === 'chime'],
-      ['pitches', (a) => a.kind === 'pitch'],
+      this.mode === 'echo' ? ['echo', (a) => a.kind === 'pitch'] : ['pitches', (a) => a.kind === 'pitch'],
     ];
     for (const [mechId, pred] of checks) {
       if (!seen.has(mechId) && arrows.some(pred)) {
@@ -2152,6 +2455,412 @@ export class ArrowChimeEngine {
       }
     }
     return null;
+  }
+
+  /** 前端关闭「新机关说明卡」后调用：听音复刻会在说明卡关闭后才开始示范 */
+  acknowledgeMechanicIntro() {
+    if (this.state) this.state.pendingMechanicIntro = null;
+    this.emitHud();
+  }
+
+  // ───────────────────────── 🎧 听音复刻 ─────────────────────────
+
+  _playEchoNote(noteIdx, head = null, volMul = 1) {
+    const s = this.state;
+    const echo = s.echo;
+    if (!echo) return;
+    const midi = echo.phrase[noteIdx];
+    if (midi == null) return;
+    const hz = midiToHz(midi);
+    const pan = head ? Math.max(-0.6, Math.min(0.6, ((head[0] + 0.5) / Math.max(1, s.width) - 0.5) * 1.1)) : 0;
+    if (typeof this.audio.playEchoNote === 'function') {
+      this.audio.playEchoNote(hz, echo.timbre, pan, volMul);
+    } else {
+      this.audio.playMelodyNote?.(
+        { melodyHz: hz, harmonyHz: [], sparkleHz: null, pulsePerc: false, timbre: echo.timbre, tier: 1, pan },
+        false
+      );
+    }
+  }
+
+  /**
+   * 播放听音复刻示范：音符箭按乐句顺序依次发光并奏响。
+   * @param {{manual?: boolean}} options manual=true 表示玩家主动点「重听」（消耗 1 次重听机会）
+   */
+  playEchoDemo(options = {}) {
+    const s = this.state;
+    const echo = s.echo;
+    if (!echo || s.status !== 'playing' || s.bonusClearing) return false;
+    if (echo.demoActive) return false;
+    if (options.manual) {
+      if (echo.replaysLeft <= 0) {
+        this.ui.onToast?.('🎧 本关重听次数已用完，凭记忆奏完这一句吧！', 2000);
+        return false;
+      }
+      echo.replaysLeft--;
+    }
+    echo.autoDemoPending = false;
+    echo.demoActive = true;
+    echo.demoToken = (echo.demoToken || 0) + 1;
+    const token = echo.demoToken;
+    const total = echo.total;
+    const stepMs = echo.demoStepMs;
+    s.hintArrowId = null;
+    this.emitHud();
+
+    for (let i = 0; i < total; i++) {
+      this._schedule(() => {
+        const cur = this.state.echo;
+        if (!cur || !cur.demoActive || cur.demoToken !== token) return;
+        const order = i + 1;
+        const arrow = this.state.arrows.find(
+          (a) => a.kind === 'pitch' && a.pitchOrder === order && (a.state === 'idle' || a.state === 'bouncing')
+        );
+        const head = arrow ? getHead(arrow) : null;
+        this._playEchoNote(i, head, 1);
+        if (arrow) {
+          arrow.flashTimer = Math.min(0.7, stepMs / 1000 + 0.14);
+          arrow.flashColor = '#06B6D4';
+          arrow.flashGlow = 'rgba(6, 182, 212, 0.66)';
+          this.spawnRing(head[0], head[1], '#06B6D4', 1.4, 2.4);
+          this.spawnFloatText(head[0], head[1] - 0.5, cur.showNumbers ? `♪ ${order}` : '♪', '#0891B2');
+        }
+      }, 300 + i * stepMs);
+    }
+    this._schedule(() => {
+      const cur = this.state.echo;
+      if (!cur || cur.demoToken !== token) return;
+      cur.demoActive = false;
+      this.emitHud();
+      if (this.state.status === 'playing') {
+        this.ui.onToast?.(
+          this.state.nextPitchOrder > 1
+            ? `🎧 接着奏第 ${this.state.nextPitchOrder} 个音！`
+            : '🎧 轮到你了：按刚才的发光顺序放飞音符箭！',
+          1800
+        );
+      }
+    }, 300 + total * stepMs + 160);
+    return true;
+  }
+
+  /** 玩家主动点「🎧 重听」 */
+  replayEchoPhrase() {
+    return this.playEchoDemo({ manual: true });
+  }
+
+  _onEchoWrongNote(arrow) {
+    const s = this.state;
+    arrow.flashTimer = 0.42;
+    arrow.flashColor = '#EF4444';
+    arrow.flashGlow = null;
+    const [hx, hy] = getHead(arrow);
+    this.renderer.triggerShake(3.2, 0.18);
+    this.audio.playBlocked?.();
+    this.haptic.heavy?.();
+    s.echo.wrongNotes = (s.echo.wrongNotes || 0) + 1;
+    if ((s.failAssistShieldLeft || 0) > 0) {
+      s.failAssistShieldLeft--;
+      this.spawnFloatText(hx, hy - 0.4, '🛡 连败护航免扣心 · 再听一遍', '#D97706');
+      this.ui.onShieldBreak?.();
+    } else {
+      this.spawnFloatText(hx, hy - 0.4, '✖ 错音 -1❤ · 再听一遍', '#DC2626');
+      this.deductHeart();
+    }
+    this.emitHud();
+    if (this.state.status === 'playing') {
+      this._schedule(() => {
+        const cur = this.state.echo;
+        if (this.state.status === 'playing' && cur && !cur.demoActive) this.playEchoDemo();
+      }, 700);
+    }
+  }
+
+  /** 统一提示入口：听音复刻只推荐「下一个音」或它的开路箭，绝不推荐乱序音符箭 */
+  _bestHint(active, objective = this.getCurrentObjective()) {
+    const s = this.state;
+    if (objective === 'echo' && s.echo) {
+      return getEchoHint(active, s.width, s.height, s.nextPitchOrder || 1);
+    }
+    return getOptimalHint(active, s.width, s.height, objective);
+  }
+
+  // ───────────────────────── 👥 群接龙破阵 ─────────────────────────
+
+  _newRelayChainId() {
+    const alphabet = 'abcdefghijkmnpqrstuvwxyz23456789';
+    let out = '';
+    for (let i = 0; i < 8; i++) out += alphabet[Math.floor(Math.random() * alphabet.length)];
+    return out;
+  }
+
+  _grantRelayCoins(amount) {
+    if (this.isClockRolledBack()) return 0;
+    const today = this._getTodayKey();
+    if (!this.save.relay || typeof this.save.relay !== 'object') this.save.relay = { chains: {}, coinsDate: '', coinsToday: 0 };
+    const r = this.save.relay;
+    if (r.coinsDate !== today) {
+      r.coinsDate = today;
+      r.coinsToday = 0;
+    }
+    const grant = Math.max(0, Math.min(amount, MAX_DAILY_RELAY_COINS - (r.coinsToday || 0)));
+    r.coinsToday = (r.coinsToday || 0) + grant;
+    this.save.coins += grant;
+    return grant;
+  }
+
+  _getRelayRecord(chainId) {
+    if (!this.save.relay || typeof this.save.relay !== 'object') this.save.relay = { chains: {}, coinsDate: '', coinsToday: 0 };
+    return this.save.relay.chains[chainId] || null;
+  }
+
+  _putRelayRecord(chainId, rec) {
+    const chains = this.save.relay.chains;
+    chains[chainId] = rec;
+    const keys = Object.keys(chains);
+    if (keys.length > 40) {
+      keys
+        .sort((a, b) => (chains[a].ts || 0) - (chains[b].ts || 0))
+        .slice(0, keys.length - 40)
+        .forEach((k) => delete chains[k]);
+    }
+  }
+
+  /** 发起一条新的群接龙：按主线进度自适应难度的蓝箭棋盘（无机关，接力回放 100% 确定） */
+  startRelay(options = {}) {
+    if (!options.force && !this.getUnlockState().modes.relay) {
+      const need = JOURNEY_UNLOCKS.relay;
+      this.ui.onToast?.(`🔒 群接龙破阵：主线第 ${need} 关后开放`, 2200);
+      return false;
+    }
+    const baseSeed = Number.isFinite(Number(options.seed))
+      ? Math.max(1, Math.min(999999, Math.floor(Number(options.seed))))
+      : 1 + Math.floor(Math.random() * 999998);
+    const cleared = this.getJourneyCleared();
+    const difficulty = Math.round(Math.min(5.0, 2.5 + cleared / 50) * 2) / 2;
+    const shapePool = ALL_SHAPE_IDS.filter((id) => id !== 'master_heart');
+    const fixedShape = options.shapeId && ALL_SHAPE_IDS.includes(options.shapeId) ? options.shapeId : null;
+    // 在若干确定性候选里挑一个「最优步落在接力窗口」的棋盘（太短一两棒就结束，太长群友接不完）
+    const [parLo, parHi] = RELAY_PAR_RANGE;
+    let spec = null;
+    let bestGap = Infinity;
+    for (let i = 0; i < 14; i++) {
+      const seed = ((baseSeed - 1 + i * 7919) % 999999) + 1;
+      const shapeId = fixedShape || shapePool[(seed + i) % shapePool.length];
+      const cand = { shapeId, difficulty, objective: 'free_blue', twistPreset: 'none', seed };
+      const par = buildLevel('custom', cand).parMoves;
+      const gap = par < parLo ? parLo - par : par > parHi ? par - parHi : 0;
+      if (gap < bestGap) {
+        bestGap = gap;
+        spec = cand;
+      }
+      if (gap === 0) break;
+    }
+    return this.startLevel('custom', spec, {
+      relay: {
+        chainId: options.chainId || this._newRelayChainId(),
+        moves: [],
+        lives: 3,
+        turns: 0,
+        status: 'active',
+        isInitiator: true,
+      },
+    });
+  }
+
+  /**
+   * 从分享链接接龙：parsed 为 parseShareQuery 的结果（mode='relay'）。
+   * 已完成/已失败的龙只回放查看（并给接过棒的人发参与奖）；自己接过且无人接力时进入等待态。
+   */
+  joinRelay(parsed) {
+    if (!parsed || !parsed.relay || !parsed.customSpec) return false;
+    const r = parsed.relay;
+    return this.startLevel('custom', parsed.customSpec, {
+      relay: {
+        chainId: r.chainId,
+        moves: Array.isArray(r.moves) ? r.moves.slice(0, RELAY_MAX_MOVES) : [],
+        lives: r.lives,
+        turns: r.turns,
+        status: r.status,
+        isInitiator: false,
+      },
+    });
+  }
+
+  _setupRelayState(opt) {
+    const s = this.state;
+    const chainId = /^[a-z0-9]{6,12}$/.test(String(opt.chainId || '')) ? String(opt.chainId) : this._newRelayChainId();
+    const history = Array.isArray(opt.moves) ? opt.moves.filter((id) => Number.isInteger(id) && id >= 0) : [];
+    const relay = {
+      chainId,
+      history: history.slice(),
+      moves: [],
+      lives: s.lives,
+      turns: Math.max(0, Math.min(99, Number(opt.turns) || 0)),
+      status: opt.status === 'done' || opt.status === 'failed' ? opt.status : 'active',
+      role: 'active',
+      reason: '',
+      turnMoves: 0,
+      movesPerTurn: RELAY_MOVES_PER_TURN,
+      isInitiator: Boolean(opt.isInitiator),
+      blueFreed: false,
+    };
+    s.relay = relay;
+
+    // 1. 瞬时回放前几棒的落子（逐步校验：必须是当时可放飞的箭，否则判为损坏链接）
+    for (const id of history) {
+      const arrow = s.arrows.find((a) => a.id === id && a.state === 'idle');
+      if (!arrow) {
+        relay.reason = 'corrupt';
+        break;
+      }
+      const active = this.getActiveArrows();
+      const activeMap = new Map(active.map((a) => [a.id, a]));
+      const occ = buildOccupancyGrid(active, s.width, s.height);
+      if (!checkArrowEscape(arrow, activeMap, occ, s.width, s.height).ok) {
+        relay.reason = 'corrupt';
+        break;
+      }
+      arrow.state = 'gone';
+      relay.moves.push(id);
+      if (arrow.kind === 'blue') relay.blueFreed = true;
+    }
+    s.moves = relay.moves.length;
+    s.boardRevision = (s.boardRevision || 0) + 1;
+
+    // 2. 判定本设备在这条龙中的角色
+    const rec = this._getRelayRecord(chainId);
+    let participantCoins = 0;
+    if (relay.reason === 'corrupt') {
+      relay.role = 'view';
+    } else if (relay.blueFreed || relay.status === 'done') {
+      relay.status = 'done';
+      relay.role = 'view';
+      if (rec && rec.turns > 0 && !rec.claimed) {
+        participantCoins = this._grantRelayCoins(RELAY_PARTICIPANT_COINS);
+        rec.claimed = true;
+        rec.ts = this._getNowTs();
+        this._putRelayRecord(chainId, rec);
+        this.persistSave();
+      }
+    } else if (relay.status === 'failed') {
+      relay.role = 'view';
+    } else if (rec && rec.turns >= RELAY_MAX_TURNS_PER_DEVICE) {
+      relay.role = 'view';
+      relay.reason = 'max_turns';
+    } else if (rec && rec.turns > 0 && relay.turns <= (rec.lastPc || 0)) {
+      relay.role = 'view';
+      // 打开的是自己交棒之前的旧链接 → stale；正好是自己刚交出的那一棒 → 等待他人接力
+      relay.reason = relay.turns < (rec.lastPc || 0) ? 'stale' : 'wait_others';
+    }
+
+    if (relay.role === 'view') {
+      s.status = 'relay_view';
+      s.hintArrowId = null;
+    }
+    this.emitHud();
+
+    const payload = {
+      type: relay.role === 'view' ? 'view' : 'turn_start',
+      status: relay.status,
+      reason: relay.reason,
+      chainId,
+      turns: relay.turns,
+      myTurnNum: relay.turns + 1,
+      totalMoves: relay.moves.length,
+      lives: relay.lives,
+      coins: participantCoins,
+      isInitiator: relay.isInitiator,
+      shareOpts: this.getRelayShareOpts(),
+    };
+    if (relay.role === 'active') {
+      this.ui.onToast?.(
+        relay.isInitiator
+          ? `👥 群接龙已发起！你是第 1 棒：最多放飞 ${RELAY_MOVES_PER_TURN} 支箭，然后交给群友`
+          : `👥 你是第 ${relay.turns + 1} 棒！共享 ${relay.lives} 颗心，最多放飞 ${RELAY_MOVES_PER_TURN} 支箭`,
+        2800
+      );
+    }
+    this._schedule(() => this.ui.onRelayEvent?.(payload), relay.role === 'view' ? 420 : 0);
+  }
+
+  /** 玩家主动「交棒」（至少放飞 1 支后可提前结束本棒） */
+  endRelayTurn() {
+    const s = this.state;
+    const r = s.relay;
+    if (!r || r.role !== 'active' || s.status !== 'playing') return false;
+    if (r.turnMoves <= 0) {
+      this.ui.onToast?.('👥 至少放飞 1 支箭再交棒吧！', 1800);
+      return false;
+    }
+    this._finishRelayTurn('turn_end');
+    return true;
+  }
+
+  _finishRelayTurn(result) {
+    const s = this.state;
+    const r = s.relay;
+    if (!r || r.role !== 'active') return;
+    r.role = 'finished';
+    r.turns = Math.min(99, r.turns + 1);
+    r.lives = s.lives;
+    r.status = result === 'done' ? 'done' : result === 'failed' ? 'failed' : 'active';
+    if (result === 'done') s.status = 'victory';
+    else if (result === 'failed') s.status = 'gameover';
+    else s.status = 'relay_wait';
+
+    const rec = this._getRelayRecord(r.chainId) || { turns: 0, lastPc: 0, claimed: false, ts: 0 };
+    rec.turns = Math.min(RELAY_MAX_TURNS_PER_DEVICE, (rec.turns || 0) + 1);
+    rec.lastPc = r.turns;
+    rec.ts = this._getNowTs();
+    let coins = 0;
+    if (result === 'done' && !rec.claimed) {
+      coins = this._grantRelayCoins(RELAY_FINISH_COINS);
+      rec.claimed = true;
+    }
+    this._putRelayRecord(r.chainId, rec);
+    this.analytics.track(
+      'relay_turn',
+      { result, chainId: r.chainId, turn: r.turns, moves: r.turnMoves, totalMoves: r.moves.length, lives: r.lives },
+      this.save
+    );
+    this.persistSave();
+    this.emitHud();
+
+    const payload = {
+      type: result,
+      status: r.status,
+      chainId: r.chainId,
+      turns: r.turns,
+      turnMoves: r.turnMoves,
+      totalMoves: r.moves.length,
+      lives: r.lives,
+      parMoves: s.parMoves,
+      coins,
+      isInitiator: r.isInitiator,
+      spec: s.spec,
+      fingerprint: s.fingerprint,
+      initialBoard: s.initialBoard,
+      shareOpts: this.getRelayShareOpts(),
+    };
+    this._schedule(() => this.ui.onRelayEvent?.(payload), result === 'done' ? 520 : 300);
+  }
+
+  /** 当前接龙状态的分享参数（交给 share-codec.encodeShareQuery） */
+  getRelayShareOpts() {
+    const s = this.state;
+    const r = s.relay;
+    if (!r) return null;
+    const spec = this.customSpec || {};
+    return {
+      mode: 'relay',
+      spec: { shapeId: spec.shapeId, difficulty: spec.difficulty, seed: spec.seed },
+      rid: r.chainId,
+      rmv: r.moves.slice(),
+      rlv: r.lives,
+      rpc: r.turns,
+      rst: r.status === 'done' ? 'd' : r.status === 'failed' ? 'f' : 'a',
+    };
   }
 
   getActiveArrows() {
@@ -2186,7 +2895,9 @@ export class ArrowChimeEngine {
       modeInfo: MODE_INFO[this.mode] || MODE_INFO.classic,
       levelIdx: this.levelIdx,
       maxUnlockedIdx: this.getMaxUnlockedIdx(this.mode),
-      canGoNext: !isCampaignMode(this.mode) || (!s.isShareChallenge && this.isLevelUnlocked(this.mode, this.levelIdx + 1)),
+      canGoNext: s.journey
+        ? !s.isShareChallenge && s.journey.stepIdx < this.getJourneyCleared()
+        : !isCampaignMode(this.mode) || (!s.isShareChallenge && this.isLevelUnlocked(this.mode, this.levelIdx + 1)),
       isShareChallenge: Boolean(s.isShareChallenge),
       challengeMeta: s.challengeMeta || null,
       isOnboarding: this.mode === 'classic' && this.levelIdx === 0 && clearedCount === 0 && s.moves < 2,
@@ -2277,6 +2988,38 @@ export class ArrowChimeEngine {
       achievementsCount: this.save.achievements.length,
       achievementsTotal: ACHIEVEMENTS.length,
       stats: this.save.stats,
+      status: s.status,
+      journey: s.journey || null,
+      journeyCleared: this.getJourneyCleared(),
+      journeyBlock: s.journey ? getJourneyBlockProgress(s.journey.stepIdx) : null,
+      echo: s.echo
+        ? {
+            total: s.echo.total,
+            played: Math.max(0, Math.min(s.echo.total, (s.nextPitchOrder || 1) - 1)),
+            nextOrder: s.nextPitchOrder || 1,
+            demoActive: Boolean(s.echo.demoActive),
+            replaysLeft: s.echo.replaysLeft,
+            songName: s.echo.songName,
+            wrongNotes: s.echo.wrongNotes || 0,
+            waitingIntro: Boolean(s.pendingMechanicIntro),
+          }
+        : null,
+      relay: s.relay
+        ? {
+            chainId: s.relay.chainId,
+            role: s.relay.role,
+            status: s.relay.status,
+            reason: s.relay.reason,
+            turns: s.relay.turns,
+            myTurnNum: s.relay.role === 'active' ? s.relay.turns + 1 : s.relay.turns,
+            turnMoves: s.relay.turnMoves,
+            movesPerTurn: s.relay.movesPerTurn,
+            turnMovesLeft: Math.max(0, s.relay.movesPerTurn - s.relay.turnMoves),
+            totalMoves: s.relay.moves.length,
+            lives: s.lives,
+            canEndTurn: s.relay.role === 'active' && s.relay.turnMoves > 0 && s.status === 'playing',
+          }
+        : null,
     };
   }
 
@@ -2389,6 +3132,10 @@ export class ArrowChimeEngine {
       if (s.status !== 'playing') break;
       const hit = this.renderer.hitTestLocal(px, py, s.arrows, 0.44);
       if (!hit || hit.state !== 'idle') continue;
+      // 🎧 听音复刻：示范中不响应；拨弦扫过乱序音符箭直接跳过（不扣心、不误奏）
+      if (s.echo && !s.bonusClearing && (s.echo.demoActive || (hit.kind === 'pitch' && hit.pitchOrder !== s.nextPitchOrder))) {
+        continue;
+      }
 
       const [adx, ady] = getDirection(hit);
       const dirDot = ux * adx + uy * ady;
@@ -2446,6 +3193,15 @@ export class ArrowChimeEngine {
 
   handleArrowTap(arrow) {
     if (!arrow || this.state.status !== 'playing' || arrow.state !== 'idle') return;
+    const echo = this.state.echo;
+    if (echo && !this.state.bonusClearing) {
+      if (echo.demoActive) return; // 示范中只听不动
+      if (arrow.kind === 'pitch' && arrow.pitchOrder !== this.state.nextPitchOrder && this.state.toolMode !== 'reverse') {
+        this.state.hintArrowId = null;
+        this._onEchoWrongNote(arrow);
+        return;
+      }
+    }
     this.state.hintArrowId = null;
 
     if (this.state.toolMode === 'reverse') {
@@ -2573,12 +3329,17 @@ export class ArrowChimeEngine {
         const [phx, phy] = getHead(a);
         const curKey = s.spec ? `${this.mode}:${s.spec.id}` : '';
         const canPitchCoin =
+          !s.echo &&
           this.mode !== 'custom' &&
           this.mode !== 'tower' &&
           !s.isShareChallenge &&
           !this.save.completed[curKey] &&
           !a._pitchCoinGranted;
-        if (a.pitchOrder === s.nextPitchOrder) {
+        if (s.echo && !s.bonusClearing && a.pitchOrder === s.nextPitchOrder) {
+          s.nextPitchOrder++;
+          this.spawnRing(phx, phy, '#06B6D4', 1.9, 2.6);
+          this.spawnFloatText(phx, phy - 0.35, `♪ ${a.pitchOrder}/${s.echo.total}`, '#0284C7');
+        } else if (a.pitchOrder === s.nextPitchOrder) {
           s.nextPitchOrder++;
           s.harmonyCharge = Math.min(100, s.harmonyCharge + 20);
           this.save.stats.pitchCombos = (this.save.stats.pitchCombos || 0) + 1;
@@ -2611,7 +3372,19 @@ export class ArrowChimeEngine {
     s.musicPulse = 1.0;
     s.lastMusicEvent = musicEvt;
     this._recordSongPlayed(musicEvt.songId);
-    this.audio.playMelodyNote?.(musicEvt, freedBlue);
+    if (s.echo && !s.bonusClearing) {
+      // 🎧 听音复刻：音符箭奏出乐句里的那个音；普通开路箭只发出轻柔的低音拨弦，绝不干扰耳朵记谱
+      const pitchArrow = launching.find((a) => a.kind === 'pitch');
+      if (pitchArrow) {
+        this._playEchoNote((pitchArrow.pitchOrder || 1) - 1, getHead(pitchArrow), 1.15);
+      } else if (typeof this.audio.playEchoNote === 'function') {
+        this.audio.playEchoNote(midiToHz((s.echo.phrase[0] || 60) - 12), 'harp', pan, 0.35);
+      } else {
+        this.audio.playMelodyNote?.({ ...musicEvt, harmonyHz: [], sparkleHz: null, tier: 0 }, false);
+      }
+    } else {
+      this.audio.playMelodyNote?.(musicEvt, freedBlue);
+    }
     this.haptic.light?.();
 
     // 统计、每日悬赏与成就
@@ -2633,6 +3406,7 @@ export class ArrowChimeEngine {
       } else if (this._hasTowerBlessing('strum_wind')) {
         gain = Math.round(gain * 1.35);
       }
+      if (s.relay || (s.echo && !s.bonusClearing)) gain = 0; // 接龙/复刻不开放共鸣齐飞（逐支计数 / 不打乱听音）
       s.harmonyCharge = Math.min(100, s.harmonyCharge + gain);
       if (s.harmonyCharge >= 100 && !s.chordReady) {
         s.chordReady = true;
@@ -2785,15 +3559,30 @@ export class ArrowChimeEngine {
 
     // Fever Tier 3 正反馈：仅在放飞时单次计算当前最优自由箭，缓存 0.6s 柔和淡金微光（绝不进每帧渲染循环求解！）
     if (musicEvt.tier >= 3 && s.status === 'playing' && remainingActive.length > 0) {
-      const nextBest = getOptimalHint(remainingActive, s.width, s.height, this.getCurrentObjective());
+      const nextBest = this._bestHint(remainingActive, this.getCurrentObjective());
       s.feverGuideId = nextBest ? nextBest.id : null;
       s.feverGuideTimer = nextBest ? 0.6 : 0;
+    }
+
+    // 👥 群接龙：记录本棒落子
+    if (s.relay && s.relay.role === 'active') {
+      for (const a of launching) s.relay.moves.push(a.id);
+      s.relay.turnMoves += launching.length;
     }
 
     this.emitHud();
 
     if (this.state.status !== 'playing') return;
     const objective = this.getCurrentObjective();
+
+    if (objective === 'echo') {
+      if (s.echo && s.nextPitchOrder > s.echo.total) {
+        this.handleVictory('echo_complete');
+      } else if (remainingActive.length === 0) {
+        this.handleVictory('all_cleared');
+      }
+      return;
+    }
 
     if (objective === 'free_blue' && freedBlue) {
       if (this.mode === 'rush') {
@@ -2817,6 +3606,8 @@ export class ArrowChimeEngine {
       }
     } else if (remainingActive.length === 0) {
       this.handleVictory('all_cleared');
+    } else if (s.relay && s.relay.role === 'active' && s.relay.turnMoves >= RELAY_MOVES_PER_TURN && this.state.status === 'playing') {
+      this._finishRelayTurn('turn_end');
     }
   }
 
@@ -2827,6 +3618,11 @@ export class ArrowChimeEngine {
   triggerChordBurst() {
     const s = this.state;
     if (s.status !== 'playing' || !s.chordReady) return false;
+    if (s.relay) {
+      this.ui.onToast?.('👥 接龙中每支箭都要计入本棒步数，暂不开放共鸣齐飞', 2000);
+      return false;
+    }
+    if (s.echo && s.echo.demoActive) return false;
 
     const initialFree = getFreeArrows(this.getActiveArrows(), s.width, s.height);
     if (initialFree.length === 0) {
@@ -2856,7 +3652,7 @@ export class ArrowChimeEngine {
       if (this.state.status !== 'playing' || fired >= maxHits) return;
       const active = this.getActiveArrows();
       if (active.length === 0) return;
-      const best = getOptimalHint(active, s.width, s.height, objective);
+      const best = this._bestHint(active, objective);
       if (!best || best.state !== 'idle') return;
       const activeMap = new Map(active.map((a) => [a.id, a]));
       const curHead = getHead(best);
@@ -2896,6 +3692,10 @@ export class ArrowChimeEngine {
   undo() {
     const s = this.state;
     if (s.status !== 'playing') return false;
+    if (s.relay) {
+      this.ui.onToast?.('👥 接龙中每一步都会传给下一棒，不能撤回', 1800);
+      return false;
+    }
     if (s.undoCharges <= 0 || s.undoStack.length === 0) {
       this.ui.onToast?.(s.undoCharges <= 0 ? '本关撤回次数已用完' : '暂无可撤回的操作');
       return false;
@@ -3110,13 +3910,23 @@ export class ArrowChimeEngine {
     this.ui.onHeartBreak?.(s.lives);
     this.emitHud();
 
+    if (s.lives <= 0 && s.relay && s.relay.role === 'active') {
+      this.audio.playGameOver?.();
+      this._finishRelayTurn('failed');
+      return;
+    }
+
     if (s.lives <= 0) {
       s.status = 'gameover';
       const failKey = `${this.mode}:${s.spec?.id}`;
       let consecutiveFails = 0;
       if (this.isFailAssistEligibleMode(this.mode, s.isShareChallenge)) {
         consecutiveFails = (Number(this._consecutiveFailsByKey[failKey]) || 0) + 1;
-        this._consecutiveFailsByKey[failKey] = consecutiveFails;
+        const failMap = this._consecutiveFailsByKey;
+        delete failMap[failKey];
+        failMap[failKey] = consecutiveFails;
+        const failKeys = Object.keys(failMap);
+        if (failKeys.length > 30) delete failMap[failKeys[0]];
       }
       const failAssistNextRetry = this.isFailAssistEligibleMode(this.mode, s.isShareChallenge) && consecutiveFails >= 2;
       this.analytics.track(
@@ -3173,6 +3983,13 @@ export class ArrowChimeEngine {
     const remaining = this.getActiveArrows().length;
     const isAllCleared = reason === 'all_cleared';
     const recital = this.melody.getRecitalData();
+
+    // 👥 群接龙：蓝箭被本棒解救 → 整条龙成功，走接龙专属结算（不入工坊记录、不进普通结算弹窗）
+    if (s.relay && s.relay.role === 'active') {
+      s.victorySettled = true;
+      this._finishRelayTurn('done');
+      return;
+    }
 
     // B5 清音试炼塔专属过层结算：绝不写入主线 save.completed，不开启继续清场，立即生成确定性三选一祝福并落盘！
     if (this.mode === 'tower' && !s.isShareChallenge) {
@@ -3379,6 +4196,9 @@ export class ArrowChimeEngine {
     } else if (isBeginnerStarGrace) {
       starHint = '❤ 新手期满血完美通关 · ★★★！';
     }
+    if (reason === 'echo_complete' && stars === 3) {
+      starHint = s.moves <= s.parMoves ? '🎧 完美复刻 + 🎯 最优开路 · ★★★！' : '🎧 一音不差完美复刻 · ★★★！';
+    }
 
     // 音律乐章精准节拍评级（按 PERFECT / GOOD 真实命中率评定，提高门槛杜绝乱点拿 S！）
     let concertGrade = null;
@@ -3524,7 +4344,22 @@ export class ArrowChimeEngine {
       }
     }
 
-    const totalCoinsEarned = baseCoins + chestCoins;
+    // 🗺 闯关之路推进（与进入方式无关）+ 👑 关主战首通奖励（独立于双倍基数）
+    let journeyAdvance = null;
+    let bossBonus = 0;
+    if (isCampaignMode(this.mode) && !s.isShareChallenge) {
+      journeyAdvance = this._advanceJourneyOnClear(this.mode, this.levelIdx);
+      if (journeyAdvance && journeyAdvance.step.isBoss && isFirstClear) {
+        bossBonus = JOURNEY_BOSS_BONUS_COINS;
+        this.save.coins += bossBonus;
+      }
+      if (journeyAdvance && journeyAdvance.newlyUnlocked.length > 0) {
+        const names = journeyAdvance.newlyUnlocked.map((id) => MODE_INFO[id]?.title || (id === 'relay' ? '群接龙破阵' : id === 'custom' ? '自定义工坊' : id));
+        this.ui.onToast?.(`🔓 新玩法开放：${names.join('、')}！首页即可进入`, 3000);
+      }
+    }
+
+    const totalCoinsEarned = baseCoins + chestCoins + bossBonus;
 
     // 生涯中后期成就检查
     const totalCleared = this.getClearedCampaignCount();
@@ -3623,8 +4458,11 @@ export class ArrowChimeEngine {
         nextGoalTeaser: this.getNextGoalTeaser(),
         newlyUnlockedSongs,
         recital,
-        nextLabel: s.isShareChallenge
-          ? `回到我的主线第 ${this.getMaxUnlockedIdx('classic') + 1} 关 →`
+        bossBonus,
+        journey: this._buildJourneyVictoryInfo(journeyAdvance, bossBonus),
+        echoWrongNotes: s.echo ? s.echo.wrongNotes || 0 : 0,
+        nextLabel: this._journeyNextLabel() || (s.isShareChallenge
+          ? `回到我的主线第 ${this.getJourneyCleared() + 1} 关 →`
           : this.mode === 'daily' || this.mode === 'weekly'
             ? '挑战主线关卡 →'
             : this.mode === 'custom'
@@ -3633,9 +4471,43 @@ export class ArrowChimeEngine {
                 ? `下一乐章（第 ${this.levelIdx + 2} 乐章）→`
                 : this.mode === 'twist' || this.levelIdx + 1 < CAMPAIGN_LEVEL_COUNT
                   ? `下一关（第 ${this.levelIdx + 2} 关）→`
-                  : `继续无尽第 ${this.levelIdx + 2} 关 →`,
+                  : `继续无尽第 ${this.levelIdx + 2} 关 →`),
       });
     }, 440);
+  }
+
+  /** 结算页闯关之路信息 */
+  _buildJourneyVictoryInfo(journeyAdvance, bossBonus = 0) {
+    const step = this.state.journey || (journeyAdvance ? journeyAdvance.step : null);
+    if (!step) return null;
+    const next = this.getJourneyContinueInfo(Math.min(this.getJourneyCleared(), step.stepIdx + 1));
+    return {
+      stepNum: step.num,
+      kind: step.kind,
+      label: step.label,
+      icon: step.icon,
+      isBoss: step.isBoss,
+      advanced: Boolean(journeyAdvance),
+      cleared: this.getJourneyCleared(),
+      bossBonus,
+      newlyUnlocked: journeyAdvance ? journeyAdvance.newlyUnlocked : [],
+      next: { num: next.num, label: next.label, icon: next.icon, isBoss: next.isBoss, stepsToBoss: next.stepsToBoss },
+    };
+  }
+
+  /** 主线语境下「下一关」按钮文案（非主线返回空串交给原逻辑） */
+  _journeyNextLabel() {
+    const s = this.state;
+    if (s.relay) return `回到我的主线第 ${this.getJourneyCleared() + 1} 关 →`;
+    if (this.journeyStepIdx == null || !isCampaignMode(this.mode) || s.isShareChallenge) {
+      if (this.mode === 'daily' || this.mode === 'weekly') return `继续主线第 ${this.getJourneyCleared() + 1} 关 →`;
+      return '';
+    }
+    const nextIdx = Math.min(this.getJourneyCleared(), this.journeyStepIdx + 1);
+    const nxt = getJourneyStep(nextIdx);
+    if (nxt.isBoss) return `下一关：第 ${nxt.num} 关 · 👑关主战 →`;
+    if (nxt.interlude) return `下一关：第 ${nxt.num} 关 · ${nxt.icon}${nxt.label.split(' · ')[1] || nxt.label} →`;
+    return `下一关（第 ${nxt.num} 关）→`;
   }
 
   claimDoubleVictoryCoins(options = {}) {
@@ -3666,9 +4538,10 @@ export class ArrowChimeEngine {
       }
     }
 
+    if (this.state.echo && this.state.echo.demoActive) return { ok: false, reason: 'echo_demo' };
     const active = this.getActiveArrows();
     const objective = this.getCurrentObjective();
-    const best = getOptimalHint(active, this.state.width, this.state.height, objective);
+    const best = this._bestHint(active, objective);
     if (!best) {
       this.spawnFloatText(this.state.width * 0.5, this.state.height * 0.25, '试试「反转」或「撤回」', '#D97706');
       return { ok: false, reason: 'no_free_arrow' };
@@ -3720,8 +4593,20 @@ export class ArrowChimeEngine {
     return true;
   }
 
+  _toolBlockedReason(tool) {
+    const s = this.state;
+    if (s.relay) return '👥 接龙棋盘需要每棒原样传下去，暂不开放该道具';
+    if (tool === 'reverse' && s.echo) return '🎧 听音复刻中音符顺序固定，不开放反转';
+    return '';
+  }
+
   buyReverseWithCoins(count = 1) {
     if (this.state.status !== 'playing') return false;
+    const blocked = this._toolBlockedReason('reverse');
+    if (blocked) {
+      this.ui.onToast?.(blocked, 1800);
+      return false;
+    }
     if (this.save.coins < REVERSE_PACK_COST) {
       this.ui.onToast?.(`🎵 音符币不足（补充反转需 ${REVERSE_PACK_COST}，当前 ${this.save.coins}）`);
       return false;
@@ -3737,6 +4622,11 @@ export class ArrowChimeEngine {
 
   buyUndoWithCoins(count = 1) {
     if (this.state.status !== 'playing') return false;
+    const blockedUndo = this._toolBlockedReason('undo');
+    if (blockedUndo) {
+      this.ui.onToast?.(blockedUndo, 1800);
+      return false;
+    }
     if (this.save.coins < UNDO_PACK_COST) {
       this.ui.onToast?.(`🎵 音符币不足（补充撤回需 ${UNDO_PACK_COST}，当前 ${this.save.coins}）`);
       return false;
@@ -3794,6 +4684,10 @@ export class ArrowChimeEngine {
 
   toggleReverseMode() {
     if (this.state.status !== 'playing') return;
+    if (this.state.toolMode !== 'reverse' && this._toolBlockedReason('reverse')) {
+      this.ui.onToast?.(this._toolBlockedReason('reverse'), 1800);
+      return;
+    }
     if (this.state.toolMode === 'reverse') {
       this.state.toolMode = 'normal';
     } else if (this.state.reverseCharges > 0) {
@@ -3988,7 +4882,7 @@ export class ArrowChimeEngine {
   }
 
   revive(options = {}) {
-    if (this.reviveUsed || this.state.status !== 'gameover') return false;
+    if (this.reviveUsed || this.state.status !== 'gameover' || this.state.relay) return false;
     const source = options.source || 'ad';
     this.reviveUsed = true;
     this.state.lives = 1;
@@ -4155,6 +5049,12 @@ export class ArrowChimeEngine {
       s.beatPhase = 0;
     }
 
+    // 🎧 听音复刻：入场动画结束、说明卡关闭后自动播放第一次示范（不消耗重听次数）
+    if (s.echo && s.echo.autoDemoPending && s.status === 'playing' && !this.paused && !s.pendingMechanicIntro) {
+      s.echo.demoWait = (s.echo.demoWait || 0) + dt;
+      if (s.echo.demoWait >= 0.55) this.playEchoDemo();
+    }
+
     // Fever 最优自由箭 0.6s 柔和淡金微光衰减
     if (s.feverGuideTimer > 0) {
       s.feverGuideTimer = Math.max(0, s.feverGuideTimer - dt);
@@ -4180,7 +5080,10 @@ export class ArrowChimeEngine {
     }
 
     for (const a of s.arrows) {
-      if (a.flashTimer > 0) a.flashTimer = Math.max(0, a.flashTimer - dt);
+      if (a.flashTimer > 0) {
+        a.flashTimer = Math.max(0, a.flashTimer - dt);
+        if (a.flashTimer === 0) a.flashGlow = null;
+      }
 
       if (a.state === 'exiting') {
         a.exitSpeed += 48 * dt;

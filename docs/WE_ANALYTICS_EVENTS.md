@@ -3,7 +3,7 @@
 > 微信小游戏 `wx.reportEvent(eventId, data)` 要求**先在「微信公众平台 → We分析 → 事件管理 → 自定义事件」中创建对应事件 ID 与字段并发布**，否则上报数据会被平台丢弃。
 > 代码中 `packages/core/analytics.js` 已自动将所有布尔值规范化为 `0/1` 整数、移除嵌套对象并限制字符串长度 ≤64，可直接与下表一一对应录入。
 
-## 一、核心自定义事件建表清单（共 13 个事件）
+## 一、核心自定义事件建表清单（共 16 个事件）
 
 | 事件 ID（严格区分大小写） | 触发时机 | 字段与类型（We分析字段类型） |
 | :--- | :--- | :--- |
@@ -12,7 +12,8 @@
 | `arrowchime_level_fail` | 红心耗尽失败时 | `mode` (string), `levelNum` (int), `levelKey` (string), `moves` (int), `consecutiveFails` (int) |
 | `arrowchime_level_quit` | 进行中放弃/返回首页/重开/切关（已操作或游玩 ≥3s） | `mode` (string), `levelNum` (int), `levelKey` (string), `moves` (int), `remainingArrows` (int), `lives` (int), `elapsedSec` (float), `reason` (string: `return_home`/`restart`/`retry`/`switch_level`) |
 | `arrowchime_hint_used` | 使用智能提示时 | `mode` (string), `levelNum` (int), `levelKey` (string) |
-| `arrowchime_share_click` | 点击转发或生成战绩图分享时 | `mode` (string), `levelNum` (int), `hasVictory` (int: 0/1) |
+| `arrowchime_share_click` | 点击转发或生成战绩图分享时（群接龙：`mode=relay`、`levelNum`=已传棒数、`hasVictory`=是否已破阵） | `mode` (string), `levelNum` (int), `hasVictory` (int: 0/1) |
+| `arrowchime_relay_turn` | 👥 群接龙每一棒结束时（交棒 / 破阵 / 心碎） | `result` (string: `turn_end`/`done`/`failed`), `chainId` (string), `turn` (int), `moves` (int), `totalMoves` (int), `lives` (int) |
 | `arrowchime_checkin_claim` | 每日签到领奖成功时 | `streak` (int), `reward` (int) |
 | `arrowchime_unlock_item` | 用音符币购买解锁曲目/乐器/画纸/箭肤时 | `kind` (string: `song`/`timbre`/`theme`/`skin`), `id` (string), `cost` (int) |
 | `arrowchime_coin_spend` | 使用音符币购买提示/反转/撤回/续命时 | `scene` (string: `buy_hints`/`buy_reverse`/`buy_undo`/`revive`), `cost` (int), `count` (int) |
