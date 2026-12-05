@@ -647,8 +647,16 @@ class MobileApp {
       levelsModalTitle: $('levelsModalTitle'),
       tabCampaign: $('tabCampaign'),
       tabCustom: $('tabCustom'),
+      tabJourney: $('tabJourney'),
       campaignPanel: $('campaignPanel'),
       customPanel: $('customPanel'),
+      journeyPanel: $('journeyPanel'),
+      journeyRoundTitle: $('journeyRoundTitle'),
+      journeyRoundMeta: $('journeyRoundMeta'),
+      journeyRoundPath: $('journeyRoundPath'),
+      journeyGrid: $('journeyGrid'),
+      btnJourneyPrevRound: $('btnJourneyPrevRound'),
+      btnJourneyNextRound: $('btnJourneyNextRound'),
       jumpLevelInput: $('jumpLevelInput'),
       btnJumpLevel: $('btnJumpLevel'),
       realmTabs: $('realmTabs'),
@@ -684,6 +692,10 @@ class MobileApp {
   }
 
   showHomeScreen() {
+    if (this._swUpdateReady && !this._swReloading) {
+      this._applySwUpdate();
+      return;
+    }
     this._inHome = true;
     this.hideAllModals();
     this.dom.gameShell.classList.add('hidden');
@@ -951,8 +963,35 @@ class MobileApp {
 
   registerServiceWorker() {
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+      // 已有旧版 SW 在控制页面时，新版 SW 接管 = 发版更新：回到首页（或已在首页且无弹窗）时自动刷新到新版本
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!hadController || this._swUpdateReady) return;
+        this._swUpdateReady = true;
+        if (this._inHome && !this.isAnyModalOpen()) this._applySwUpdate();
+        else this.showToast('✨ 新版本已下载，回到首页时自动更新', 2600);
+      });
       navigator.serviceWorker.register('./sw.js').catch(() => {});
     }
+    // 刷新后告知玩家已更新到哪个版本
+    try {
+      const updatedFrom = sessionStorage.getItem('ac_sw_updated');
+      if (updatedFrom) {
+        sessionStorage.removeItem('ac_sw_updated');
+        setTimeout(() => this.showToast(`🎉 已更新到 v${APP_VERSION}`, 2400), 600);
+      }
+    } catch {}
+  }
+
+  _applySwUpdate() {
+    if (!this._swUpdateReady || this._swReloading) return;
+    this._swReloading = true;
+    try {
+      sessionStorage.setItem('ac_sw_updated', APP_VERSION);
+    } catch {}
+    this.engine.persistSave?.();
+    // 去掉分享深链参数再刷新，避免更新后重复进入同一条分享 / 接龙
+    window.location.replace(window.location.pathname);
   }
 
   showToast(text, durationMs = 2000) {
@@ -1229,6 +1268,9 @@ class MobileApp {
     } else if (snap.isOnboarding) {
       this.dom.subBanner.textContent = '👆 点击「前方无遮挡」的黑色箭头飞出，清空通道解救中央蓝箭！';
       this.dom.subBanner.classList.remove('hidden', 'reverse-active');
+    } else if (snap.relay && snap.relay.role === 'active' && snap.relay.newcomer) {
+      this.dom.subBanner.textContent = `👆 玩法：点「前方没有遮挡」的箭头让它飞出（发光的那支就能飞）；每棒最多 ${snap.relay.movesPerTurn} 支，群友合力救出中央蓝箭！`;
+      this.dom.subBanner.classList.remove('hidden', 'reverse-active');
     } else if (snap.relay && snap.relay.role === 'active') {
       this.dom.subBanner.textContent = `👥 每棒最多放飞 ${snap.relay.movesPerTurn} 支，用完自动交棒；全群共享红心，谁救出蓝箭谁拿 +30🎵！`;
       this.dom.subBanner.classList.remove('hidden', 'reverse-active');
@@ -1256,6 +1298,8 @@ class MobileApp {
     this.dom.hintCount.textContent = snap.isFreeOnboardingHints ? '∞' : String(snap.remainingHints);
     this.dom.btnSightlines.classList.toggle('hidden', !unlocks.tools.sightlines);
     this.dom.btnUndo.classList.toggle('hidden', !unlocks.tools.undo || Boolean(snap.relay));
+    // 接龙棋盘要原样传给下一棒，不提供「重来」（分享入口在底栏）
+    this.dom.btnRestart.classList.toggle('hidden', Boolean(snap.relay));
     this.dom.btnReverse.classList.toggle('hidden', !unlocks.tools.reverse || Boolean(snap.relay) || Boolean(snap.echo));
     this.dom.btnZoom.classList.toggle('hidden', !unlocks.tools.zoom);
 
@@ -1618,6 +1662,8 @@ class MobileApp {
     d.btnRelayShare.classList.toggle('hidden', !canShare);
     d.btnRelayShare.textContent =
       t === 'done' ? '📤 把捷报发回群里' : t === 'failed' ? '📤 告诉群友接龙结果' : '📤 复制接龙链接发到群里';
+    // 从接龙链接进来的新玩家：把「回主线」换成更明确的新手入口
+    d.btnRelayHome.textContent = payload.newcomer ? '▶ 开始我的第 1 关' : '回到我的主线';
     d.relayModal.classList.remove('hidden');
     this.syncPauseState();
   }
@@ -1979,11 +2025,69 @@ class MobileApp {
 
   setLevelsTab(tab) {
     const isCustom = tab === 'custom';
-    this.dom.tabCampaign.classList.toggle('active', !isCustom);
+    const isJourney = tab === 'journey';
+    this.dom.tabCampaign.classList.toggle('active', !isCustom && !isJourney);
     this.dom.tabCustom.classList.toggle('active', isCustom);
-    this.dom.campaignPanel.classList.toggle('hidden', isCustom);
+    this.dom.tabJourney.classList.toggle('active', isJourney);
+    this.dom.campaignPanel.classList.toggle('hidden', isCustom || isJourney);
     this.dom.customPanel.classList.toggle('hidden', !isCustom);
+    this.dom.journeyPanel.classList.toggle('hidden', !isJourney);
     if (isCustom) this.renderCustomShapeGrid();
+    if (isJourney) {
+      this.dom.levelsModalTitle.textContent = '🗺 闯关之路 · 按轮回放';
+      this.renderJourneyRound(this._journeyRoundView);
+    }
+  }
+
+  /** 🗺 闯关之路总览：渲染某一轮 12 关卡片（已解锁可回放，关主/插曲高亮） */
+  renderJourneyRound(block = null) {
+    const round = this.engine.getJourneyRound(block);
+    this._journeyRoundView = round.block;
+    this.dom.journeyRoundTitle.textContent = `第 ${round.block + 1} 轮${round.block === round.maxBlock ? ' · 进行中' : ''}`;
+    this.dom.journeyRoundMeta.textContent = `已完成 ${round.doneCount}/12 · ★ ${round.stars}/${round.maxStars}${round.crowns ? ` · 👑${round.crowns}` : ''}`;
+    this.dom.btnJourneyPrevRound.disabled = round.block <= 0;
+    this.dom.btnJourneyNextRound.disabled = round.block >= round.maxBlock;
+    renderJourneyPath(this.dom.journeyRoundPath, { nodes: round.nodes });
+    const grid = this.dom.journeyGrid;
+    grid.innerHTML = '';
+    const curStep = this.engine.state?.journey ? this.engine.state.journey.stepIdx : -1;
+    round.nodes.forEach((n) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const locked = !n.playable;
+      btn.className =
+        'level-card' +
+        (n.isBoss ? ' jr-boss' : n.kind === 'interlude' ? ' jr-interlude' : '') +
+        (n.stepIdx === curStep ? ' current' : '') +
+        (locked ? ' locked' : '');
+      const tierLabel = formatDifficultyTier(n.difficulty).label;
+      const tag = n.isBoss ? '👑 关主战 · 首通 +20🎵' : n.kind === 'interlude' ? n.label : n.status === 'current' ? '▶ 下一关' : '解救蓝箭';
+      const starHtml = locked
+        ? '<span class="lc-lock-txt">🔒 先通关上一关</span>'
+        : [0, 1, 2].map((i) => `<span class="${i < n.stars ? 'on' : ''}">★</span>`).join('');
+      const crownHtml = !locked && n.par ? '<span class="lc-crown" title="最优步数/完美皇冠">👑</span>' : '';
+      const icon = locked ? '🔒' : n.isBoss || n.kind === 'interlude' ? n.icon : SHAPES[n.shapeId]?.icon || '➔';
+      btn.innerHTML = `
+        ${crownHtml}
+        <span class="lc-ico">${icon}</span>
+        <span class="lc-name">第${n.num}关 · ${n.name}</span>
+        <span class="lc-diff ${this.getDiffClass(n.difficulty)}">${tierLabel}</span>
+        <span class="lc-tag">${tag}</span>
+        <span class="lc-stars">${starHtml}</span>
+      `;
+      btn.setAttribute('aria-label', `第 ${n.num} 关，${tag}${locked ? '，未解锁' : `，${n.stars} 星`}`);
+      btn.addEventListener('click', () => {
+        if (locked) {
+          this.showToast(`🔒 先通关第 ${round.nodes.find((x) => x.status === 'current')?.num || n.num - 1} 关`);
+          return;
+        }
+        this.audio.ensureContext();
+        this.hideAllModals();
+        this.enterGameView();
+        this.engine.startLevel('journey', n.stepIdx);
+      });
+      grid.appendChild(btn);
+    });
   }
 
   renderCustomShapeGrid() {
@@ -2142,7 +2246,15 @@ class MobileApp {
       this.dom.levelsGrid.appendChild(btn);
     });
 
-    this.setLevelsTab(this.engine.mode === 'custom' ? 'custom' : 'campaign');
+    const defaultTab =
+      this.engine.mode === 'custom' && !this.engine.state?.relay
+        ? 'custom'
+        : this.engine.state?.journey && !this._levelsForceCampaign
+          ? 'journey'
+          : 'campaign';
+    this._levelsForceCampaign = false;
+    this._journeyRoundView = null;
+    this.setLevelsTab(defaultTab);
     this.dom.levelsModal.classList.remove('hidden');
     this.syncPauseState();
   }
@@ -2601,8 +2713,17 @@ class MobileApp {
       this.showToast('需同意隐私政策后方可继续使用本应用', 2600);
     });
 
-    this.dom.tabCampaign.addEventListener('click', () => this.setLevelsTab('campaign'));
+    this.dom.tabCampaign.addEventListener('click', () => {
+      this._levelsForceCampaign = true;
+      this.openLevelsModal();
+    });
     this.dom.tabCustom.addEventListener('click', () => this.setLevelsTab('custom'));
+    this.dom.tabJourney.addEventListener('click', () => {
+      this._journeyRoundView = null;
+      this.setLevelsTab('journey');
+    });
+    this.dom.btnJourneyPrevRound.addEventListener('click', () => this.renderJourneyRound((this._journeyRoundView || 0) - 1));
+    this.dom.btnJourneyNextRound.addEventListener('click', () => this.renderJourneyRound((this._journeyRoundView || 0) + 1));
 
     this.dom.customDiff.addEventListener('input', () => {
       this.dom.customDiffVal.textContent = Number(this.dom.customDiff.value).toFixed(1);

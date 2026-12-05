@@ -465,9 +465,24 @@
         <h2 class="modal-title" id="levelsModalTitle">选择关卡</h2>
         <button class="close-btn" data-close="levelsModal" aria-label="关闭">✕</button>
       </div>
-      <div class="sheet-tabs">
-        <button class="sheet-tab active" id="tabCampaign" type="button">🏆 主题章节选关</button>
-        <button class="sheet-tab" id="tabCustom" type="button">🛠️ 自定义工坊</button>
+      <div class="sheet-tabs sheet-tabs-3">
+        <button class="sheet-tab" id="tabJourney" type="button">🗺 闯关之路</button>
+        <button class="sheet-tab active" id="tabCampaign" type="button">🏆 模式选关</button>
+        <button class="sheet-tab" id="tabCustom" type="button">🛠️ 工坊</button>
+      </div>
+
+      <!-- 🗺 闯关之路总览：按轮翻页，已解锁的每一关都可回放 -->
+      <div id="journeyPanel" class="hidden">
+        <div class="journey-round-nav">
+          <button class="jr-nav-btn" id="btnJourneyPrevRound" type="button" aria-label="上一轮">‹</button>
+          <div class="jr-title">
+            <strong id="journeyRoundTitle">第 1 轮</strong>
+            <span id="journeyRoundMeta">已完成 0/12 · ★ 0/36</span>
+          </div>
+          <button class="jr-nav-btn" id="btnJourneyNextRound" type="button" aria-label="下一轮">›</button>
+        </div>
+        <span class="journey-path journey-path-light journey-round-path" id="journeyRoundPath" aria-hidden="true"></span>
+        <div class="levels-grid journey-grid" id="journeyGrid"></div>
       </div>
 
       <!-- 战役选关面板 -->
