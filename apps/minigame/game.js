@@ -1457,7 +1457,12 @@ export class ArrowChimeMiniGame {
 
   _openLevelsModal(defaultTab = 'campaign') {
     const curMode = this.engine.mode;
-    if (['classic', 'clear_all', 'twist', 'concert', 'echo'].includes(curMode)) {
+    this._levelsJourneyBlock = null;
+    if (this.engine.state && this.engine.state.journey && defaultTab === 'campaign') {
+      // 主线语境下默认打开「主线」页签，按轮回放闯关之路
+      this._levelsMode = 'journey';
+      this._levelsChapter = 0;
+    } else if (['classic', 'clear_all', 'twist', 'concert', 'echo'].includes(curMode)) {
       this._levelsMode = curMode;
       this._levelsChapter = Math.floor(this.engine.levelIdx / 10);
     } else {

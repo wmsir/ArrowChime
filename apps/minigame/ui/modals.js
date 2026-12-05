@@ -1316,12 +1316,15 @@ function renderLevelsModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
 
   if (app._levelsTab === 'campaign') {
     const mList = [
+      { id: 'journey', lbl: '主线' },
       { id: 'classic', lbl: '蓝箭' },
       { id: 'clear_all', lbl: '全清' },
       { id: 'twist', lbl: '机关' },
       { id: 'concert', lbl: '乐章' },
       { id: 'echo', lbl: '复刻' },
-    ].filter((m) => m.id === 'classic' || m.id === app._levelsMode || Boolean(snap.unlocks?.modes?.[m.id]));
+    ].filter(
+      (m) => m.id === 'journey' || m.id === 'classic' || m.id === app._levelsMode || Boolean(snap.unlocks?.modes?.[m.id])
+    );
     const mwBtn = (mw - 32 - 5 * (mList.length - 1)) / mList.length;
     mList.forEach((m, i) => {
       const bx = mx + 16 + i * (mwBtn + 5);
@@ -1340,9 +1343,15 @@ function renderLevelsModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
       ctx.fillText(m.lbl, bx + mwBtn * 0.5, my + 85);
       app._addBtn(bx, my + 73, mwBtn, 24, () => {
         app._levelsMode = m.id;
-        app._levelsChapter = Math.floor(app.engine.getSavedLevelIdx(m.id) / 10);
+        if (m.id === 'journey') app._levelsJourneyBlock = null;
+        else app._levelsChapter = Math.floor(app.engine.getSavedLevelIdx(m.id) / 10);
       });
     });
+
+    if (app._levelsMode === 'journey') {
+      renderJourneyRoundPanel(app, ctx, W, mx, my, mw, mh, pal);
+      return;
+    }
 
     const mode = app._levelsMode;
     const maxUnlockedIdx = app.engine.getMaxUnlockedIdx(mode);
@@ -2224,6 +2233,91 @@ function renderMechanicIntroModal(app, ctx, W, mx, my, mw, mh, pal) {
   app._addBtn(mx + 22, my + mh - 50, mw - 44, 36, () => app._closeModal());
 }
 
+/** 🗺 选关弹窗「主线」页签：按轮翻页回放闯关之路（2×6 卡片，关主金边 / 插曲青边） */
+function renderJourneyRoundPanel(app, ctx, W, mx, my, mw, mh, pal) {
+  const { rrect, fitCanvasText, cleanCanvasText } = app.gfx;
+  const round = app.engine.getJourneyRound(app._levelsJourneyBlock);
+  app._levelsJourneyBlock = round.block;
+
+  // 轮次导航条
+  const navY = my + 103;
+  ctx.fillStyle = pal.activeBg;
+  rrect(ctx, mx + 16, navY, mw - 32, 30, 9);
+  ctx.fill();
+  ctx.fillStyle = pal.accent;
+  ctx.font = 'bold 12px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const navTitle = `第 ${round.block + 1} 轮${round.block === round.maxBlock ? '·进行中' : ''} · ${round.doneCount}/12 · ★${round.stars}/${round.maxStars}`;
+  ctx.fillText(fitCanvasText(ctx, navTitle, mw - 116), W * 0.5, navY + 15);
+  const canPrev = round.block > 0;
+  const canNext = round.block < round.maxBlock;
+  [
+    { x: mx + 20, on: canPrev, t: '‹', fn: () => (app._levelsJourneyBlock = round.block - 1) },
+    { x: mx + mw - 52, on: canNext, t: '›', fn: () => (app._levelsJourneyBlock = round.block + 1) },
+  ].forEach((b) => {
+    ctx.fillStyle = b.on ? pal.primaryBg : pal.divider;
+    rrect(ctx, b.x, navY + 4, 32, 22, 6);
+    ctx.fill();
+    ctx.fillStyle = b.on ? '#FFFFFF' : pal.muted;
+    ctx.fillText(b.t, b.x + 16, navY + 15);
+    if (b.on) app._addBtn(b.x, navY + 4, 32, 22, b.fn);
+  });
+
+  // 2×6 关卡卡片
+  const gridTop = navY + 38;
+  const gridAvailH = Math.max(200, my + mh - 18 - gridTop);
+  const cellStep = Math.min(46, Math.floor(gridAvailH / 6));
+  const cellH = Math.max(30, cellStep - 5);
+  const cw = (mw - 42) * 0.5;
+  const curStep = app.engine.state && app.engine.state.journey ? app.engine.state.journey.stepIdx : -1;
+  round.nodes.forEach((n, i) => {
+    const col = i % 2;
+    const row = Math.floor(i / 2);
+    const cx = mx + 16 + col * (cw + 10);
+    const cy = gridTop + row * cellStep;
+    const locked = !n.playable;
+    const special = n.kind === 'interlude';
+    ctx.fillStyle = n.stepIdx === curStep ? pal.activeBg : locked ? pal.surfaceAlt : pal.surface;
+    rrect(ctx, cx, cy, cw, cellH, 9);
+    ctx.fill();
+    if (n.isBoss || special || n.stepIdx === curStep) {
+      ctx.strokeStyle = n.stepIdx === curStep ? pal.activeBorder : n.isBoss ? '#F59E0B' : '#14B8A6';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+    }
+    ctx.textAlign = 'left';
+    ctx.fillStyle = locked ? pal.muted : pal.text;
+    ctx.font = 'bold 11px sans-serif';
+    const head = n.isBoss ? '👑' : special ? cleanCanvasText(n.icon) : '';
+    ctx.fillText(
+      fitCanvasText(ctx, `${locked ? '🔒' : head}第${n.num}关 · ${n.isBoss ? '关主战' : special ? n.label.split(' · ')[1] || n.label : n.name}`, cw - (n.par ? 24 : 12)),
+      cx + 8,
+      cy + cellH * 0.34
+    );
+    ctx.fillStyle = locked ? pal.muted : '#F59E0B';
+    ctx.font = '10px sans-serif';
+    ctx.fillText(
+      locked ? '先通关上一关' : n.status === 'current' ? '▶ 下一关' : '★'.repeat(n.stars) + '☆'.repeat(3 - n.stars),
+      cx + 8,
+      cy + cellH * 0.72
+    );
+    if (n.par && !locked) {
+      ctx.textAlign = 'right';
+      ctx.font = '11px sans-serif';
+      ctx.fillText('👑', cx + cw - 5, cy + cellH * 0.34);
+    }
+    app._addBtn(cx, cy, cw, cellH, () => {
+      if (locked) {
+        app._showToast('🔒 先通关闯关之路的上一关');
+        return;
+      }
+      app.modal = null;
+      app._enterPlayMode('journey', n.stepIdx);
+    });
+  });
+}
+
 /** 👥 群接龙：交棒 / 破阵 / 心碎 / 只读回放 结算弹窗 */
 export function describeRelayModal(p = {}) {
   const t = p.type;
@@ -2356,7 +2450,7 @@ function renderRelayModal(app, ctx, W, mx, my, mw, mh, pal) {
   const secondary = [
     { lbl: '🔁 新接龙', fn: () => app._enterRelay(() => app.engine.startRelay({ force: true })) },
     {
-      lbl: '回主线',
+      lbl: p.newcomer ? '▶ 开始第1关' : '回主线',
       fn: () => {
         app.modal = null;
         app._enterPlayMode('journey', app.engine.getJourneyCleared());

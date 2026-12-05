@@ -1015,6 +1015,33 @@ body[data-theme="blueprint"] .stars-row .star { color: #334155; }
   font-weight: 800;
   cursor: pointer;
 }
+.sheet-tabs-3 { grid-template-columns: repeat(3, 1fr); }
+.journey-round-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.jr-nav-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid var(--dock-border);
+  background: var(--dock-bg);
+  color: var(--text-primary);
+  font-size: 18px;
+  font-weight: 900;
+  cursor: pointer;
+}
+.jr-nav-btn:disabled { opacity: 0.35; cursor: default; }
+.jr-title { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 1px; }
+.jr-title strong { font-size: 14px; color: var(--text-primary); }
+.jr-title span { font-size: 11px; color: var(--text-muted); font-weight: 700; }
+.journey-round-path { display: flex; justify-content: center; margin: 2px auto 10px; width: fit-content; }
+.level-card.jr-boss { border-color: #f59e0b; background: rgba(254, 243, 199, 0.5); }
+.level-card.jr-interlude { border-color: rgba(20, 184, 166, 0.55); }
+body[data-theme="blueprint"] .level-card.jr-boss,
+body[data-theme="starry"] .level-card.jr-boss { background: rgba(245, 158, 11, 0.12); }
 .sheet-tab.active {
   background: var(--accent-blue);
   border-color: var(--accent-blue);

@@ -555,6 +555,8 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
   else if (snap.eagleEyeRemainingSec > 0)
     subText = `🔦 灵眸透视生效中（剩余 ${Math.ceil(snap.eagleEyeRemainingSec)} 秒免费射线预览）`;
   else if (snap.isOnboarding) subText = '👆 点击前方无遮挡的黑色箭头飞出，解救中央蓝箭！';
+  else if (snap.relay && snap.relay.role === 'active' && snap.relay.newcomer)
+    subText = '👆 点前方无遮挡的箭头让它飞出（发光的那支就能飞），群友合力救出蓝箭';
   else if (snap.relay && snap.relay.role === 'active')
     subText = `👥 每棒最多 ${snap.relay.movesPerTurn} 支，用完自动交棒 · 救出蓝箭的人 +30♪`;
   else if (snap.relay) subText = '👥 点「分享」把接龙卡片发到群里，或回首页发起一条新接龙';

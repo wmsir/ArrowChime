@@ -2225,6 +2225,70 @@ for (const [W, H, mb, sb] of [
   console.log('[T21] Journey path map, unlock ceremony, boss intro, demo pause-safety & ignored-input feedback verified');
 }
 
+// [T22] v1.0.12 闯关之路按轮回放 / 群接龙新人引导 / PWA 发版更新防混版
+{
+  const mk = (ui = {}) => {
+    const ref = { v: null };
+    return new ArrowChimeEngine({
+      storage: { load: () => ref.v, save: (d) => { ref.v = JSON.parse(JSON.stringify(d)); } },
+      ui,
+    });
+  };
+  // [T22a] 按轮总览：轮次夹取 / 完成数 / 星数 / 可玩性
+  {
+    const e = mk();
+    const r0 = e.getJourneyRound();
+    assert(r0.block === 0 && r0.maxBlock === 0 && r0.doneCount === 0 && r0.nodes[0].playable && !r0.nodes[1].playable, 'T22a: Fresh journey overview must expose only step 1 as playable');
+    e.startLevel('journey', 0, { suppressMechanicIntro: true });
+    let t = 0;
+    let g = 0;
+    while (e.state.status === 'playing' && g++ < 400) {
+      e.handleArrowTap(e._bestHint(e.getActiveArrows()));
+      for (let k = 0; k < 30; k++) e.step(0.05, (t += 0.05));
+    }
+    const r1 = e.getJourneyRound(5);
+    assert(r1.block === 0 && r1.doneCount === 1 && r1.stars >= 1 && r1.nodes[1].status === 'current', 'T22a: Overview must clamp to the current round and count stars');
+    e.save.journey.cleared = 30;
+    const r2 = e.getJourneyRound(1);
+    assert(r2.block === 1 && r2.doneCount === 12 && r2.nodes.every((n) => n.playable) && r2.nodes[11].isBoss, 'T22a: Completed rounds must be fully replayable');
+    assert(e.getJourneyRound().block === 2 && e.getJourneyRound().maxBlock === 2, 'T22a: Default round must be the in-progress one');
+    e._clearTimers();
+  }
+  // [T22b] 群接龙新玩家：免费高亮首步 + 结算回传 newcomer
+  {
+    const host = mk();
+    host.save.journey.cleared = 20;
+    host.startRelay({ seed: 2468 });
+    let t = 0;
+    for (let i = 0; i < RELAY_MOVES_PER_TURN; i++) {
+      host.handleArrowTap(host._bestHint(host.getActiveArrows()));
+      for (let k = 0; k < 30; k++) host.step(0.05, (t += 0.05));
+    }
+    const link = parseShareQuery(encodeShareQuery(host.getRelayShareOpts()));
+    const evs = [];
+    const fresh = mk({ onRelayEvent: (p) => evs.push(p) });
+    assert(fresh.isNewcomer(), 'T22b: Zero-progress player must count as newcomer');
+    fresh.joinRelay(link);
+    const hinted = fresh.state.arrows.find((a) => a.id === fresh.state.hintArrowId);
+    assert(hinted && hinted.state === 'idle' && fresh.getHudSnapshot().relay.newcomer, 'T22b: Newcomer joining a relay must get a free first-move highlight');
+    const free = getFreeArrows(fresh.getActiveArrows(), fresh.state.width, fresh.state.height);
+    assert(free.some((a) => a.id === hinted.id), 'T22b: Highlighted arrow must be immediately launchable');
+    const vet = mk();
+    vet.save.journey.cleared = 20;
+    vet.joinRelay(link);
+    assert(vet.state.hintArrowId == null && !vet.getHudSnapshot().relay.newcomer, 'T22b: Experienced players must not get the free highlight');
+    for (const e of [host, fresh, vet]) e._clearTimers();
+  }
+  // [T22c] PWA：同源资源重新验证防新旧模块混用 + 发版接管后回首页自动刷新
+  {
+    const swSrc = fs.readFileSync(path.join(root, 'apps/mobile-web/sw.js'), 'utf8');
+    assert(/cache:\s*'no-cache'/.test(swSrc) && /mode !== 'navigate'/.test(swSrc), 'T22c: SW must revalidate same-origin assets (no-cache) except navigations');
+    const mainSrc = fs.readFileSync(path.join(root, 'apps/mobile-web/src/main.js'), 'utf8');
+    assert(/controllerchange/.test(mainSrc) && /_applySwUpdate\(\)/.test(mainSrc) && /location\.replace\(window\.location\.pathname\)/.test(mainSrc), 'T22c: Web must auto-refresh to the new SW version on returning home (without replaying share links)');
+  }
+  console.log('[T22] Journey round overview, relay newcomer onboarding & PWA update safety verified');
+}
+
 const sourceListingJson = JSON.parse(
   fs.readFileSync(path.join(root, 'docs/wechat-listing/listing-info.json'), 'utf8')
 );

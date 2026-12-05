@@ -29,6 +29,7 @@ import {
   REALMS,
 } from './levels.js';
 import {
+  JOURNEY_BLOCK_SIZE,
   getJourneyBlockMap,
   getJourneyBlockProgress,
   getJourneyStep,
@@ -1944,6 +1945,54 @@ export class ArrowChimeEngine {
   }
 
   /**
+   * 🗺 闯关之路总览：某一轮（12 关）的逐关记录，供选关弹窗「闯关之路」页签翻轮回放。
+   * @param {number|null} block 轮次（0-based），缺省为当前所在轮
+   */
+  getJourneyRound(block = null) {
+    const cleared = this.getJourneyCleared();
+    const maxBlock = Math.floor(cleared / JOURNEY_BLOCK_SIZE);
+    const b = Math.max(0, Math.min(maxBlock, Number.isInteger(block) ? block : maxBlock));
+    const map = getJourneyBlockMap(b * JOURNEY_BLOCK_SIZE, cleared);
+    let stars = 0;
+    let crowns = 0;
+    const nodes = map.nodes.map((n) => {
+      const st = getJourneyStep(n.stepIdx);
+      const spec = getLevelSpec(st.mode, st.levelIdx);
+      const rec = this.save.completed[`${st.mode}:${spec.id}`] || null;
+      if (rec) {
+        stars += rec.stars || 0;
+        if (rec.par) crowns++;
+      }
+      return {
+        ...n,
+        mode: st.mode,
+        levelIdx: st.levelIdx,
+        label: st.label,
+        name: spec.name,
+        shapeId: spec.shapeId,
+        difficulty: spec.difficulty,
+        stars: rec ? rec.stars || 0 : 0,
+        par: Boolean(rec && rec.par),
+        playable: n.status !== 'locked',
+      };
+    });
+    return {
+      block: b,
+      maxBlock,
+      nodes,
+      stars,
+      crowns,
+      maxStars: JOURNEY_BLOCK_SIZE * 3,
+      doneCount: nodes.filter((n) => n.status === 'done').length,
+    };
+  }
+
+  /** 是否为「零进度新玩家」（例如从群接龙链接首次进入），用于新手化提示 */
+  isNewcomer() {
+    return this.getJourneyCleared() === 0 && this.getClearedCampaignCount() === 0;
+  }
+
+  /**
    * 🗺 闯关之路「继续」信息（首页大按钮 / 结算页下一关文案，双端共用）。
    */
   getJourneyContinueInfo(stepIdx = this.getJourneyCleared()) {
@@ -2775,7 +2824,12 @@ export class ArrowChimeEngine {
     if (relay.role === 'view') {
       s.status = 'relay_view';
       s.hintArrowId = null;
+    } else if (this.isNewcomer()) {
+      // 新玩家第一次接棒：免费高亮一支「现在就能飞」的最佳箭，先学会规则再合力破阵
+      const best = this._bestHint(this.getActiveArrows(), 'free_blue');
+      s.hintArrowId = best ? best.id : null;
     }
+    relay.newcomer = this.isNewcomer();
     this.emitHud();
 
     const payload = {
@@ -2789,6 +2843,7 @@ export class ArrowChimeEngine {
       lives: relay.lives,
       coins: participantCoins,
       isInitiator: relay.isInitiator,
+      newcomer: relay.newcomer,
       shareOpts: this.getRelayShareOpts(),
     };
     if (relay.role === 'active') {
@@ -2859,6 +2914,7 @@ export class ArrowChimeEngine {
       spec: s.spec,
       fingerprint: s.fingerprint,
       initialBoard: s.initialBoard,
+      newcomer: this.isNewcomer(),
       shareOpts: this.getRelayShareOpts(),
     };
     this._schedule(() => this.ui.onRelayEvent?.(payload), result === 'done' ? 520 : 300);
@@ -3036,6 +3092,7 @@ export class ArrowChimeEngine {
             totalMoves: s.relay.moves.length,
             lives: s.lives,
             canEndTurn: s.relay.role === 'active' && s.relay.turnMoves > 0 && s.status === 'playing',
+            newcomer: Boolean(s.relay.newcomer),
           }
         : null,
     };
