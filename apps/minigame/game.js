@@ -1885,6 +1885,9 @@ export class ArrowChimeMiniGame {
     this.touch.dragging = false;
     this.touch.moved = false;
     this.touch.pinchDist = 0;
+    this.touch.previewing = false;
+    clearTimeout(this._lpTimer);
+    this.engine.clearArrowPreview();
     this.engine.endStrum();
   }
 
@@ -1942,8 +1945,21 @@ export class ArrowChimeMiniGame {
         panY: this.engine.renderer.panY,
         pinchDist: 0,
         pinchZoom: this.engine.renderer.zoom,
+        previewing: false,
       };
       this.engine.beginStrum(x, y - this.boardTop);
+      // 👆 长按 420ms 且几乎未移动 → 预览飞行路线（不发射、不扣心）
+      clearTimeout(this._lpTimer);
+      this._lpTimer = setTimeout(() => {
+        const tt = this.touch;
+        if (!tt.down || tt.moved || tt.dragging || tt.strumming || tt.pinchDist > 0) return;
+        if (this.screen !== 'play' || this.modal) return;
+        if (this.engine.previewArrowAtLocal(x, y - this.boardTop)) {
+          tt.previewing = true;
+          this.engine.endStrum();
+          this._dirty = true;
+        }
+      }, 420);
     });
 
     api.onTouchMove((e) => {
@@ -1975,6 +1991,12 @@ export class ArrowChimeMiniGame {
       }
       const t = touches[0];
       if (!t) return;
+      if (this.touch.previewing) {
+        // 预览中按住滑动：切换查看手指下的箭，不拨弦不平移
+        this.engine.previewArrowAtLocal(t.clientX, t.clientY - this.boardTop);
+        this._dirty = true;
+        return;
+      }
       // 双指缩放松开一指过渡保护：切回单指瞬间重锚起点，杜绝镜头猛跳！
       if (this.touch.pinchDist > 0) {
         this._reanchorSingleTouch(t);
@@ -1983,7 +2005,10 @@ export class ArrowChimeMiniGame {
       const dx = t.clientX - this.touch.startX;
       const dy = t.clientY - this.touch.startY;
       const dist = Math.hypot(dx, dy);
-      if (dist > 10) this.touch.moved = true;
+      if (dist > 10) {
+        this.touch.moved = true;
+        clearTimeout(this._lpTimer);
+      }
       if (dist > 8 && this.engine.renderer.zoom > 1.02) {
         this.touch.dragging = true;
         this.engine.setPan(this.touch.panX + dx, this.touch.panY + dy);
@@ -2008,7 +2033,10 @@ export class ArrowChimeMiniGame {
         }
         return;
       }
-      const wasTap = !this.touch.dragging && !this.touch.strumming && !this.touch.moved;
+      const wasPreview = Boolean(this.touch.previewing);
+      clearTimeout(this._lpTimer);
+      this.engine.clearArrowPreview();
+      const wasTap = !this.touch.dragging && !this.touch.strumming && !this.touch.moved && !wasPreview;
       const t = e.changedTouches && e.changedTouches[0];
       this._resetTouchState();
       if (wasTap && t && this.screen === 'play' && !this.modal) {

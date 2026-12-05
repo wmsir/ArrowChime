@@ -265,6 +265,14 @@ class MobileApp {
       },
     });
 
+    // ♿ 跟随系统「减少动效」：关闭屏幕震动、彩纸减量
+    try {
+      const rm = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+      if (rm) {
+        this.engine.setOsReduceMotion(rm.matches);
+        rm.addEventListener?.('change', (e) => this.engine.setOsReduceMotion(e.matches));
+      }
+    } catch {}
     this.bindEvents();
     this._setupBackNavigation();
     this.registerServiceWorker();
@@ -576,6 +584,7 @@ class MobileApp {
       settingHaptic: $('settingHaptic'),
       settingStrum: $('settingStrum'),
       settingColorblind: $('settingColorblind'),
+      settingReduceMotion: $('settingReduceMotion'),
       settingUnlockAll: $('settingUnlockAll'),
       btnExportSave: $('btnExportSave'),
       btnImportSave: $('btnImportSave'),
@@ -1305,6 +1314,7 @@ class MobileApp {
 
     this.dom.btnSightlines.classList.toggle('active', snap.showSightlines);
     this.dom.btnReverse.classList.toggle('reverse-on', snap.toolMode === 'reverse');
+    this.dom.btnHint.classList.toggle('nudge', Boolean(snap.idleNudge));
     this.dom.reverseCount.textContent = String(snap.reverseCharges);
     this.dom.btnReverse.disabled = false;
     this.dom.undoCount.textContent = String(snap.undoCharges);
@@ -1313,7 +1323,9 @@ class MobileApp {
 
     // 底栏
     this.dom.brandTitle.textContent = `箭弦清音 · v${APP_VERSION}`;
-    this.dom.progressFooter.textContent = `剩余 ${snap.remainingArrows} 箭 · 编号 ${snap.fingerprint} · 已过 ${snap.clearedCount} 关`;
+    // 底栏信息精简为一行：剩余箭数 · 关卡编号 · 主线进度（窄屏不再折行）
+    this.dom.progressFooter.textContent = `剩 ${snap.remainingArrows} 箭 · #${snap.fingerprint} · 主线 ${snap.journeyCleared ?? snap.clearedCount} 关`;
+    this.dom.progressFooter.title = `剩余 ${snap.remainingArrows} 箭 · 关卡编号 ${snap.fingerprint} · 主线已过 ${snap.journeyCleared ?? snap.clearedCount} 关`;
     const hasCampaign = getCampaignLength(snap.mode) > 0 && !snap.isShareChallenge && !snap.relay;
     this.dom.btnPrevLevel.classList.toggle('hidden', !hasCampaign);
     this.dom.btnPrevLevel.disabled = snap.journey ? snap.journey.stepIdx <= 0 : snap.levelIdx <= 0;
@@ -1868,6 +1880,7 @@ class MobileApp {
     this.dom.settingHaptic.checked = snap.settings?.hapticEnabled !== false;
     this.dom.settingStrum.checked = snap.settings?.strumEnabled !== false;
     this.dom.settingColorblind.checked = Boolean(snap.settings?.colorblindMode);
+    this.dom.settingReduceMotion.checked = Boolean(snap.settings?.reduceMotion);
     this.dom.settingUnlockAll.checked = Boolean(snap.settings?.unlockAllModes);
 
     this.dom.settingsModal.classList.remove('hidden');
@@ -2619,6 +2632,9 @@ class MobileApp {
     this.dom.settingStrum.addEventListener('change', () => {
       this.engine.setStrumEnabled(this.dom.settingStrum.checked);
     });
+    this.dom.settingReduceMotion.addEventListener('change', () => {
+      this.engine.setReduceMotion(this.dom.settingReduceMotion.checked);
+    });
     this.dom.settingColorblind.addEventListener('change', () => {
       this.engine.setColorblindMode(this.dom.settingColorblind.checked);
       this.showToast(this.dom.settingColorblind.checked ? '👁️ 色弱友好几何纹理已开启' : '👁️ 已关闭色弱纹理模式');
@@ -3015,7 +3031,21 @@ class MobileApp {
       this.pointer.startY = e.clientY;
       this.pointer.panStartX = this.engine.renderer.panX;
       this.pointer.panStartY = this.engine.renderer.panY;
+      this.pointer.previewing = false;
       this.engine.beginStrum(e.clientX - rect.left, e.clientY - rect.top);
+      // 👆 长按 420ms 且几乎未移动 → 预览飞行路线（不发射、不扣心）
+      clearTimeout(this.pointer.lpTimer);
+      const lpX = e.clientX - rect.left;
+      const lpY = e.clientY - rect.top;
+      this.pointer.lpTimer = setTimeout(() => {
+        if (!this.pointer.down || this.pointer.movedBeyondTap || this.pointer.dragging || this.pointer.strumming) return;
+        if (this.pointer.touches.size !== 1) return;
+        if (this.engine.previewArrowAtLocal(lpX, lpY)) {
+          this.pointer.previewing = true;
+          this.engine.endStrum();
+          this.wakeLoop();
+        }
+      }, 420);
       this.wakeLoop();
     });
 
@@ -3031,11 +3061,20 @@ class MobileApp {
         }
         return;
       }
+      if (this.pointer.down && this.pointer.previewing) {
+        // 预览中按住滑动：切换查看手指下的箭，不拨弦不平移
+        const rect = canvas.getBoundingClientRect();
+        this.engine.previewArrowAtLocal(e.clientX - rect.left, e.clientY - rect.top);
+        return;
+      }
       if (this.pointer.down) {
         const dx = e.clientX - this.pointer.startX;
         const dy = e.clientY - this.pointer.startY;
         const moveDist = Math.hypot(dx, dy);
-        if (moveDist > 12) this.pointer.movedBeyondTap = true;
+        if (moveDist > 12) {
+          this.pointer.movedBeyondTap = true;
+          clearTimeout(this.pointer.lpTimer);
+        }
 
         if (moveDist > 8 && (this.engine.renderer.zoom > 1.02 || e.buttons === 2 || e.buttons === 4)) {
           this.pointer.dragging = true;
@@ -3063,6 +3102,10 @@ class MobileApp {
       const wasDrag = this.pointer.dragging;
       const wasStrum = this.pointer.strumming;
       const movedFar = this.pointer.movedBeyondTap;
+      const wasPreview = this.pointer.previewing;
+      clearTimeout(this.pointer.lpTimer);
+      this.pointer.previewing = false;
+      this.engine.clearArrowPreview();
       this.pointer.touches.delete(e.pointerId);
 
       // 双指捏合先松开一指时重锚剩余触点，彻底杜绝棋盘瞬移或误拨弦！
@@ -3088,7 +3131,7 @@ class MobileApp {
         this.pointer.pinchDist = 0;
         this.engine.endStrum();
       }
-      if (!wasDrag && !wasStrum && !movedFar && e.type === 'pointerup') {
+      if (!wasDrag && !wasStrum && !movedFar && !wasPreview && e.type === 'pointerup') {
         const rect = canvas.getBoundingClientRect();
         const lx = e.clientX - rect.left;
         const ly = e.clientY - rect.top;
