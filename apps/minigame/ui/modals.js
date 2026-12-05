@@ -1187,7 +1187,7 @@ function renderStatsModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
     const sumY = bodyBottom - sumH;
     const towerSt = snap.tower || app.engine.getTowerState();
     const mini = [
-      { k: '主线通关', v: `${snap.clearedCount}` },
+      { k: '闯关之路', v: `${snap.journeyCleared ?? snap.clearedCount}` },
       { k: '最优皇冠', v: `👑${snap.totalParCrowns || 0}` },
       { k: '最高连胜', v: `🔥${snap.winStreak?.best || 0}` },
       { k: '试炼塔', v: `F${towerSt.bestFloor || 0}` },

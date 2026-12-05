@@ -18,8 +18,11 @@ import {
   ARROW_SKIN_CATALOG,
   ArrowChimeEngine,
   buildLaunchQueryKey,
+  DAILY_QUEST_POOL,
   JOURNEY_BOSS_BONUS_COINS,
   MAX_DAILY_RELAY_COINS,
+  NEWCOMER_GOALS,
+  selectDailyQuestsForDate,
   RELAY_FINISH_COINS,
   RELAY_MOVES_PER_TURN,
   RELAY_PAR_RANGE,
@@ -364,7 +367,7 @@ console.log('[4/6] All 12 royalty-free songs, Tier 3 escalation, cadence & recit
   eng.save.unlockedLevelByMode.classic = 30;
   eng.startLevel('classic', 25);
   assert(eng.getSavedLevelIdx('classic') === 25, 'lastLevelByMode should persist level 26 (idx 25)');
-  assert(ACHIEVEMENTS.length === 18, `T15: Expected 18 achievement definitions, got ${ACHIEVEMENTS.length}`);
+  assert(ACHIEVEMENTS.length === 23, `T15: Expected 23 achievement definitions, got ${ACHIEVEMENTS.length}`);
 
   // Test pause freezes rush countdown & elapsed timer
   eng.startLevel('rush', 0);
@@ -2428,6 +2431,133 @@ for (const [W, H, mb, sb] of [
     e._clearTimers();
   }
   console.log('[T23] Long-press flight preview, idle render throttling, reduced motion & stuck nudge verified');
+}
+
+// [T24] v1.0.14 新系统接入成就 / 每日悬赏 / 新手目标 + 小游戏空闲降帧联动
+{
+  const mk = (ui = {}) => {
+    const ref = { v: null };
+    return new ArrowChimeEngine({ storage: { load: () => ref.v, save: (d) => { ref.v = JSON.parse(JSON.stringify(d)); } }, ui });
+  };
+  const solve = (e) => {
+    let t = 0;
+    let g = 0;
+    while (e.state.status === 'playing' && g++ < 500) {
+      if (e.state.echo && e.state.echo.demoActive) {
+        e.state.echo.demoActive = false;
+        e.state.echo.demoToken++;
+      }
+      const h = e._bestHint(e.getActiveArrows());
+      if (!h) break;
+      e.handleArrowTap(h);
+      for (let k = 0; k < 30; k++) e.step(0.05, (t += 0.05));
+    }
+  };
+  // [T24a] 未开放玩法的悬赏绝不会被抽到；全开放时新悬赏会出现
+  {
+    let sawLocked = false;
+    let sawNew = false;
+    for (let d = 1; d <= 90; d++) {
+      const key = `2027-${String(1 + Math.floor((d - 1) / 28)).padStart(2, '0')}-${String(1 + ((d - 1) % 28)).padStart(2, '0')}`;
+      const fresh = selectDailyQuestsForDate(key, () => false);
+      if (fresh.some((q) => q.requires)) sawLocked = true;
+      assert(fresh.length === 3, 'T24a: Daily quests must always pick 3');
+      const all = selectDailyQuestsForDate(key, () => true);
+      if (all.some((q) => ['q_echo_1', 'q_relay_1', 'q_journey_3'].includes(q.id))) sawNew = true;
+    }
+    assert(!sawLocked && sawNew, 'T24a: Quest pool must respect unlocks and include the new journey/echo/relay quests');
+    assert(DAILY_QUEST_POOL.filter((q) => !q.requires).length >= 3, 'T24a: At least 3 always-available quests are required for new players');
+  }
+  // [T24b] 当日悬赏冻结：白天解锁新玩法不换题；跨日重新抽取
+  {
+    const e = mk();
+    const before = e.getDailyQuestStatuses().items.map((q) => q.id).join(',');
+    e.save.journey.cleared = 40;
+    const after = e.getDailyQuestStatuses().items.map((q) => q.id).join(',');
+    assert(before === after, 'T24b: Unlocking modes mid-day must not reshuffle today\'s quests');
+    e._clearTimers();
+  }
+  // [T24c] 闯关之路推进计入悬赏；关主成就；新手目标
+  {
+    const toasts = [];
+    const e = mk({ onToast: (x) => toasts.push(x) });
+    e.save.journey.cleared = 11;
+    e.startLevel('journey', 11, { suppressMechanicIntro: true });
+    solve(e);
+    assert(e.save.achievements.includes('boss_1'), 'T24c: Beating a boss must unlock 初斩关主');
+    assert((e.save.dailyQuests.progress.journeySteps || 0) === 1, 'T24c: Journey advancement must count toward daily quests');
+    assert(e.getNewcomerGoalStatuses().find((g) => g.id === 'goal_boss').done, 'T24c: Newcomer goal for the first boss must complete');
+    assert(NEWCOMER_GOALS.length === 8, 'T24c: Newcomer goals must include the boss goal');
+    e._clearTimers();
+  }
+  // [T24d] 听音复刻：一音不差成就 + 复刻悬赏计数
+  {
+    const e = mk();
+    e.save.settings.unlockAllModes = true;
+    e.save.unlockedLevelByMode.echo = 12;
+    e.startLevel('echo', 0, { suppressMechanicIntro: true });
+    solve(e);
+    assert(e.save.achievements.includes('echo_perfect') && (e.save.dailyQuests.progress.echoClear || 0) === 1, 'T24d: Flawless echo clear must unlock 绝对音感 and count the echo quest');
+    for (let i = 1; i < 10; i++) {
+      e.startLevel('echo', i, { suppressMechanicIntro: true });
+      solve(e);
+    }
+    assert(e.save.achievements.includes('echo_10'), 'T24d: 10 echo clears must unlock 复刻名家');
+    e._clearTimers();
+  }
+  // [T24e] 群接龙：接一棒计入悬赏；破阵 / 领参与奖解锁成就
+  {
+    const A = mk();
+    const B = mk();
+    for (const e of [A, B]) e.save.journey.cleared = 20;
+    A.startRelay({ seed: 909 });
+    let t = 0;
+    const playN = (e, n) => {
+      for (let i = 0; i < n && e.state.status === 'playing'; i++) {
+        e.handleArrowTap(e._bestHint(e.getActiveArrows()));
+        for (let k = 0; k < 30; k++) e.step(0.05, (t += 0.05));
+      }
+    };
+    playN(A, RELAY_MOVES_PER_TURN);
+    assert((A.save.dailyQuests.progress.relayTurn || 0) === 1, 'T24e: Handing off a relay turn must count the relay quest');
+    let cur = A;
+    let q = encodeShareQuery(A.getRelayShareOpts());
+    for (let guard = 0; guard < 30; guard++) {
+      const nxt = [B, A].find((e) => {
+        e.joinRelay(parseShareQuery(q));
+        return e.state.relay.role === 'active';
+      });
+      if (!nxt) break;
+      cur = nxt;
+      playN(cur, RELAY_MOVES_PER_TURN);
+      if (cur.state.relay.status === 'done') break;
+      q = encodeShareQuery(cur.getRelayShareOpts());
+    }
+    if (cur.state.relay.status === 'done') {
+      assert(cur.save.achievements.includes('relay_done'), 'T24e: Finisher must unlock 众志成城');
+      const other = cur === A ? B : A;
+      other.joinRelay(parseShareQuery(encodeShareQuery(cur.getRelayShareOpts())));
+      assert(other.save.achievements.includes('relay_done'), 'T24e: Participants claiming the reward must unlock 众志成城');
+    }
+    A._clearTimers();
+    B._clearTimers();
+  }
+  // [T24f] 引擎暴露 lastFrameRendered，供小游戏在空闲降帧时跳过整屏重绘
+  {
+    const e = mk();
+    e.startLevel('classic', 0, { suppressMechanicIntro: true });
+    let t = 0;
+    let skipped = 0;
+    for (let i = 0; i < 300; i++) {
+      e.step(1 / 60, (t += 1 / 60));
+      if (e.lastFrameRendered === false) skipped++;
+    }
+    assert(skipped > 120, `T24f: Idle board must report skipped frames (${skipped})`);
+    const gameSrc = fs.readFileSync(path.join(root, 'apps/minigame/game.js'), 'utf8');
+    assert(/lastFrameRendered !== false\) this\._dirty = true/.test(gameSrc), 'T24f: MiniGame loop must only repaint when the board actually rendered');
+    e._clearTimers();
+  }
+  console.log('[T24] New systems wired into achievements, daily quests & newcomer goals; MiniGame idle repaint verified');
 }
 
 const sourceListingJson = JSON.parse(
