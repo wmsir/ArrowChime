@@ -36,7 +36,9 @@ import { ALL_SHAPE_IDS, buildLevel, getLevelSpec, getTodayKey, getWeekKey } from
 import { generateShapePuzzle } from '../packages/core/generator.js';
 import { SHAPES, getScaledShape } from '../packages/core/shapes.js';
 import {
+  buildOccupancyGrid,
   checkArrowEscape,
+  findFirstBlocker,
   getEchoHint,
   getFreeArrows,
   validateReverseMove,
@@ -2287,6 +2289,145 @@ for (const [W, H, mb, sb] of [
     assert(/controllerchange/.test(mainSrc) && /_applySwUpdate\(\)/.test(mainSrc) && /location\.replace\(window\.location\.pathname\)/.test(mainSrc), 'T22c: Web must auto-refresh to the new SW version on returning home (without replaying share links)');
   }
   console.log('[T22] Journey round overview, relay newcomer onboarding & PWA update safety verified');
+}
+
+// [T23] v1.0.13 长按预览飞行路线 / 空闲渲染节流省电 / 减少动效
+{
+  const mk = (ui = {}) => {
+    const ref = { v: null };
+    return new ArrowChimeEngine({
+      storage: { load: () => ref.v, save: (d) => { ref.v = JSON.parse(JSON.stringify(d)); } },
+      ui,
+    });
+  };
+  // [T23a] 长按预览：畅通 / 被挡（挡路箭与 findFirstBlocker 一致）/ 不扣心不计步 / 松手清除
+  {
+    const toasts = [];
+    const e = mk({ onToast: (t) => toasts.push(t) });
+    e.save.unlockedLevelByMode.classic = 20;
+    e.startLevel('classic', 12, { suppressMechanicIntro: true });
+    const s = e.state;
+    e.renderer.setViewport(420, 420, 1, s.width, s.height);
+    e.renderer.computeLayout(s.width, s.height);
+    const at = (a) => {
+      const c = a.cells[Math.floor(a.cells.length / 2)];
+      return e.renderer.gridToScreen(c[0], c[1]).map((v) => v - 0);
+    };
+    const active = e.getActiveArrows();
+    const occ = buildOccupancyGrid(active, s.width, s.height);
+    const freeA = getFreeArrows(active, s.width, s.height).find((a) => a.kind === 'normal');
+    const blockedA = active.find((a) => a.kind === 'normal' && findFirstBlocker(a, occ, s.width, s.height).blocked);
+    assert(freeA && blockedA, 'T23a: Test board must contain a free and a blocked arrow');
+    const lives0 = s.lives;
+    const moves0 = s.moves;
+    const [fx, fy] = at(freeA);
+    assert(e.previewArrowAtLocal(fx, fy) && s.preview.arrowId === freeA.id && s.preview.ok === true, 'T23a: Previewing a free arrow must report a clear flight path');
+    const [bx, by] = at(blockedA);
+    assert(e.previewArrowAtLocal(bx, by) && s.preview.ok === false, 'T23a: Previewing a blocked arrow must report it as blocked');
+    assert(s.preview.blockerId === findFirstBlocker(blockedA, occ, s.width, s.height).blockerId && Array.isArray(s.preview.hitCell), 'T23a: Preview must point at the first blocking arrow');
+    assert(s.lives === lives0 && s.moves === moves0 && freeA.state === 'idle' && blockedA.state === 'idle', 'T23a: Preview must not launch arrows or cost hearts/moves');
+    e.clearArrowPreview();
+    assert(s.preview == null && e.save.stats.previewUsed === 1, 'T23a: Releasing must clear the preview and remember the feature was used');
+    e._clearTimers();
+  }
+  // [T23b] 首次撞箭扣心且没用过长按：一次性教学提示
+  {
+    const toasts = [];
+    const e = mk({ onToast: (t) => toasts.push(t) });
+    e.save.journey.cleared = 3;
+    e.save.unlockedLevelByMode.classic = 5;
+    e.startLevel('classic', 3, { suppressMechanicIntro: true });
+    e.deductHeart();
+    await new Promise((r) => setTimeout(r, 950));
+    assert(toasts.some((t) => t.includes('长按箭头可预览')), 'T23b: First heart loss must teach long-press preview once');
+    const n = toasts.length;
+    e.deductHeart();
+    await new Promise((r) => setTimeout(r, 950));
+    assert(toasts.length === n || !toasts.slice(n).some((t) => t.includes('长按箭头可预览')), 'T23b: Long-press tip must only show once');
+    e._clearTimers();
+  }
+  // [T23c] 空闲渲染节流：静止时降到约 15fps，平移 / 状态变化立即满帧
+  {
+    const e = mk();
+    let renders = 0;
+    e.renderer.render = () => {
+      renders++;
+    };
+    e.startLevel('classic', 0, { suppressMechanicIntro: true });
+    let t = 0;
+    for (let i = 0; i < 600; i++) e.step(1 / 60, (t += 1 / 60));
+    assert(renders < 600 * 0.45, `T23c: 10s of idle must render well under 60fps (rendered ${renders})`);
+    renders = 0;
+    e.renderer.panX += 6;
+    e.step(1 / 60, (t += 1 / 60));
+    assert(renders === 1, 'T23c: Camera change must render immediately');
+    renders = 0;
+    e.emitHud();
+    e.step(1 / 60, (t += 1 / 60));
+    assert(renders === 1, 'T23c: HUD/state change must render immediately');
+    renders = 0;
+    e.handleArrowTap(e._bestHint(e.getActiveArrows()));
+    for (let i = 0; i < 20; i++) e.step(1 / 60, (t += 1 / 60));
+    assert(renders === 20, 'T23c: Flying arrows must render at full frame rate');
+    const off = new ArrowChimeEngine({ storage: { load: () => null, save: () => {} }, idleThrottle: false });
+    let r2 = 0;
+    off.renderer.render = () => {
+      r2++;
+    };
+    off.startLevel('classic', 0, { suppressMechanicIntro: true });
+    for (let i = 0; i < 120; i++) off.step(1 / 60, (t += 1 / 60));
+    assert(r2 === 120, 'T23c: idleThrottle=false must render every frame');
+    e._clearTimers();
+    off._clearTimers();
+  }
+  // [T23d] 减少动效：屏幕震动关闭、彩纸减量
+  {
+    const e = mk();
+    e.renderer.setReduceMotion(true);
+    e.renderer.triggerShake(6, 0.3);
+    assert(!(e.renderer.shakeTime > 0), 'T23d: Reduced motion must disable screen shake');
+    e.startLevel('classic', 0, { suppressMechanicIntro: true });
+    e.state.effects.length = 0;
+    e.spawnConfetti(60);
+    assert(e.state.effects.filter((f) => f.type === 'confetti').length <= 14, 'T23d: Reduced motion must cut confetti');
+    e._clearTimers();
+  }
+  // [T23e] 设置「减少动效」持久化 + 与系统偏好合并
+  {
+    const ref = { v: null };
+    const e = new ArrowChimeEngine({ storage: { load: () => ref.v, save: (d) => { ref.v = JSON.parse(JSON.stringify(d)); } } });
+    assert(e.renderer.reduceMotion === false, 'T23e: Reduced motion must default off');
+    e.setReduceMotion(true);
+    const e2 = new ArrowChimeEngine({ storage: { load: () => ref.v, save: () => {} } });
+    assert(e2.save.settings.reduceMotion === true && e2.renderer.reduceMotion === true, 'T23e: Reduced motion setting must persist across restarts');
+    e2.setReduceMotion(false);
+    e2.setOsReduceMotion(true);
+    assert(e2.renderer.reduceMotion === true, 'T23e: OS reduced-motion preference must apply even when the in-game toggle is off');
+    e._clearTimers();
+    e2._clearTimers();
+  }
+  // [T23f] 卡关轻推：28 秒无放飞 → 提示按钮呼吸 + 一次性提示；放飞后自动停止；冲刺模式不打扰
+  {
+    const toasts = [];
+    const e = new ArrowChimeEngine({ storage: { load: () => null, save: () => {} }, ui: { onToast: (t) => toasts.push(t) } });
+    e.save.unlockedLevelByMode.classic = 10;
+    e.startLevel('classic', 5, { suppressMechanicIntro: true });
+    let t = 0;
+    for (let i = 0; i < 27 * 10; i++) e.step(0.1, (t += 0.1));
+    assert(!e.getHudSnapshot().idleNudge, 'T23f: No nudge before the idle threshold');
+    for (let i = 0; i < 20; i++) e.step(0.1, (t += 0.1));
+    assert(e.getHudSnapshot().idleNudge && toasts.some((x) => x.includes('卡住了')), 'T23f: Idle player must get a gentle hint nudge');
+    e.handleArrowTap(e._bestHint(e.getActiveArrows()));
+    assert(!e.getHudSnapshot().idleNudge, 'T23f: Nudge must stop after the next move');
+    const n = toasts.length;
+    for (let i = 0; i < 400; i++) e.step(0.1, (t += 0.1));
+    assert(toasts.length === n || !toasts.slice(n).some((x) => x.includes('卡住了')), 'T23f: Nudge must only fire once per level');
+    e.startLevel('rush', 0, { suppressMechanicIntro: true });
+    for (let i = 0; i < 300; i++) e.step(0.1, (t += 0.1));
+    assert(!e.state.idleNudged, 'T23f: Timed rush mode must never be nudged');
+    e._clearTimers();
+  }
+  console.log('[T23] Long-press flight preview, idle render throttling, reduced motion & stuck nudge verified');
 }
 
 const sourceListingJson = JSON.parse(

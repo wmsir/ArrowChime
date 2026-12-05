@@ -335,6 +335,7 @@ const DEFAULT_SAVE = {
     hapticEnabled: true,
     strumEnabled: true,
     colorblindMode: false,
+    reduceMotion: false,
     unlockAllModes: false,
     timbreOverride: 'auto',
   },
@@ -381,6 +382,8 @@ const DEFAULT_SAVE = {
     dailyStreak: 0,
     weeklyCompletedKeys: [],
     songsPlayed: [],
+    previewUsed: 0,
+    previewTipShown: 0,
   },
 };
 
@@ -749,6 +752,7 @@ export function mergeSave(raw, nowTs = Date.now()) {
       hapticEnabled: rawSettings.hapticEnabled !== false,
       strumEnabled: rawSettings.strumEnabled !== false,
       colorblindMode: Boolean(rawSettings.colorblindMode),
+      reduceMotion: Boolean(rawSettings.reduceMotion),
       unlockAllModes: Boolean(rawSettings.unlockAllModes),
       timbreOverride,
     },
@@ -778,6 +782,8 @@ export function mergeSave(raw, nowTs = Date.now()) {
       dailyStreak: computeConsecutiveStreak(dailyCompletedDates, today),
       weeklyCompletedKeys,
       songsPlayed,
+      previewUsed: sanitizeNonNegInt(base.stats?.previewUsed, 0, 1),
+      previewTipShown: sanitizeNonNegInt(base.stats?.previewTipShown, 0, 1),
     },
   };
 }
@@ -809,6 +815,8 @@ export class ArrowChimeEngine {
     this.renderer.setTheme(THEME_ORDER[this.themeIdx]);
     this.renderer.setArrowSkin?.(this.save.arrowSkin || 'classic');
     this.renderer.setColorblindMode?.(Boolean(this.save.settings.colorblindMode));
+    this.osReduceMotion = false;
+    this._applyReduceMotion();
     this.melody.setSongMode(this.save.songMode || 'auto');
     this.melody.setTimbreOverride(this.save.settings.timbreOverride || 'auto');
     this.audio.setVolume?.(this.save.settings.volume);
@@ -822,6 +830,8 @@ export class ArrowChimeEngine {
     this.rushScore = 0;
     this.reviveUsed = false;
     this.paused = false;
+    // 🔋 空闲渲染节流（可通过 adapters.idleThrottle=false 关闭，例如录屏 / 调试）
+    this.idleThrottleEnabled = adapters.idleThrottle !== false;
     this.sessionId = 0;
     this.nowSec = 0;
     this._strumCountInGesture = 0;
@@ -2418,6 +2428,9 @@ export class ArrowChimeEngine {
       maxCombo: 0,
       lastEscapeTime: -99,
       elapsedSec: 0,
+      lastMoveElapsed: 0,
+      idleNudge: false,
+      idleNudged: false,
       hoveredId: null,
       hintArrowId: freeOpeningHint ? freeOpeningHint.id : null,
       showSightlines: initSightlines,
@@ -3063,6 +3076,7 @@ export class ArrowChimeEngine {
       achievementsTotal: ACHIEVEMENTS.length,
       stats: this.save.stats,
       status: s.status,
+      idleNudge: Boolean(s.idleNudge),
       journey: s.journey || null,
       journeyCleared: this.getJourneyCleared(),
       journeyBlock: s.journey ? getJourneyBlockProgress(s.journey.stepIdx) : null,
@@ -3099,7 +3113,46 @@ export class ArrowChimeEngine {
   }
 
   emitHud() {
+    this._renderDirty = true;
     this.ui.onHud?.(this.getHudSnapshot());
+  }
+
+  /**
+   * 🔋 空闲渲染节流：玩家思考时棋盘完全静止（无飞箭、特效、闪烁、相机动画、示范、节拍），
+   * 静止 1.2 秒后画布降到约 15fps 重绘（呼吸光等慢动画依旧顺滑），任何状态 / 相机 / 尺寸变化立即恢复满帧。
+   * 解谜游戏大部分时间在「看」，可显著降低手机发热与耗电。
+   * @returns {number|null} 需要重绘时返回传给 renderer 的 dt，否则 null
+   */
+  _frameRenderDt(dt) {
+    const s = this.state;
+    const r = this.renderer;
+    const sig = typeof r.getViewSignature === 'function' ? r.getViewSignature() : '';
+    const viewChanged = sig !== this._lastViewSig;
+    this._lastViewSig = sig;
+    let busy = viewChanged || this._renderDirty || !this.idleThrottleEnabled;
+    this._renderDirty = false;
+    if (!busy) {
+      busy =
+        s.enterAge < 0.4 ||
+        s.effects.length > 0 ||
+        s.isConcert ||
+        (s.musicPulse || 0) > 0.02 ||
+        (s.feverGuideTimer || 0) > 0 ||
+        Boolean(s.echo && s.echo.demoActive) ||
+        s.arrows.some((a) => a.state === 'exiting' || a.state === 'bouncing' || a.flashTimer > 0);
+    }
+    if (busy) {
+      this._idleSec = 0;
+      this._idleRenderAcc = 0;
+      return dt;
+    }
+    this._idleSec = (this._idleSec || 0) + dt;
+    if (this._idleSec < 1.2) return dt;
+    this._idleRenderAcc = (this._idleRenderAcc || 0) + dt;
+    if (this._idleRenderAcc < 1 / 15) return null;
+    const acc = this._idleRenderAcc;
+    this._idleRenderAcc = 0;
+    return acc;
   }
 
   setPaused(paused) {
@@ -3166,6 +3219,64 @@ export class ArrowChimeEngine {
   }
 
   /** 点击棋盘局部坐标 (localX, localY) */
+  /**
+   * 👆 长按预览：显示这支箭的飞行路线——畅通时绿色虚线直达边缘，被挡时红线止于第一支挡路箭并圈出它；
+   * 冰封 / 上锁 / 双子另一支被挡也会给出原因。不消耗步数与红心，松手即消失；按住滑动可连续查看。
+   * @returns {boolean} 是否命中可预览的箭
+   */
+  previewArrowAtLocal(localX, localY) {
+    const s = this.state;
+    if (s.status !== 'playing' || (s.echo && s.echo.demoActive)) return false;
+    const arrow = this.renderer.hitTestLocal(localX, localY, s.arrows);
+    if (!arrow || arrow.state !== 'idle') {
+      if (s.preview) {
+        s.preview = null;
+        this._renderDirty = true;
+      }
+      return false;
+    }
+    if (s.preview && s.preview.arrowId === arrow.id) return true;
+    const active = this.getActiveArrows();
+    const res = checkArrowEscape(
+      arrow,
+      new Map(active.map((a) => [a.id, a])),
+      buildOccupancyGrid(active, s.width, s.height),
+      s.width,
+      s.height
+    );
+    s.preview = {
+      arrowId: arrow.id,
+      ok: Boolean(res.ok),
+      reason: res.reason,
+      blockerId: Number.isInteger(res.blockerId) && res.blockerId >= 0 ? res.blockerId : null,
+      hitCell: res.hitCell || null,
+      twinId: res.twinId != null ? res.twinId : null,
+    };
+    this._renderDirty = true;
+    this.haptic.light?.();
+    if (!this.save.stats.previewUsed) {
+      this.save.stats.previewUsed = 1;
+      this.persistSave();
+    }
+    const why =
+      res.reason === 'ice'
+        ? `❄ 冰封中：再放飞 ${res.iceCount} 支其它箭即可解冻`
+        : res.reason === 'locked'
+          ? '🔒 上锁中：先放飞对应的钥匙箭'
+          : res.reason === 'twin_blocked'
+            ? '👯 双子箭的另一支前方被挡住了'
+            : '';
+    if (why) this._ignoredInputFeedback(why, `preview_${res.reason}`);
+    return true;
+  }
+
+  clearArrowPreview() {
+    if (this.state && this.state.preview) {
+      this.state.preview = null;
+      this._renderDirty = true;
+    }
+  }
+
   /** 非对局状态下点棋盘的反馈（接龙等待 / 只读回放），其余状态保持静默 */
   _nonPlayingTapFeedback() {
     const st = this.state.status;
@@ -3429,6 +3540,8 @@ export class ArrowChimeEngine {
     if (!options.freeMove) {
       s.moves++;
     }
+    s.lastMoveElapsed = s.elapsedSec;
+    if (s.idleNudge) s.idleNudge = false;
 
     const launching = [arrow];
     if (arrow.kind === 'twin' && arrow.pairId != null && activeMap.has(arrow.pairId)) {
@@ -4033,6 +4146,19 @@ export class ArrowChimeEngine {
 
     this.ui.onHeartBreak?.(s.lives);
     this.emitHud();
+
+    // 💡 首次撞箭扣心且从没用过长按预览：一次性教会「长按看路线」
+    if (
+      s.lives > 0 &&
+      s.status === 'playing' &&
+      !this.save.stats.previewUsed &&
+      !this.save.stats.previewTipShown &&
+      this.getJourneyCleared() >= 2
+    ) {
+      this.save.stats.previewTipShown = 1;
+      this.persistSave();
+      this._schedule(() => this.ui.onToast?.('💡 小技巧：长按箭头可预览飞行路线，看清是谁挡路（不扣心）', 3200), 900);
+    }
 
     if (s.lives <= 0 && s.relay && s.relay.role === 'active') {
       this.audio.playGameOver?.();
@@ -4884,6 +5010,24 @@ export class ArrowChimeEngine {
     this.emitHud();
   }
 
+  /** ♿ 减少动效：玩家设置或系统偏好任一开启即生效（关闭屏幕震动、彩纸减量） */
+  _applyReduceMotion() {
+    this.renderer.setReduceMotion?.(Boolean(this.save?.settings?.reduceMotion) || Boolean(this.osReduceMotion));
+  }
+
+  setReduceMotion(enabled) {
+    this.save.settings.reduceMotion = Boolean(enabled);
+    this._applyReduceMotion();
+    this.persistSave();
+    this.emitHud();
+  }
+
+  /** 由前端传入系统级 prefers-reduced-motion */
+  setOsReduceMotion(enabled) {
+    this.osReduceMotion = Boolean(enabled);
+    this._applyReduceMotion();
+  }
+
   setColorblindMode(enabled) {
     this.save.settings.colorblindMode = Boolean(enabled);
     this.renderer.setColorblindMode?.(this.save.settings.colorblindMode);
@@ -4910,6 +5054,7 @@ export class ArrowChimeEngine {
       this.renderer.setTheme(THEME_ORDER[this.themeIdx]);
       this.renderer.setArrowSkin?.(this.save.arrowSkin || 'classic');
       this.renderer.setColorblindMode?.(Boolean(this.save.settings.colorblindMode));
+      this._applyReduceMotion();
       this.melody.setSongMode(this.save.songMode || 'auto');
       this.melody.setTimbreOverride(this.save.settings.timbreOverride || 'auto');
       this.audio.setVolume?.(this.save.settings.volume);
@@ -4930,6 +5075,7 @@ export class ArrowChimeEngine {
     this.renderer.setTheme('classic');
     this.renderer.setArrowSkin?.('classic');
     this.renderer.setColorblindMode?.(false);
+    this._applyReduceMotion();
     this.melody.setSongMode('auto');
     this.melody.setTimbreOverride('auto');
     this.audio.setVolume?.(this.save.settings.volume);
@@ -5104,6 +5250,7 @@ export class ArrowChimeEngine {
   }
 
   spawnConfetti(count = 60) {
+    if (this.renderer?.reduceMotion) count = Math.min(count, 14);
     const colors = ['#3B82F6', '#F43F5E', '#F59E0B', '#10B981', '#8B5CF6', '#06B6D4'];
     const w = this.renderer.cssWidth;
     for (let i = 0; i < count; i++) {
@@ -5135,6 +5282,28 @@ export class ArrowChimeEngine {
 
     if (s.status === 'playing' && !this.paused) {
       s.elapsedSec += dt;
+
+      // 🧭 卡关轻推：同一关 28 秒没有任何放飞，提示按钮呼吸一次 + 一句温和提示（每关仅一次，不打扰高手）
+      if (
+        !s.idleNudged &&
+        s.elapsedSec - (s.lastMoveElapsed || 0) > 28 &&
+        this.mode !== 'rush' &&
+        this.mode !== 'concert' &&
+        !s.bonusClearing &&
+        !s.onboardingGuide &&
+        !s.pendingMechanicIntro &&
+        !(s.echo && s.echo.demoActive)
+      ) {
+        s.idleNudged = true;
+        s.idleNudge = true;
+        this.ui.onToast?.(
+          s.echo
+            ? '🎧 记不清顺序？点「重听」再听一遍，或用「提示」找下一个音'
+            : '💡 卡住了？点「提示」看看下一步，或长按箭头预览它的飞行路线',
+          3200
+        );
+        this.emitHud();
+      }
 
       // 试炼塔「灵眸透视」6 秒免费射线倒计时（随 elapsedSec 暂停冻结，到期自动还原用户原射线开关）
       if (s.eagleEyeRemainingSec > 0) {
@@ -5277,6 +5446,7 @@ export class ArrowChimeEngine {
       }
     }
 
-    this.renderer.render(s, dt, nowSec);
+    const renderDt = this._frameRenderDt(dt);
+    if (renderDt != null) this.renderer.render(s, renderDt, nowSec);
   }
 }

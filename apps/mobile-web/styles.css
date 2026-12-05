@@ -695,6 +695,16 @@ body[data-theme="blueprint"] .sub-banner {
   transition: all 0.14s ease;
 }
 .tool-btn:hover:not(:disabled) { background: var(--dock-hover); }
+/* 🧭 卡关轻推：提示按钮温和呼吸，放飞任意一支后自动停止 */
+.tool-btn.nudge {
+  animation: toolNudge 1.4s ease-in-out 4;
+  background: rgba(59, 130, 246, 0.12);
+}
+@keyframes toolNudge {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.45); }
+  50% { box-shadow: 0 0 0 7px rgba(59, 130, 246, 0); }
+}
+@media (prefers-reduced-motion: reduce) { .tool-btn.nudge { animation: none; } }
 .tool-btn:active:not(:disabled) { transform: scale(0.94); }
 .tool-btn.active {
   background: rgba(45, 133, 245, 0.14);
@@ -1623,6 +1633,12 @@ body[data-theme="starry"] .unlock-card {
 }
 @media (prefers-reduced-motion: reduce) {
   .jp-node.current, .jp-node.just-done, .unlock-card { animation: none; }
+}
+/* 📐 平板 / 桌面：放宽游戏卡片，棋盘随之放大（手机布局不变） */
+@media (min-width: 820px) and (min-height: 700px) {
+  .mode-strip,
+  .game-card { max-width: 720px; }
+  .game-card { max-height: 1020px; }
 }
 /* 矮屏结算页：统计四宫格压成一行，星星缩小，首屏即可看到「下一关」 */
 @media (max-height: 700px) {

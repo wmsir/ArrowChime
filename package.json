@@ -1,6 +1,6 @@
 {
   "name": "arrowchime",
-  "version": "1.0.12",
+  "version": "1.0.13",
   "description": "箭弦清音 (ArrowChime) — 指尖箭阵解谜 × 连点成曲 × 1000关跨端同题（Android APK / iOS IPA / PWA 手游 + 微信小程序原生版）",
   "type": "module",
   "scripts": {

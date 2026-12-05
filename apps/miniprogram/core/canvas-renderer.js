@@ -396,6 +396,8 @@ export class BoardRenderer {
     this.shakeTime = 0;
     this.shakeAmp = 0;
     this.colorblindMode = false;
+    // ♿ 减少动效（跟随系统 prefers-reduced-motion）：关闭屏幕震动、彩纸减量
+    this.reduceMotion = false;
     this.arrowSkin = ARROW_SKINS.classic;
     this._backdropCache = { canvas: null, key: '' };
     this._sightlineCache = { key: '', items: [] };
@@ -431,8 +433,22 @@ export class BoardRenderer {
   }
 
   triggerShake(amp = 4, duration = 0.2) {
+    if (this.reduceMotion) return;
     this.shakeAmp = amp;
     this.shakeTime = duration;
+  }
+
+  setReduceMotion(enabled) {
+    this.reduceMotion = Boolean(enabled);
+    if (this.reduceMotion) this.shakeTime = 0;
+  }
+
+  /**
+   * 画面「视图签名」：相机 / 尺寸 / 主题 / 箭肤 / 色弱模式任一变化都会改变签名，
+   * 引擎据此在空闲节流期间也能立刻重绘（拖拽平移、缩放、换主题零延迟）。
+   */
+  getViewSignature() {
+    return `${this.zoom}|${this.panX}|${this.panY}|${this.cssWidth}|${this.cssHeight}|${this.dpr}|${this.theme?.bg}|${this.arrowSkin?.id || ''}|${this.colorblindMode ? 1 : 0}|${this.targetZoom == null ? 0 : 1}|${this.shakeTime > 0 ? 1 : 0}`;
   }
 
   setViewport(cssWidth, cssHeight, dpr = 1, boardW = 19, boardH = 17) {
@@ -610,6 +626,11 @@ export class BoardRenderer {
       }
     }
 
+    // 1.5 👆 长按预览：飞行路线（畅通绿 / 被挡红）
+    if (state.preview && state.status === 'playing') {
+      this._drawArrowPreview(ctx, state.preview, activeArrows, state.width, state.height, nowSec, false);
+    }
+
     // 2. 双子 / 钥匙连接线
     this._drawSpecialLinks(ctx, activeArrows, state.hoveredId, nowSec, theme);
 
@@ -628,6 +649,11 @@ export class BoardRenderer {
 
     for (const arrow of drawOrder) {
       this._drawArrow(ctx, arrow, state, nowSec, theme, denseBoard);
+    }
+
+    // 3.2 长按预览：挡路点红圈置于箭头之上，一眼看清「是谁挡住了我」
+    if (state.preview && state.status === 'playing') {
+      this._drawArrowPreview(ctx, state.preview, activeArrows, state.width, state.height, nowSec, true);
     }
 
     // 3.5 新手前 2 关呼吸光环 / 拨弦流光引导
@@ -1091,6 +1117,80 @@ export class BoardRenderer {
     ctx.moveTo(sx, sy);
     ctx.lineTo(ex, ey);
     ctx.stroke();
+    ctx.restore();
+  }
+
+  /**
+   * 长按预览绘制：overlay=false 画路线（箭头层之下），overlay=true 画挡路圈与终点标记（箭头层之上）
+   */
+  _drawArrowPreview(ctx, preview, activeArrows, width, height, nowSec, overlay) {
+    const arrow = activeArrows.find((a) => a.id === preview.arrowId && a.state === 'idle');
+    if (!arrow) return;
+    const okColor = '#10B981';
+    const badColor = '#EF4444';
+    const drawRay = (a, hitCell, color) => {
+      const [hx, hy] = getHead(a);
+      const [dx, dy] = getDirection(a);
+      const len = hitCell ? Math.abs(hitCell[0] - hx) + Math.abs(hitCell[1] - hy) - 0.45 : getRayCells(a, width, height).length + 1.1;
+      const [sx, sy] = this.gridToScreen(hx + dx * 0.4, hy + dy * 0.4);
+      const [ex, ey] = this.gridToScreen(hx + dx * len, hy + dy * len);
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = 0.85;
+      ctx.lineWidth = Math.max(2.4, this.cellSize * 0.14);
+      ctx.lineCap = 'round';
+      ctx.setLineDash([this.cellSize * 0.28, this.cellSize * 0.18]);
+      ctx.lineDashOffset = -nowSec * this.cellSize * 2.4;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+      ctx.restore();
+      return [ex, ey];
+    };
+    if (!overlay) {
+      if (preview.reason === 'blocked' || preview.reason === 'ok') {
+        drawRay(arrow, preview.reason === 'blocked' ? preview.hitCell : null, preview.ok ? okColor : badColor);
+      }
+      if (preview.reason === 'twin_blocked' && preview.twinId != null) {
+        const twin = activeArrows.find((a) => a.id === preview.twinId);
+        drawRay(arrow, null, okColor);
+        if (twin) drawRay(twin, preview.hitCell, badColor);
+      }
+      return;
+    }
+    // 覆盖层：挡路点脉冲红圈 + 被选箭头描边
+    const r = this.cellSize * (0.42 + Math.sin(nowSec * 7) * 0.05);
+    ctx.save();
+    if (preview.hitCell) {
+      const [cx, cy] = this.gridToScreen(preview.hitCell[0], preview.hitCell[1]);
+      ctx.strokeStyle = badColor;
+      ctx.lineWidth = Math.max(2, this.cellSize * 0.1);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.14)';
+      ctx.fill();
+    } else if (preview.ok) {
+      const [hx, hy] = getHead(arrow);
+      const [cx, cy] = this.gridToScreen(hx, hy);
+      ctx.strokeStyle = okColor;
+      ctx.lineWidth = Math.max(2, this.cellSize * 0.1);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      // 冰封 / 上锁：在箭头处画灰色禁止圈
+      const [hx, hy] = getHead(arrow);
+      const [cx, cy] = this.gridToScreen(hx, hy);
+      ctx.strokeStyle = '#94A3B8';
+      ctx.lineWidth = Math.max(2, this.cellSize * 0.09);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.moveTo(cx - r * 0.7, cy + r * 0.7);
+      ctx.lineTo(cx + r * 0.7, cy - r * 0.7);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 

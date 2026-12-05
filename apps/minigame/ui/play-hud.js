@@ -597,7 +597,7 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
       val: snap.isFreeOnboardingHints ? '∞' : String(snap.remainingHints),
       name: '提示',
       color: '#2563EB',
-      active: false,
+      active: Boolean(snap.idleNudge),
       disabled: false,
       fn: () => app._onHintTap(),
     },

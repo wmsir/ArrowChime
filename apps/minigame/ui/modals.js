@@ -120,7 +120,7 @@ export function renderModalOverlay(app, ctx, W, H, snap, theme) {
   let desiredH = 360;
   if (['rank', 'album', 'stats', 'levels'].includes(type)) desiredH = 492;
   else if (type === 'tower_boon') desiredH = 468;
-  else if (type === 'settings') desiredH = 448;
+  else if (type === 'settings') desiredH = 492;
   else if (type === 'victory') {
     // 按实际内容收紧高度（底部不再留大片空白）：有「推荐给朋友」链接时多留一行
     const vd = app.modal.data || {};
@@ -2132,6 +2132,12 @@ function renderSettingsModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
       sub: '为机关叠加独特几何边框与线型纹理',
       on: Boolean(st.colorblindMode),
       fn: () => app.engine.setColorblindMode(!st.colorblindMode),
+    },
+    {
+      title: '🌙 减少动效',
+      sub: '关闭屏幕震动、减少彩纸，晕动敏感更舒适',
+      on: Boolean(st.reduceMotion),
+      fn: () => app.engine.setReduceMotion(!st.reduceMotion),
     },
     {
       title: '🔓 解锁全部模式入口',
