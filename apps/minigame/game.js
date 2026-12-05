@@ -577,7 +577,8 @@ export class ArrowChimeMiniGame {
 
       if (playingActive || victoryEffects) {
         this.engine.step(dt, now / 1000);
-        this._dirty = true;
+        // 🔋 棋盘处于空闲降帧时不重绘整屏（HUD 变化由 onHud 单独置脏），小游戏端同样省电
+        if (this.engine.lastFrameRendered !== false) this._dirty = true;
       }
 
       // 有限帧微动效：播完自动停帧省电

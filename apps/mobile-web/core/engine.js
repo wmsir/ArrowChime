@@ -211,7 +211,10 @@ export const DAILY_QUEST_POOL = [
   { id: 'q_combo_6', icon: '🔥', title: '单局达成 6 连击', metric: 'maxCombo', target: 6, mode: 'max', reward: DAILY_QUEST_REWARD },
   { id: 'q_strum_2', icon: '🎸', title: '方向拨弦单次连扫 2+ 箭', metric: 'maxStrum', target: 2, mode: 'max', reward: DAILY_QUEST_REWARD },
   { id: 'q_chord_1', icon: '✨', title: '释放 1 次共鸣齐飞', metric: 'chordBurst', target: 1, mode: 'sum', reward: DAILY_QUEST_REWARD },
-  { id: 'q_daily_1', icon: '📅', title: '完成今日每日挑战', metric: 'dailyClear', target: 1, mode: 'sum', reward: DAILY_QUEST_REWARD },
+  { id: 'q_daily_1', icon: '📅', title: '完成今日每日挑战', metric: 'dailyClear', target: 1, mode: 'sum', reward: DAILY_QUEST_REWARD, requires: 'daily' },
+  { id: 'q_journey_3', icon: '🗺', title: '闯关之路推进 3 关', metric: 'journeySteps', target: 3, mode: 'sum', reward: DAILY_QUEST_REWARD },
+  { id: 'q_echo_1', icon: '🎧', title: '通关 1 个听音复刻关', metric: 'echoClear', target: 1, mode: 'sum', reward: DAILY_QUEST_REWARD, requires: 'echo' },
+  { id: 'q_relay_1', icon: '👥', title: '在群接龙里接 1 棒', metric: 'relayTurn', target: 1, mode: 'sum', reward: DAILY_QUEST_REWARD, requires: 'relay' },
 ];
 
 export const MONTHLY_MILESTONES = [
@@ -220,8 +223,13 @@ export const MONTHLY_MILESTONES = [
   { days: 25, title: '满月宗师', badge: '🌙', reward: 80 },
 ];
 
-export function selectDailyQuestsForDate(dateKey) {
-  const pool = DAILY_QUEST_POOL.slice();
+/**
+ * 按日期确定性抽取当日 3 项悬赏。
+ * @param {string} dateKey
+ * @param {(modeId: string) => boolean} [isModeOpen] 玩家是否已开放某玩法；未开放玩法的悬赏不会被抽到（避免出现做不了的任务）
+ */
+export function selectDailyQuestsForDate(dateKey, isModeOpen = null) {
+  const pool = DAILY_QUEST_POOL.filter((q) => !q.requires || !isModeOpen || isModeOpen(q.requires));
   const rng = createRng(hashString(`quest:${dateKey}`));
   for (let i = pool.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
@@ -240,6 +248,7 @@ export const NEWCOMER_GOALS = [
   { id: 'goal_daily', icon: '📅', title: '完成 1 次每日挑战', reward: 40, check: (s) => (s.stats.dailyCompletedDates?.length || 0) >= 1 },
   { id: 'goal_song', icon: '💿', title: '在唱片馆收藏 1 首新曲', reward: 40, check: (s) => (s.unlockedSongs?.length || 0) >= 5 },
   { id: 'goal_arrows_80', icon: '✨', title: '累计放飞 80 支箭头', reward: 60, check: (s) => (s.stats.totalArrowsCleared || 0) >= 80 },
+  { id: 'goal_boss', icon: '👑', title: '击败第 1 位关主（闯关之路第 12 关）', reward: 60, check: (s) => (s.journey?.cleared || 0) >= 12 },
 ];
 
 export function isCampaignMode(mode) {
@@ -269,6 +278,11 @@ export const ACHIEVEMENTS = [
   { id: 'par_10', icon: '👑', name: '最优大师', desc: '累计获得 10 枚最优步数皇冠' },
   { id: 'streak_10', icon: '🔥', name: '十连琴心', desc: '达成 10 连胜琴心纪录' },
   { id: 'tower_10', icon: '🗼', name: '登塔十重', desc: '在清音试炼塔攀登至第 10 层' },
+  { id: 'boss_1', icon: '👑', name: '初斩关主', desc: '在闯关之路击败第一位关主' },
+  { id: 'journey_60', icon: '🗺', name: '五轮行者', desc: '闯关之路推进到第 60 关（完成 5 轮）' },
+  { id: 'echo_perfect', icon: '🎧', name: '绝对音感', desc: '在「听音复刻」一音不差完成一关' },
+  { id: 'echo_10', icon: '🎶', name: '复刻名家', desc: '累计通关 10 个听音复刻关卡' },
+  { id: 'relay_done', icon: '👥', name: '众志成城', desc: '参与一条破阵成功的群接龙' },
 ];
 
 const VALID_SONG_IDS = new Set(SONGS.map((s) => s.id));
@@ -544,11 +558,13 @@ export function mergeSave(raw, nowTs = Date.now()) {
           if (typeof mk === 'string') progress[mk] = sanitizeNonNegInt(mv, 0, 99999);
         }
       }
+      const frozenIds = Array.isArray(rawQ.ids) ? rawQ.ids.filter((id) => VALID_QUEST_IDS.has(id)) : [];
       dailyQuests = {
         date: rawQ.date,
         progress,
         claimed: Array.isArray(rawQ.claimed) ? Array.from(new Set(rawQ.claimed.filter((id) => VALID_QUEST_IDS.has(id)))) : [],
         bonusClaimed: Boolean(rawQ.bonusClaimed),
+        ...(frozenIds.length === 3 ? { ids: frozenIds } : {}),
       };
     }
   } else {
@@ -1121,7 +1137,8 @@ export class ArrowChimeEngine {
   }
 
   _recordDailyQuest(metric, valueOrDelta, mode = 'sum') {
-    if (this.mode === 'custom' || this.state?.isShareChallenge || this.isClockRolledBack()) return;
+    // 工坊 / 分享同题不计悬赏；群接龙虽然基于工坊棋盘，但属于正式玩法，照常计入
+    if ((this.mode === 'custom' && !this.state?.relay) || this.state?.isShareChallenge || this.isClockRolledBack()) return;
     const dq = this._ensureDailyQuests();
     if (!dq.progress) dq.progress = {};
     if (mode === 'max') {
@@ -1134,7 +1151,13 @@ export class ArrowChimeEngine {
   getDailyQuestStatuses() {
     const dq = this._ensureDailyQuests();
     const dateKey = dq.date || this._getTodayKey();
-    const quests = selectDailyQuestsForDate(dateKey);
+    // 当日悬赏在第一次生成时冻结：白天解锁新玩法也不会让已做到一半的悬赏「换题」
+    let quests = Array.isArray(dq.ids) && dq.ids.length === 3 ? dq.ids.map((id) => DAILY_QUEST_POOL.find((q) => q.id === id)).filter(Boolean) : null;
+    if (!quests || quests.length !== 3) {
+      const modes = this.getUnlockState().modes;
+      quests = selectDailyQuestsForDate(dateKey, (id) => Boolean(modes[id]));
+      dq.ids = quests.map((q) => q.id);
+    }
     const claimedSet = new Set(dq.claimed || []);
     const items = quests.map((q) => {
       const current = Math.min(q.target, Number(dq.progress?.[q.metric]) || 0);
@@ -2819,6 +2842,7 @@ export class ArrowChimeEngine {
       if (rec && rec.turns > 0 && !rec.claimed) {
         participantCoins = this._grantRelayCoins(RELAY_PARTICIPANT_COINS);
         rec.claimed = true;
+        this._unlockAchievement('relay_done');
         rec.ts = this._getNowTs();
         this._putRelayRecord(chainId, rec);
         this.persistSave();
@@ -2904,6 +2928,8 @@ export class ArrowChimeEngine {
       coins = this._grantRelayCoins(RELAY_FINISH_COINS);
       rec.claimed = true;
     }
+    this._recordDailyQuest('relayTurn', 1, 'sum');
+    if (result === 'done') this._unlockAchievement('relay_done');
     this._putRelayRecord(r.chainId, rec);
     this.analytics.track(
       'relay_turn',
@@ -4603,6 +4629,18 @@ export class ArrowChimeEngine {
         bossBonus = JOURNEY_BOSS_BONUS_COINS;
         this.save.coins += bossBonus;
       }
+      // 🏆 新系统接入成就 / 每日悬赏
+      if (journeyAdvance) {
+        this._recordDailyQuest('journeySteps', 1, 'sum');
+        if (journeyAdvance.step.isBoss) this._unlockAchievement('boss_1');
+        if (this.getJourneyCleared() >= 60) this._unlockAchievement('journey_60');
+      }
+      if (this.mode === 'echo') {
+        this._recordDailyQuest('echoClear', 1, 'sum');
+        if (reason === 'echo_complete' && (s.echo?.wrongNotes || 0) === 0) this._unlockAchievement('echo_perfect');
+        const echoClears = Object.keys(this.save.completed).filter((k) => k.startsWith('echo:')).length;
+        if (echoClears >= 10) this._unlockAchievement('echo_10');
+      }
       if (journeyAdvance && journeyAdvance.newlyUnlocked.length > 0) {
         const names = journeyAdvance.newlyUnlocked.map((id) => MODE_INFO[id]?.title || (id === 'relay' ? '群接龙破阵' : id === 'custom' ? '自定义工坊' : id));
         this.ui.onToast?.(`🔓 新玩法开放：${names.join('、')}！首页即可进入`, 3000);
@@ -5447,6 +5485,7 @@ export class ArrowChimeEngine {
     }
 
     const renderDt = this._frameRenderDt(dt);
+    this.lastFrameRendered = renderDt != null;
     if (renderDt != null) this.renderer.render(s, renderDt, nowSec);
   }
 }

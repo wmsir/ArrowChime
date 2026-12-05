@@ -1978,7 +1978,7 @@ class MobileApp {
       this.dom.monthMilestonesList.appendChild(row);
     });
 
-    // === Tab 3: 7 日新手目标 + 生涯统计 + 18 项成就 ===
+    // === Tab 3: 新手目标 + 生涯统计 + 全部生涯成就 ===
     const goals = this.engine.getNewcomerGoalStatuses();
     this.dom.goalsList.innerHTML = '';
     goals.forEach((g) => {
