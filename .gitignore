@@ -12,3 +12,9 @@ Thumbs.db
 *.log
 dist/
 .vscode/
+
+# Local binary WeChat promo/ops material packs (kept locally, never tracked in Git)
+docs/wechat-listing/ops-materials/
+docs/wechat-listing/promo-pack/
+docs/wechat-listing/promo-pack*/
+docs/wechat-listing/*.zip

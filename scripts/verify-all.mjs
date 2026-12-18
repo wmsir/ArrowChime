@@ -68,7 +68,13 @@ import {
   parseShareQuery,
   pickDefaultChallengeTagId,
   SAFE_CHALLENGE_TAGS,
+  SAFE_GIFT_MESSAGES,
 } from '../packages/core/share-codec.js';
+import {
+  FWPT_TELEMETRY_APP_KEY,
+  FWPT_TELEMETRY_ENDPOINT,
+  pingArrowChimeTelemetry,
+} from '../packages/core/telemetry.js';
 import { MAX_DAILY_AD_FALLBACK, MiniGameAdManager } from '../apps/minigame/utils/mg-ad.js';
 import { computeHomeLayout } from '../apps/minigame/ui/home.js';
 import { ArrowChimeMiniGame } from '../apps/minigame/game.js';
@@ -2558,6 +2564,74 @@ for (const [W, H, mb, sb] of [
     e._clearTimers();
   }
   console.log('[T24] New systems wired into achievements, daily quests & newcomer goals; MiniGame idle repaint verified');
+}
+
+// [T25] Zen mode, Ambient audio toggle, Collection Codex, Musical Gift Cards & FWPT device-ping telemetry
+{
+  // T25a: Zen mode solvable, zero heart loss, no campaign pollution
+  const zenBuilt = buildLevel('zen', 0);
+  const zenRep = verifyPuzzle(zenBuilt.arrows, zenBuilt.width, zenBuilt.height);
+  assert(zenRep.allClearable && !zenBuilt.arrows.some((a) => a.kind === 'blue'), 'T25a: Zen board must be solvable without blue hero arrow');
+
+  let ambStarts = 0;
+  let ambStops = 0;
+  const eng = new ArrowChimeEngine({
+    storage: { load: () => null, save: () => {} },
+    audio: {
+      startAmbient: () => { ambStarts++; },
+      stopAmbient: () => { ambStops++; },
+    },
+  });
+  eng.startLevel('zen', 0, { suppressMechanicIntro: true });
+  assert(ambStarts >= 1, 'T25b: Starting Zen level with ambientEnabled=true must start ambient audio');
+  const dummy = eng.getActiveArrows()[0];
+  eng.onBounceImpact(dummy);
+  assert(eng.state.lives === 3, 'T25a: Zen mode bounce must never deduct hearts');
+  eng.setAmbientEnabled(false);
+  assert(eng.save.settings.ambientEnabled === false && ambStops >= 1, 'T25b: Disabling ambient must stop ambient audio');
+  eng.handleVictory('all_cleared');
+  assert(Object.keys(eng.save.completed).length === 0 && eng.zenClearedSession === 1, 'T25a: Zen clear must not pollute campaign completed');
+
+  // T25c: Collection Codex shape discovery + 6 core mechanics
+  const codex = eng.getCollectionCodex();
+  assert(codex.totalShapes === 22 && codex.discoveredShapeCount >= 1 && codex.totalMechanics === 6, 'T25c: Codex must track 22 shapes and 6 core mechanics');
+
+  // T25d: Musical Gift Card share-codec round-trip & anti-injection + zero FE0F
+  assert(SAFE_GIFT_MESSAGES.length === 8 && SAFE_GIFT_MESSAGES.every((m) => !/[\uFE0E\uFE0F\u200D]/.test(m.label + m.text)), 'T25d: SAFE_GIFT_MESSAGES must be compliance-safe');
+  const giftQ = encodeShareQuery({ mode: 'custom', customSpec: { shapeId: 'heart', difficulty: 3.0, objective: 'free_blue', twistPreset: 'none', seed: 8888, giftSongId: 'canon', giftMsgId: 2 } });
+  const giftParsed = parseShareQuery(giftQ);
+  assert(giftParsed.valid && giftParsed.isMusicalGift && giftParsed.customSpec.giftSongId === 'canon' && giftParsed.customSpec.giftMsgId === 2, 'T25d: Musical gift query must round-trip cleanly');
+  const badGift = parseShareQuery('mode=custom&shape=heart&song=<script>&gift=999');
+  assert(badGift.valid && !badGift.isMusicalGift && badGift.customSpec.giftSongId === null, 'T25d: Invalid gift song/msg must be rejected');
+
+  // T25e: FWPT device-ping telemetry spec compliance + opt-out respect
+  assert(FWPT_TELEMETRY_APP_KEY === 'arrowchime' && FWPT_TELEMETRY_ENDPOINT === 'https://fwpt.cn/api/v1/inquiry/device-ping', 'T25e: Telemetry appKey & endpoint must match FWPT spec');
+  const sentPayloads = [];
+  const prevFetch = globalThis.fetch;
+  const prevStorage = globalThis.localStorage;
+  const memStore = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (memStore.has(k) ? memStore.get(k) : null),
+    setItem: (k, v) => { memStore.set(k, String(v)); },
+    removeItem: (k) => { memStore.delete(k); },
+  };
+  globalThis.fetch = async (url, init) => {
+    sentPayloads.push({ url, body: JSON.parse(init.body) });
+    return { ok: true };
+  };
+  try {
+    const ok1 = await pingArrowChimeTelemetry();
+    assert(ok1 === true && sentPayloads.length === 1 && sentPayloads[0].body.appKey === 'arrowchime' && sentPayloads[0].body.appVersion === APP_VERSION, 'T25e: Telemetry ping must send arrowchime + APP_VERSION');
+    memStore.set('fwpt_telemetry_optout', '1');
+    const ok2 = await pingArrowChimeTelemetry();
+    assert(ok2 === false && sentPayloads.length === 1, 'T25e: Telemetry must respect fwpt_telemetry_optout=1');
+  } finally {
+    globalThis.fetch = prevFetch;
+    if (prevStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prevStorage;
+  }
+  eng._clearTimers();
+  console.log('[T25] Zen mode, Ambient audio, Collection Codex, Musical Gift Cards & FWPT device-ping telemetry verified');
 }
 
 const sourceListingJson = JSON.parse(

@@ -64,6 +64,18 @@ export const SHARE_MODE_PALETTES = {
     sub: '#FEF3C7',
     badge: '#B45309',
   },
+  zen: {
+    stops: ['#2DD4BF', '#0D9488', '#134E4A'],
+    accent: '#CCFBF1',
+    sub: '#F0FDFA',
+    badge: '#0F766E',
+  },
+  gift: {
+    stops: ['#F43F5E', '#BE123C', '#4C0519'],
+    accent: '#FDE68A',
+    sub: '#FFE4E6',
+    badge: '#E11D48',
+  },
 };
 
 const ARROW_LINEART_PALETTE = ['#1E293B', '#334155', '#475569'];
@@ -98,11 +110,15 @@ export function fitCanvasText(ctx, text, maxWidth) {
   return lo > 0 ? chars.slice(0, lo).join('') + ellipsis : ellipsis;
 }
 
-function getPaletteForMode(mode) {
+function getPaletteForMode(mode, data = {}) {
+  if (data && (data.isMusicalGift || data.giftSongId || data.spec?.giftSongId)) {
+    return SHARE_MODE_PALETTES.gift;
+  }
   return SHARE_MODE_PALETTES[mode] || SHARE_MODE_PALETTES.classic;
 }
 
 function resolveTagText(data) {
+  if (data.giftText) return cleanCanvasText(data.giftText);
   if (data.tagText) return cleanCanvasText(data.tagText);
   if (data.tagId != null && Number.isFinite(Number(data.tagId))) {
     return cleanCanvasText(getSafeChallengeTag(data.tagId));
@@ -117,6 +133,9 @@ function resolveSealBadge(data) {
       bg: data.sealBadge.bg || '#CA8A04',
       fg: data.sealBadge.fg || '#FFFFFF',
     };
+  }
+  if (data.isMusicalGift || data.giftSongId || data.spec?.giftSongId) {
+    return { text: '🎁 音乐祝福礼盒', bg: '#E11D48', fg: '#FEF3C7' };
   }
   if (data.isHelpRequest) {
     return { text: '🆘 谁能破这关?', bg: '#DC2626', fg: '#FFFFFF' };
@@ -383,7 +402,7 @@ export function drawShareCard(canvas, data = {}) {
   const ctx = canvas.getContext('2d');
   if (!ctx) return canvas;
 
-  const palette = getPaletteForMode(data.mode);
+  const palette = getPaletteForMode(data.mode, data);
   const seal = resolveSealBadge(data);
   const tagText = resolveTagText(data);
 
@@ -407,11 +426,14 @@ export function drawShareCard(canvas, data = {}) {
   ctx.restore();
 
   // 2. 顶部品牌角标与 6 位编号
-  const topHeader = data.isHelpRequest
-    ? '🆘 箭弦清音 · 箭阵求援'
-    : data.mode === 'tower'
-      ? '🗼 箭弦清音 · 试炼塔战报'
-      : '🎵 箭弦清音 · 同题PK';
+  const isGift = Boolean(data.isMusicalGift || data.giftSongId || data.spec?.giftSongId);
+  const topHeader = isGift
+    ? '🎁 箭弦清音 · 音乐礼盒'
+    : data.isHelpRequest
+      ? '🆘 箭弦清音 · 箭阵求援'
+      : data.mode === 'tower'
+        ? '🗼 箭弦清音 · 试炼塔战报'
+        : '🎵 箭弦清音 · 同题PK';
   ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
   roundRect(ctx, 32, 26, 268, 42, 21);
   ctx.fill();
@@ -588,7 +610,7 @@ export function drawSharePoster(canvas, data = {}) {
   const ctx = canvas.getContext('2d');
   if (!ctx) return canvas;
 
-  const palette = getPaletteForMode(data.mode);
+  const palette = getPaletteForMode(data.mode, data);
   const seal = resolveSealBadge(data);
   const tagText = resolveTagText(data);
 
@@ -746,9 +768,12 @@ export function drawSharePoster(canvas, data = {}) {
   ctx.fillText(fitCanvasText(ctx, '微信搜一搜「箭弦清音」', W - 280), 206, 902);
   ctx.fillStyle = '#475569';
   ctx.font = '18px sans-serif';
-  const footerCta = data.isHelpRequest
-    ? '扫码或点击入口，直接帮好友破掉这一关！'
-    : 'VS 你敢接战吗？直达本局同题 PK 比拼步数！';
+  const isGiftPoster = Boolean(data.isMusicalGift || data.giftSongId || data.spec?.giftSongId);
+  const footerCta = isGiftPoster
+    ? '扫码或点击入口，解开箭阵即可完整聆听这首歌与祝福！'
+    : data.isHelpRequest
+      ? '扫码或点击入口，直接帮好友破掉这一关！'
+      : 'VS 你敢接战吗？直达本局同题 PK 比拼步数！';
   ctx.fillText(fitCanvasText(ctx, footerCta, W - 280), 206, 940);
   ctx.fillStyle = palette.badge;
   ctx.font = 'bold 16px sans-serif';

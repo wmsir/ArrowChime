@@ -284,6 +284,9 @@ export class ArrowChimeMiniGame {
       objective: 'free_blue',
       twistPreset: 'none',
       seed: 2026,
+      giftSongIdx: 0,
+      giftMsgId: 0,
+      giftMode: false,
     };
 
     this._victoryDoubleClaimed = false;
@@ -394,6 +397,7 @@ export class ArrowChimeMiniGame {
           this._uploadCloudScoreIfAuthorized(null, { mode: 'tower', ...payload });
         },
         onVictory: (data) => {
+          this.social.stopRecording();
           this._victoryDoubleClaimed = false;
           this._victoryAnimAge = 0;
           this._shareTagIdx = pickDefaultChallengeTagId(data);
@@ -401,18 +405,22 @@ export class ArrowChimeMiniGame {
           this.modal = { type: 'victory', data };
           this._dirty = true;
           this._uploadCloudScoreIfAuthorized(null, data);
-          if (data && Array.isArray(data.newlyUnlockedSongs) && data.newlyUnlockedSongs.length > 0) {
-            const firstNewSong = data.newlyUnlockedSongs[0];
+          const previewSong =
+            (data && Array.isArray(data.newlyUnlockedSongs) && data.newlyUnlockedSongs[0]) ||
+            (data && data.celebrationSong) ||
+            null;
+          if (previewSong) {
             this._clearVictorySongPreviewTimer();
             this._victorySongPreviewTimer = setTimeout(() => {
               this._victorySongPreviewTimer = null;
               if (!this._stopped && this.modal && this.modal.type === 'victory') {
-                this.audio.playSongPreview(firstNewSong, { full: true });
+                this.audio.playSongPreview(previewSong, { full: true });
               }
             }, 1150);
           }
         },
         onGameOver: (data) => {
+          this.social.stopRecording();
           this.modal = { type: 'gameover', data };
           this._dirty = true;
           if (data && (data.mode === 'tower' || data.mode === 'rush')) {
@@ -452,6 +460,8 @@ export class ArrowChimeMiniGame {
       api.onHide(() => {
         this.engine.setPaused(true);
         this.audio.stopRecital();
+        this.audio.stopAmbient();
+        this.social.stopRecording();
       });
     }
     if (typeof api.onWindowResize === 'function') {
@@ -655,6 +665,7 @@ export class ArrowChimeMiniGame {
       } catch {}
     }
     this.audio?.stopRecital();
+    this.audio?.stopAmbient();
     this.engine?._clearTimers();
     this.social?.destroy();
   }
@@ -1477,7 +1488,7 @@ export class ArrowChimeMiniGame {
   }
 
   _openStatsModal(defaultTab = 'quests') {
-    const valid = ['quests', 'calendar', 'goals', 'achievements'];
+    const valid = ['quests', 'calendar', 'goals', 'codex', 'achievements'];
     this._statsTab = valid.includes(defaultTab) ? defaultTab : 'quests';
     this.engine.setPaused(true);
     this.modal = { type: 'stats', data: {} };
@@ -1531,6 +1542,51 @@ export class ArrowChimeMiniGame {
     this._syncGameClubPosition();
     this.social.preloadRecommend();
     this.social.checkRankSubscribeStatus();
+    this.social.initGameRecorder();
+  }
+
+  _toggleGameRecording() {
+    if (!this.social.isRecorderSupported()) {
+      this._showToast('当前微信版本暂不支持对局录屏', 2200);
+      return;
+    }
+    if (this.social.isRecording) {
+      this.social.stopRecording();
+      this._showToast('🎬 对局录屏已保存，通关后可一键分享视频！', 2400);
+    } else if (this.social.startRecording()) {
+      this._showToast('🎬 已开启对局录屏（最多 2 分钟，通关自动保存）', 2200);
+    } else {
+      this._showToast('暂无法开启录屏，请稍后再试', 2000);
+    }
+    this._dirty = true;
+  }
+
+  _shareRecordedVideo(victoryData = null) {
+    const title = formatShareTitle({
+      mode: victoryData?.mode || this.engine.mode,
+      spec: victoryData?.spec || this.engine.state?.spec,
+      victoryData,
+    });
+    const query = encodeShareQuery(this._buildShareQueryOpts(victoryData, {}));
+    this.social.shareRecordedVideo(title, query, (res) => {
+      if (!res || !res.ok) {
+        this._showToast('当前环境暂不支持视频直发，已为你切换战绩海报分享', 2400);
+        this._shareVictoryPoster(victoryData);
+      }
+    });
+  }
+
+  _shareMusicalGift(giftSpec) {
+    const payload = this._buildDynamicSharePayload(null, {
+      mode: 'custom',
+      customSpec: giftSpec,
+      isMusicalGift: true,
+    });
+    if (this.api && typeof this.api.shareAppMessage === 'function') {
+      this.api.shareAppMessage(payload);
+    }
+    this._showToast('🎁 已生成音乐礼盒卡片，快发给好友拆歌听祝福！', 2400);
+    return payload;
   }
 
   _onRecommendTap() {
@@ -1599,7 +1655,9 @@ export class ArrowChimeMiniGame {
           : mode === 'tower'
             ? (victoryData && victoryData.weekKey) || spec.weekKey || getWeekKey()
             : undefined,
-      customSpec: mode === 'custom' ? this.engine.customSpec || spec : undefined,
+      customSpec: mode === 'custom' ? extra.customSpec || this.engine.customSpec || spec : undefined,
+      song: extra.customSpec?.giftSongId || spec.giftSongId || undefined,
+      gift: extra.customSpec?.giftMsgId ?? spec.giftMsgId ?? undefined,
       tag: resolvedTagId,
     };
 
@@ -1657,6 +1715,10 @@ export class ArrowChimeMiniGame {
       achievedPar: Boolean(victoryData && victoryData.earnedPar),
       dailyStreak: victoryData ? victoryData.dailyStreak : snap.stats?.dailyStreak || 0,
       winStreak: victoryData ? victoryData.winStreak : snap.winStreak?.current || 0,
+      isMusicalGift: Boolean(extra.isMusicalGift || (victoryData && victoryData.isMusicalGift) || spec.giftSongId || extra.customSpec?.giftSongId),
+      giftSongId: extra.customSpec?.giftSongId || spec.giftSongId || null,
+      giftMsgId: extra.customSpec?.giftMsgId ?? spec.giftMsgId ?? null,
+      giftText: (victoryData && victoryData.giftMessage && victoryData.giftMessage.text) || snap.giftMessage?.text || '',
       tagId: this._resolveShareTagId(victoryData, extra),
     };
   }
@@ -1694,6 +1756,8 @@ export class ArrowChimeMiniGame {
       fingerprint: visualData.fingerprint,
       victoryData: extra.isHelpRequest ? null : victoryData,
       isHelpRequest: Boolean(extra.isHelpRequest),
+      giftSongId: visualData.giftSongId,
+      giftMsgId: visualData.giftMsgId,
       challengeMeta: snap.challengeMeta,
       towerFloor: visualData.towerFloor,
       towerBuild: visualData.buildTitle,
@@ -1898,6 +1962,9 @@ export class ArrowChimeMiniGame {
 
     api.onTouchStart((e) => {
       this.audio.unlock();
+      if (this.screen === 'play' && !this.modal) {
+        this.engine._syncAmbientAudio();
+      }
       this._dirty = true;
       const touches = e.touches || [];
       if (touches.length >= 2 && this.screen === 'play' && !this.modal) {

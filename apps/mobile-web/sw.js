@@ -16,6 +16,7 @@ const ASSETS = [
   './core/melodies.js',
   './core/canvas-renderer.js',
   './core/analytics.js',
+  './core/telemetry.js',
   './core/share-card.js',
   './core/share-codec.js',
   './core/tower.js',

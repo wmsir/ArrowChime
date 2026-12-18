@@ -23,6 +23,138 @@ export class MiniGameSocialManager {
     this._recommendReady = false;
     this.rankSubscribed = false;
     this.hasRecommended = false;
+    this.recorder = null;
+    this._recorderKind = ''; // 'wx' | 'tt'
+    this.isRecording = false;
+    this.hasRecordedClip = false;
+    this._recordedVideoPath = '';
+    this._recordStartTs = 0;
+  }
+
+  /**
+   * 5. 官方对局录屏（微信 wx.getGameRecorder + 抖音 tt.getGameRecorderManager 双端兼容，优雅降级）
+   */
+  initGameRecorder() {
+    if (!api) return false;
+    try {
+      if (typeof api.getGameRecorder === 'function') {
+        const rec = api.getGameRecorder();
+        if (rec && (typeof rec.isFrameSupported !== 'function' || rec.isFrameSupported() !== false)) {
+          this.recorder = rec;
+          this._recorderKind = 'wx';
+          if (typeof rec.on === 'function') {
+            rec.on('start', () => {
+              this.isRecording = true;
+              this._recordStartTs = Date.now();
+            });
+            rec.on('stop', (res) => {
+              this.isRecording = false;
+              const dur = (res && Number(res.duration)) || Date.now() - this._recordStartTs;
+              if (dur >= 1500) this.hasRecordedClip = true;
+            });
+            rec.on('error', () => {
+              this.isRecording = false;
+            });
+          }
+          return true;
+        }
+      } else if (typeof api.getGameRecorderManager === 'function') {
+        const rec = api.getGameRecorderManager();
+        if (rec) {
+          this.recorder = rec;
+          this._recorderKind = 'tt';
+          if (typeof rec.onStart === 'function') {
+            rec.onStart(() => {
+              this.isRecording = true;
+              this._recordStartTs = Date.now();
+            });
+          }
+          if (typeof rec.onStop === 'function') {
+            rec.onStop((res) => {
+              this.isRecording = false;
+              this._recordedVideoPath = (res && res.videoPath) || '';
+              if (this._recordedVideoPath) this.hasRecordedClip = true;
+            });
+          }
+          return true;
+        }
+      }
+    } catch {}
+    return false;
+  }
+
+  isRecorderSupported() {
+    return Boolean(this.recorder);
+  }
+
+  startRecording() {
+    if (!this.recorder && !this.initGameRecorder()) return false;
+    if (this.isRecording) return true;
+    try {
+      this.hasRecordedClip = false;
+      this._recordedVideoPath = '';
+      if (this._recorderKind === 'wx' && typeof this.recorder.start === 'function') {
+        this.recorder.start({ fps: 24, bitrate: 1000, hookBgm: false, duration: 120 });
+        this.isRecording = true;
+        this._recordStartTs = Date.now();
+        return true;
+      }
+      if (this._recorderKind === 'tt' && typeof this.recorder.start === 'function') {
+        this.recorder.start({ duration: 120 });
+        this.isRecording = true;
+        this._recordStartTs = Date.now();
+        return true;
+      }
+    } catch {}
+    return false;
+  }
+
+  stopRecording() {
+    if (!this.recorder || !this.isRecording) return false;
+    try {
+      if (typeof this.recorder.stop === 'function') {
+        this.recorder.stop();
+        this.isRecording = false;
+        if (Date.now() - this._recordStartTs >= 1500) {
+          this.hasRecordedClip = true;
+        }
+        return true;
+      }
+    } catch {}
+    this.isRecording = false;
+    return false;
+  }
+
+  shareRecordedVideo(title = '《箭弦清音》指尖拨弦演奏实录！', query = '', onDone = null) {
+    if (!api) {
+      if (onDone) onDone({ ok: false, reason: 'unsupported' });
+      return false;
+    }
+    try {
+      if (this._recorderKind === 'tt' && this._recordedVideoPath && typeof api.shareAppMessage === 'function') {
+        api.shareAppMessage({
+          channel: 'video',
+          title,
+          query,
+          extra: { videoPath: this._recordedVideoPath, videoTopics: ['箭弦清音', '解压小游戏', '音乐解谜'] },
+          success: () => onDone && onDone({ ok: true }),
+          fail: () => onDone && onDone({ ok: false, reason: 'cancelled' }),
+        });
+        return true;
+      }
+      if (this._recorderKind === 'wx' && typeof api.operateGameRecorderVideo === 'function') {
+        api.operateGameRecorderVideo({
+          title,
+          desc: '指尖方向拨弦，连点奏响十二首经典名曲',
+          timeRange: [[0, 60000]],
+          query,
+        });
+        if (onDone) onDone({ ok: true });
+        return true;
+      }
+    } catch {}
+    if (onDone) onDone({ ok: false, reason: 'unsupported' });
+    return false;
   }
 
   /**
@@ -254,6 +386,7 @@ export class MiniGameSocialManager {
   }
 
   destroy() {
+    this.stopRecording();
     this.destroyGameClubButton();
     if (this.recommendMgr) {
       try {

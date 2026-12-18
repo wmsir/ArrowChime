@@ -115,6 +115,9 @@
           <button class="mode-pill" data-mode="rush" title="60秒限时极速冲刺">
             <span class="pill-dot amber"></span>限时
           </button>
+          <button class="mode-pill" data-mode="zen" title="禅韵解压：不扣心循环轻音">
+            <span class="pill-dot zen"></span>禅韵
+          </button>
         </div>
       </div>
       <div class="top-icon-actions">
@@ -245,6 +248,7 @@
           <span class="brand-sub" id="progressFooter">剩余 37 箭 · 编号 687859 · 已过 0 关</span>
         </div>
         <div class="level-nav">
+          <button class="nav-chip record-chip" id="btnRecord" title="录制本局拨弦演奏回放视频（支持导出分享）">🎬 录屏</button>
           <button class="nav-chip" id="btnShare" title="生成真实箭阵分享图或复制同题PK链接">分享</button>
           <button class="nav-chip" id="btnPrevLevel" title="上一关 [←]">‹</button>
           <button class="nav-chip primary" id="btnNextLevelQuick" title="下一关 [→]">下一关 ›</button>
@@ -277,10 +281,11 @@
         <h2 class="modal-title">🎯 悬赏 · 手账 · 成就</h2>
         <button class="close-btn" data-close="statsModal" aria-label="关闭">✕</button>
       </div>
-      <div class="sheet-tabs tabs-3">
-        <button class="sheet-tab active" id="tabStatsQuests" type="button">🎯 今日悬赏</button>
-        <button class="sheet-tab" id="tabStatsCalendar" type="button">📅 月度手账</button>
-        <button class="sheet-tab" id="tabStatsCareer" type="button">🏆 目标成就</button>
+      <div class="sheet-tabs tabs-4">
+        <button class="sheet-tab active" id="tabStatsQuests" type="button">🎯 悬赏</button>
+        <button class="sheet-tab" id="tabStatsCalendar" type="button">📅 手账</button>
+        <button class="sheet-tab" id="tabStatsCodex" type="button">📖 图鉴</button>
+        <button class="sheet-tab" id="tabStatsCareer" type="button">🏆 成就</button>
       </div>
 
       <!-- Tab 1: 每日签到 + 今日三阶悬赏 -->
@@ -327,7 +332,16 @@
         <div class="month-milestones-list" id="monthMilestonesList"></div>
       </div>
 
-      <!-- Tab 3: 新手目标 + 生涯统计 + 全部生涯成就 -->
+      <!-- Tab 3: 📖 收藏图鉴（22 剪影 + 6 机关 + 12 名曲总览） -->
+      <div id="statsCodexPanel" class="hidden">
+        <div class="codex-summary" id="codexSummary">📖 剪影 0/22 · 名曲 4/12 · 机关 0/6</div>
+        <div class="ach-head"><span>🎨 棋盘剪影图鉴（22 款）</span></div>
+        <div class="codex-shape-grid" id="codexShapeGrid"></div>
+        <div class="ach-head" style="margin-top:10px;"><span>🧩 六大机关百科</span></div>
+        <div class="codex-mech-grid" id="codexMechGrid"></div>
+      </div>
+
+      <!-- Tab 4: 新手目标 + 生涯统计 + 全部生涯成就 -->
       <div id="statsCareerPanel" class="hidden">
         <div class="ach-head">
           <span>🌱 新手 7 日目标</span>
@@ -370,6 +384,10 @@
       <div class="victory-badges-row">
         <div class="new-record-badge hidden" id="victoryNewRecord">🎉 刷新个人新纪录！</div>
         <div class="par-crown-badge hidden" id="victoryParCrown">👑 最优破阵皇冠</div>
+      </div>
+      <div class="gift-reveal-card hidden" id="victoryGiftCard">
+        <strong id="victoryGiftTitle">🎁 好友赠曲祝福</strong>
+        <p id="victoryGiftText">祝你开心！</p>
       </div>
       <div class="coin-reward-badge hidden" id="victoryCoinBadge">
         <span id="victoryCoinText">+20 🎵 音符币</span>
@@ -434,6 +452,7 @@
           <button class="v-icon-btn hidden" id="btnPlayRecital" type="button" title="回放本局演奏">🎧<span>回放</span></button>
           <button class="v-icon-btn hidden" id="btnKeepClearing" type="button" title="继续自由拨弦清空剩余箭头">✨<span>清场</span></button>
           <button class="v-icon-btn" id="btnVictoryShare" type="button" title="生成真实箭阵战绩图并分享好友同题PK">🖼️<span id="victoryShareLabel">战绩图</span></button>
+          <button class="v-icon-btn hidden" id="btnExportVideo" type="button" title="导出本局录屏视频（可发抖音/视频号/小红书）">🎬<span>导出视频</span></button>
           <button class="v-icon-btn hidden" id="btnCopyDailyReport" type="button" title="复制每日同题极简无剧透战报">📋<span>战报</span></button>
           <button class="v-icon-btn" id="btnVictoryReplay" type="button" title="重玩本关">↻<span>重玩</span></button>
         </div>
@@ -538,6 +557,21 @@
             </select>
           </div>
         </div>
+        <!-- 🎁 用箭阵送一首歌（选曲 + 内置 8 款温情祝福，零自由文本合规！） -->
+        <div class="gift-maker-card">
+          <div class="cf-label gift-maker-head">🎁 用箭阵送一首歌（好友解开箭阵才能听完整曲并拆开祝福）</div>
+          <div class="custom-row-2">
+            <div class="custom-field">
+              <label class="cf-label" for="customGiftSong">选择赠曲</label>
+              <select id="customGiftSong" class="cf-select"></select>
+            </div>
+            <div class="custom-field">
+              <label class="cf-label" for="customGiftMsg">选择祝福语</label>
+              <select id="customGiftMsg" class="cf-select"></select>
+            </div>
+          </div>
+          <button type="button" class="btn-gift-send" id="btnSendMusicalGift">🎁 打包音乐礼盒并分享给好友</button>
+        </div>
         <button type="button" class="btn-primary" id="btnStartCustom">🚀 开启自定义试炼</button>
       </div>
     </div>
@@ -563,6 +597,10 @@
           <label for="settingVolume"><strong>🔊 乐音音量</strong><small id="settingVolumeVal">90%</small></label>
           <input id="settingVolume" type="range" min="0" max="100" step="5" value="90" class="cf-range" />
         </div>
+        <label class="toggle-row">
+          <div><strong>🌊 调性环境铺底音</strong><small>按当前曲目调性铺一层轻柔环境音（禅模式更舒缓）</small></div>
+          <input id="settingAmbient" type="checkbox" checked />
+        </label>
         <label class="toggle-row">
           <div><strong>📳 触感震动反馈</strong><small>支持 iOS Taptic 与安卓轻震反馈</small></div>
           <input id="settingHaptic" type="checkbox" checked />

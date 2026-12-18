@@ -26,6 +26,8 @@ export const MODE_HEADER_THEMES = {
   echo: { stops: ['#14B8A6', '#0E7490'], border: null, accent: '#FEF08A' },
   relay: { stops: ['#10B981', '#065F46'], border: '#FDE047', accent: '#FEF08A' },
   boss: { stops: ['#F59E0B', '#B45309'], border: '#FEF08A', accent: '#FFFFFF' },
+  zen: { stops: ['#0F766E', '#115E59'], border: '#5EEAD4', accent: '#CCFBF1' },
+  gift: { stops: ['#E11D48', '#881337'], border: '#FDE68A', accent: '#FEF3C7' },
 };
 
 /** 绘制小型矢量护盾徽标（试炼塔清音护盾） */
@@ -98,8 +100,14 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
   ctx.fillStyle = theme.bg;
   ctx.fillRect(0, 0, W, H);
 
-  // 1. 9 模式专属语义渐变顶栏
-  const themeKey = snap.relay ? 'relay' : snap.journey && snap.journey.isBoss && !snap.isShareChallenge ? 'boss' : snap.mode;
+  // 1. 模式专属语义渐变顶栏（音乐礼盒切换玫瑰金，禅韵切青碧）
+  const themeKey = snap.isMusicalGift
+    ? 'gift'
+    : snap.relay
+      ? 'relay'
+      : snap.journey && snap.journey.isBoss && !snap.isShareChallenge
+        ? 'boss'
+        : snap.mode;
   const modeTheme = MODE_HEADER_THEMES[themeKey] || MODE_HEADER_THEMES.classic;
   const hdrGrad = ctx.createLinearGradient(0, 0, W, app.headerHeight);
   hdrGrad.addColorStop(0, modeTheme.stops[0]);
@@ -151,7 +159,11 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
         ? `${snap.journey.icon}${INTERLUDE_SHORT[snap.journey.interlude] || snap.modeInfo?.title || ''}`
         : snap.spec.name
     : '';
-  const rawTitle = snap.relay
+  const rawTitle = snap.isMusicalGift
+    ? `🎁 音乐礼盒 ·《${snap.songShortName || '神秘曲'}》`
+    : snap.mode === 'zen'
+      ? `🌿 禅韵第 ${snap.spec.num} 盘 · ${snap.shape?.name || ''}`
+      : snap.relay
     ? snap.relay.role === 'active'
       ? `👥 接龙第${snap.relay.myTurnNum}棒`
       : '👥 群接龙'
@@ -184,6 +196,8 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
       const ts = snap.tower || app.engine.getTowerState();
       const bt = ts.activeRun?.buildTitle || '纯技破塔流';
       app._showToast(`🗼 试炼塔 F${snap.towerFloor || 1} · ${bt} · 今日塔币 ${ts.dailyCoinsEarned}/60♪`, 2400);
+    } else if (snap.mode === 'zen') {
+      app._openAlbumModal('songs1');
     } else {
       app._openLevelsModal('campaign');
     }
@@ -205,7 +219,37 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
   const shieldCx = heartsLeftEdge - 10;
   const rightStatsLimit = showShieldSlot ? shieldCx - 16 : heartsLeftEdge - 8;
 
-  if (snap.relay) {
+  if (snap.mode === 'zen') {
+    ctx.fillStyle = 'rgba(255,255,255,0.95)';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.fillText(`🌿 静心解压 · 已完成 ${snap.zenClearedSession || 0} 盘 · 零扣心`, 14, row2Y);
+
+    // 禅模式右侧快捷胶囊：换一盘 | 环境音开关
+    const nextW = 54;
+    const ambW = 58;
+    const nextX = W - 12 - nextW;
+    const ambX = nextX - 6 - ambW;
+    const ambOn = snap.settings?.ambientEnabled !== false;
+
+    ctx.fillStyle = ambOn ? 'rgba(94, 234, 212, 0.34)' : 'rgba(255,255,255,0.16)';
+    rrect(ctx, ambX, row2Y - 10, ambW, 20, 10);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 10px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(ambOn ? '🌊轻音开' : '🌊轻音关', ambX + ambW * 0.5, row2Y + 0.5);
+    app._addBtn(ambX, row2Y - 11, ambW, 22, () => app.engine.setAmbientEnabled(!ambOn));
+
+    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+    rrect(ctx, nextX, row2Y - 10, nextW, 20, 10);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillText('换一盘 ›', nextX + nextW * 0.5, row2Y + 0.5);
+    app._addBtn(nextX, row2Y - 11, nextW, 22, () => {
+      app._enterPlayMode('zen', (snap.zenStage || 0) + 1);
+    });
+    ctx.textAlign = 'left';
+  } else if (snap.relay) {
     ctx.fillStyle = 'rgba(255,255,255,0.95)';
     ctx.font = 'bold 12px sans-serif';
     const r = snap.relay;
@@ -317,30 +361,32 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
     }
   }
 
-  // 3 颗矢量红心 + onHeartBreak 0.4s 震碎动效
-  const hb = app._heartBreakAnim;
-  for (let i = 0; i < totalHearts; i++) {
-    let hx = heartRightCx - (totalHearts - 1 - i) * heartGap;
-    let hy = row2Y + 0.5;
-    if (hb && i === hb.lostIdx) {
-      const p = Math.min(1, hb.age / hb.dur);
-      const shake = Math.sin(p * Math.PI * 6) * (1 - p) * 3.8;
-      hx += shake;
-      drawVectorHeart(ctx, hx, hy, 8.2, false);
-      // 飞溅红心碎片
-      ctx.save();
-      ctx.globalAlpha = 1 - p;
-      for (let s = 0; s < 6; s++) {
-        const ang = (Math.PI * 2 * s) / 6 - 0.5;
-        const dist = 5 + p * 16;
-        ctx.fillStyle = s % 2 === 0 ? '#FF6B81' : '#E11D48';
-        ctx.beginPath();
-        ctx.arc(hx + Math.cos(ang) * dist, hy + Math.sin(ang) * dist + p * 6, 2.3 * (1 - p * 0.5), 0, Math.PI * 2);
-        ctx.fill();
+  // 3 颗矢量红心 + onHeartBreak 0.4s 震碎动效（禅韵解压模式零扣心不显示红心）
+  if (snap.mode !== 'zen') {
+    const hb = app._heartBreakAnim;
+    for (let i = 0; i < totalHearts; i++) {
+      let hx = heartRightCx - (totalHearts - 1 - i) * heartGap;
+      let hy = row2Y + 0.5;
+      if (hb && i === hb.lostIdx) {
+        const p = Math.min(1, hb.age / hb.dur);
+        const shake = Math.sin(p * Math.PI * 6) * (1 - p) * 3.8;
+        hx += shake;
+        drawVectorHeart(ctx, hx, hy, 8.2, false);
+        // 飞溅红心碎片
+        ctx.save();
+        ctx.globalAlpha = 1 - p;
+        for (let s = 0; s < 6; s++) {
+          const ang = (Math.PI * 2 * s) / 6 - 0.5;
+          const dist = 5 + p * 16;
+          ctx.fillStyle = s % 2 === 0 ? '#FF6B81' : '#E11D48';
+          ctx.beginPath();
+          ctx.arc(hx + Math.cos(ang) * dist, hy + Math.sin(ang) * dist + p * 6, 2.3 * (1 - p * 0.5), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      } else {
+        drawVectorHeart(ctx, hx, hy, 8.2, i < snap.lives);
       }
-      ctx.restore();
-    } else {
-      drawVectorHeart(ctx, hx, hy, 8.2, i < snap.lives);
     }
   }
 
@@ -468,13 +514,14 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
   // 3. 主棋盘画布
   ctx.drawImage(app.boardCanvas, 0, app.boardTop, W, app.boardHeight);
 
-  // 4. 局内悬浮 Ghost PK / 好友求援胶囊（顶部居中 24px，避开右上居中键与 Toast）
+  // 4. 局内悬浮 Ghost PK / 音乐礼盒 / 好友求援胶囊（顶部居中 24px，避开右上居中键与 Toast）
   const hasPkCapsule = Boolean(
-    snap.isShareChallenge &&
-      snap.challengeMeta &&
-      (snap.challengeMeta.isHelpRequest ||
-        Number(snap.challengeMeta.friendMoves) > 0 ||
-        snap.challengeMeta.isPastPeriod)
+    snap.isMusicalGift ||
+      (snap.isShareChallenge &&
+        snap.challengeMeta &&
+        (snap.challengeMeta.isHelpRequest ||
+          Number(snap.challengeMeta.friendMoves) > 0 ||
+          snap.challengeMeta.isPastPeriod))
   );
   let modeCapsule = null;
   if (snap.relay) {
@@ -508,10 +555,13 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
     ctx.fillText(capTxt, Math.max(12, cx0) + cw * 0.5, cy0 + 12);
   }
   if (hasPkCapsule) {
-    const meta = snap.challengeMeta;
+    const meta = snap.challengeMeta || {};
     let pillBg = '#475569';
     let pillTxt = '📅 往期同题练习';
-    if (meta.isHelpRequest) {
+    if (snap.isMusicalGift) {
+      pillBg = '#E11D48';
+      pillTxt = `🎁 好友送你《${snap.songShortName || '神秘曲'}》· 解开听祝福`;
+    } else if (meta.isHelpRequest) {
       pillBg = '#EA580C';
       pillTxt = '🆘 好友求援 · 帮TA破局';
     } else if (Number(meta.friendMoves) > 0) {
@@ -532,6 +582,22 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(fitTxt, Math.max(12, px) + pw * 0.5, py + 12);
+  }
+
+  // 左上轻量对局录屏胶囊（仅在微信/抖音支持录屏且无居中胶囊时展示，绝不遮挡居中胶囊）
+  if (app.social && app.social.isRecorderSupported() && !hasPkCapsule && !modeCapsule) {
+    const recOn = Boolean(app.social.isRecording);
+    const recX = 12;
+    const recY = app.boardTop + 6;
+    ctx.fillStyle = recOn ? 'rgba(220, 38, 38, 0.88)' : 'rgba(15, 23, 42, 0.62)';
+    rrect(ctx, recX, recY, 64, 24, 12);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 10px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(recOn ? '⏹ 录屏中' : '🎬 录屏', recX + 32, recY + 12);
+    app._addBtn(recX, recY, 64, 24, () => app._toggleGameRecording());
   }
 
   // 右上「◎ 居中」重置相机胶囊

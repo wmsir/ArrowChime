@@ -9,6 +9,7 @@
  */
 
 import { getTodayKey, getWeekKey } from './levels.js';
+import { SONGS } from './melodies.js';
 import { SHAPES } from './shapes.js';
 
 export const VALID_SHARE_MODES = [
@@ -23,6 +24,7 @@ export const VALID_SHARE_MODES = [
   'tower',
   'echo',
   'relay',
+  'zen',
 ];
 
 /** 👥 群接龙：落子历史最大长度（与 engine RELAY_MAX_MOVES 对齐） */
@@ -57,6 +59,7 @@ function sanitizeRelayId(raw) {
 }
 
 const VALID_TWIST_PRESETS = ['none', 'basic', 'all', 'chime'];
+const VALID_SONG_IDS = new Set(SONGS.map((s) => s.id));
 
 /** 官方内置 6 条合规安全战书签（零自由输入、零 U+FE0F） */
 export const SAFE_CHALLENGE_TAGS = [
@@ -67,6 +70,38 @@ export const SAFE_CHALLENGE_TAGS = [
   '我被这阵难住了，群里高手谁能破？',
   '满血三星破阵成功，不服来刷新纪录！',
 ];
+
+/** 官方内置 8 款「用箭阵送一首歌」合规温情祝福语（严格零自由文本、零 U+FE0F） */
+export const SAFE_GIFT_MESSAGES = [
+  { id: 0, label: '🎂 生日快乐', text: '祝你生日快乐！愿你岁岁常欢愉，万事皆顺意！' },
+  { id: 1, label: '🏮 节日安康', text: '佳节安康！送你一曲清音，愿灯火可亲、喜乐常伴！' },
+  { id: 2, label: '💐 谢谢有你', text: '一直想对你说声谢谢，这首曲子送给珍贵的你！' },
+  { id: 3, label: '🌟 愿你顺心', text: '最近辛苦啦，解开这盘箭阵，把烦恼都放飞吧！' },
+  { id: 4, label: '💌 浪漫告白', text: '把想说的话藏进这首旋律里，你听懂了吗？' },
+  { id: 5, label: '🌙 晚安好梦', text: '夜深了，拨一曲轻柔清音，祝你今晚好梦！' },
+  { id: 6, label: '🎉 恭喜纪念', text: '值得纪念的一天！用这首名曲为你喝彩！' },
+  { id: 7, label: '🎶 知音问候', text: '好久不见！送你一首会唱歌的箭阵，愿君安好！' },
+];
+
+export function sanitizeSongId(raw) {
+  if (typeof raw !== 'string') return null;
+  const s = raw.trim();
+  return VALID_SONG_IDS.has(s) ? s : null;
+}
+
+export function sanitizeGiftId(raw) {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const s = String(raw).trim();
+  if (!/^\d+$/.test(s)) return null;
+  const idx = parseInt(s, 10);
+  if (idx < 0 || idx >= SAFE_GIFT_MESSAGES.length) return null;
+  return idx;
+}
+
+export function getSafeGiftMessage(giftId) {
+  const idx = sanitizeGiftId(giftId);
+  return idx != null ? SAFE_GIFT_MESSAGES[idx] : null;
+}
 
 export function stripVariationSelectors(str) {
   return String(str == null ? '' : str).replace(/[\uFE0E\uFE0F\u200D]/g, '');
@@ -223,6 +258,11 @@ export function encodeShareQuery(opts = {}) {
     const twist = VALID_TWIST_PRESETS.includes(twistRaw) ? twistRaw : 'none';
     const seed = clampInt(spec.customSeed ?? spec.seed ?? 2026, 1, 999999) ?? 2026;
     pairs.push(['shape', shape], ['diff', String(diff)], ['obj', obj], ['twist', twist], ['seed', String(seed)]);
+    const giftSongId = sanitizeSongId(opts.song ?? spec.giftSongId ?? spec.song);
+    if (giftSongId) {
+      const giftMsgId = sanitizeGiftId(opts.gift ?? spec.giftMsgId ?? spec.gift) ?? 0;
+      pairs.push(['song', giftSongId], ['gift', String(giftMsgId)]);
+    }
   } else if (mode === 'relay') {
     const spec = opts.spec || opts.customSpec || {};
     const shape = SHAPES[spec.shapeId || spec.shape] ? spec.shapeId || spec.shape : 'note';
@@ -303,6 +343,7 @@ export function parseShareQuery(input, options = {}) {
     rawMode === 'relay' ||
     rawMode === 'tower' ||
     rawMode === 'rush' ||
+    rawMode === 'zen' ||
     raw.level !== undefined;
   if (!hasTarget) {
     return { valid: false, reason: 'missing_target', launchKey: '' };
@@ -330,7 +371,9 @@ export function parseShareQuery(input, options = {}) {
     const objective = raw.obj === 'clear_all' ? 'clear_all' : 'free_blue';
     const twistPreset = VALID_TWIST_PRESETS.includes(raw.twist) ? raw.twist : 'none';
     const seed = clampInt(raw.seed ?? 2026, 1, 999999) ?? 2026;
-    customSpec = { shapeId, difficulty, objective, twistPreset, seed };
+    const giftSongId = sanitizeSongId(raw.song);
+    const giftMsgId = giftSongId ? sanitizeGiftId(raw.gift) ?? 0 : null;
+    customSpec = { shapeId, difficulty, objective, twistPreset, seed, giftSongId, giftMsgId };
     levelNum = seed;
   } else if (rawMode === 'relay') {
     const rid = sanitizeRelayId(raw.rid);
@@ -367,8 +410,13 @@ export function parseShareQuery(input, options = {}) {
     levelIdx = Math.max(0, levelNum - 1);
   }
 
+  const giftSongId = customSpec?.giftSongId || null;
+  const giftMsgId = customSpec?.giftMsgId ?? null;
+  const giftMsgObj = giftSongId ? getSafeGiftMessage(giftMsgId) : null;
+  const isMusicalGift = Boolean(giftSongId);
+
   const challengeMeta =
-    fm != null || isHelpRequest || tagId != null || isPastPeriod
+    fm != null || isHelpRequest || tagId != null || isPastPeriod || isMusicalGift
       ? {
           friendMoves: fm,
           friendStars: fs,
@@ -380,6 +428,11 @@ export function parseShareQuery(input, options = {}) {
           date: dateKey,
           week: parsedWeekKey,
           floor: rawMode === 'tower' ? floor : null,
+          isMusicalGift,
+          giftSongId,
+          giftMsgId,
+          giftLabel: giftMsgObj ? giftMsgObj.label : '',
+          giftText: giftMsgObj ? giftMsgObj.text : '',
         }
       : null;
 
@@ -421,7 +474,8 @@ export function parseShareQuery(input, options = {}) {
     relay,
     isPastPeriod,
     isHelpRequest,
-    isChallenge: Boolean(fm != null || isHelpRequest || isPastPeriod),
+    isMusicalGift,
+    isChallenge: Boolean(fm != null || isHelpRequest || isPastPeriod || isMusicalGift),
     challengeMeta,
     launchKey: canonical + shareTicket,
   };
@@ -431,6 +485,14 @@ export function parseShareQuery(input, options = {}) {
 export function formatShareLevelLabel(data = {}) {
   const mode = data.mode || 'classic';
   const spec = data.spec || {};
+  if (mode === 'custom' && (spec.giftSongId || data.giftSongId)) {
+    const sid = spec.giftSongId || data.giftSongId;
+    const song = SONGS.find((s) => s.id === sid);
+    return stripVariationSelectors(`音乐礼盒 ·《${song ? song.shortName : '神秘名曲'}》`);
+  }
+  if (mode === 'zen') {
+    return stripVariationSelectors(`禅韵清音 · 静心第 ${spec.num || 1} 盘`);
+  }
   if (mode === 'daily') {
     return stripVariationSelectors(spec.name || `每日挑战 · ${data.date || getTodayKey()}`);
   }
@@ -468,6 +530,15 @@ export function formatShareTitle(data = {}) {
 
   if (data.isHelpRequest || data.help) {
     return stripVariationSelectors(`🆘 我被《箭弦清音》${label}${fp}难住了，谁能帮我破阵？`);
+  }
+
+  const giftSongId = data.giftSongId || data.spec?.giftSongId || data.challengeMeta?.giftSongId;
+  if (giftSongId) {
+    const gSong = SONGS.find((s) => s.id === giftSongId);
+    const gMsg = getSafeGiftMessage(data.giftMsgId ?? data.spec?.giftMsgId ?? data.challengeMeta?.giftMsgId ?? 0);
+    return stripVariationSelectors(
+      `🎁 我用箭阵为你包了一首《${gSong ? gSong.shortName : '清音名曲'}》${gMsg ? `（${gMsg.label}）` : ''}，解开即可聆听祝福！`
+    );
   }
 
   if (mode === 'relay') {

@@ -18,6 +18,8 @@ export class WebAudioMusicEngine {
     this.volume = 0.9;
     this._iosUnlocked = false;
     this._recitalTimers = [];
+    this._ambientNodes = null;
+    this._ambientKey = '';
   }
 
   setVolume(vol) {
@@ -43,10 +45,99 @@ export class WebAudioMusicEngine {
 
   setMuted(muted) {
     this.muted = Boolean(muted);
-    if (this.muted) this.stopRecital();
+    if (this.muted) {
+      this.stopRecital();
+      this.stopAmbient();
+    }
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(this.muted ? 0 : this.volume, this.ctx.currentTime, 0.02);
     }
+  }
+
+  /** 按当前曲目调性实时合成极轻柔低频五度环境铺底音（零音频文件包体，禅模式更温暖丰润） */
+  startAmbient(song, opts = {}) {
+    if (this.muted) {
+      this.stopAmbient();
+      return;
+    }
+    const ctx = this.ctx;
+    if (!ctx || ctx.state === 'closed') return;
+    const rootMidi = (song && Array.isArray(song.chords) && song.chords[0] && song.chords[0][0]) || 48;
+    const isZen = Boolean(opts && opts.isZen);
+    const key = `${rootMidi}:${isZen ? 'z' : 'n'}`;
+    if (this._ambientNodes && this._ambientKey === key) return;
+
+    this.stopAmbient();
+    try {
+      const now = ctx.currentTime;
+      const rootHz = 440 * Math.pow(2, (rootMidi - 69) / 12);
+      const fifthHz = rootHz * 1.4983;
+
+      const osc1 = ctx.createOscillator();
+      const osc2 = ctx.createOscillator();
+      const lfo = ctx.createOscillator();
+      const lfoGain = ctx.createGain();
+      const lp = ctx.createBiquadFilter();
+      const padGain = ctx.createGain();
+
+      osc1.type = 'sine';
+      osc2.type = 'triangle';
+      osc1.frequency.setValueAtTime(rootHz, now);
+      osc2.frequency.setValueAtTime(fifthHz, now);
+
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(isZen ? 460 : 380, now);
+
+      const targetVol = isZen ? 0.042 : 0.024;
+      padGain.gain.setValueAtTime(0.0001, now);
+      padGain.gain.linearRampToValueAtTime(targetVol, now + 0.85);
+
+      lfo.type = 'sine';
+      lfo.frequency.setValueAtTime(isZen ? 0.14 : 0.11, now);
+      lfoGain.gain.setValueAtTime(targetVol * 0.28, now);
+      lfo.connect(lfoGain);
+      lfoGain.connect(padGain.gain);
+
+      const g2 = ctx.createGain();
+      g2.gain.setValueAtTime(0.42, now);
+
+      osc1.connect(lp);
+      osc2.connect(g2);
+      g2.connect(lp);
+      lp.connect(padGain);
+      padGain.connect(this.dryBus);
+      padGain.connect(this.reverbInput);
+
+      osc1.start(now);
+      osc2.start(now);
+      lfo.start(now);
+
+      this._ambientNodes = { osc1, osc2, lfo, padGain };
+      this._ambientKey = key;
+    } catch {
+      this._ambientNodes = null;
+      this._ambientKey = '';
+    }
+  }
+
+  stopAmbient() {
+    const nodes = this._ambientNodes;
+    this._ambientNodes = null;
+    this._ambientKey = '';
+    if (!nodes) return;
+    try {
+      const ctx = this.ctx;
+      const now = ctx ? ctx.currentTime : 0;
+      if (nodes.padGain && ctx) {
+        nodes.padGain.gain.cancelScheduledValues(now);
+        nodes.padGain.gain.setValueAtTime(Math.max(0.0001, nodes.padGain.gain.value || 0.02), now);
+        nodes.padGain.gain.linearRampToValueAtTime(0.0001, now + 0.18);
+      }
+      const stopAt = now + 0.22;
+      if (nodes.osc1) nodes.osc1.stop(stopAt);
+      if (nodes.osc2) nodes.osc2.stop(stopAt);
+      if (nodes.lfo) nodes.lfo.stop(stopAt);
+    } catch {}
   }
 
   ensureContext() {

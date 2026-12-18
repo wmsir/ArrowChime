@@ -32,7 +32,7 @@ import {
 } from '../core/levels.js';
 import { SONG_UNLOCK_RULES, SONGS, TIMBRE_CATALOG } from '../core/melodies.js';
 import { SHAPES } from '../core/shapes.js';
-import { SAFE_CHALLENGE_TAGS } from '../core/share-codec.js';
+import { SAFE_CHALLENGE_TAGS, SAFE_GIFT_MESSAGES } from '../core/share-codec.js';
 import { TOWER_REROLL_COST } from '../core/tower.js';
 import { drawJourneyPathCanvas, getUtc8CountdownText } from './home.js';
 
@@ -235,19 +235,21 @@ function renderVictoryModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
   const titleY = starY + (compact ? 28 : 34);
   ctx.fillStyle = pal.text;
   ctx.font = 'bold 19px sans-serif';
-  const mainTitle = d.isBonusClearSummary
-    ? '全图完美清场！'
-    : d.pkWon
-      ? '⚔ 反杀破阵成功！'
-      : d.isHelpSolved
-        ? '🆘 破局救援成功！'
-        : d.mode === 'echo'
-          ? d.echoWrongNotes > 0
-            ? '🎧 旋律复刻成功！'
-            : '🎧 一音不差 · 完美复刻！'
-          : d.journey && d.journey.isBoss
-            ? '👑 关主战告捷！'
-            : '通关成功！';
+  const mainTitle = d.isMusicalGift
+    ? '🎁 音乐礼盒已拆封！'
+    : d.isBonusClearSummary
+      ? '全图完美清场！'
+      : d.pkWon
+        ? '⚔ 反杀破阵成功！'
+        : d.isHelpSolved
+          ? '🆘 破局救援成功！'
+          : d.mode === 'echo'
+            ? d.echoWrongNotes > 0
+              ? '🎧 旋律复刻成功！'
+              : '🎧 一音不差 · 完美复刻！'
+            : d.journey && d.journey.isBoss
+              ? '👑 关主战告捷！'
+              : '通关成功！';
   ctx.fillText(mainTitle, W * 0.5, titleY);
 
   // 音符币与步数战绩行（宝箱与基础双倍基数严格区分！）
@@ -291,7 +293,27 @@ function renderVictoryModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
     teaser && teaser.ratio >= 1 && ['daily_quest', 'daily_quest_bonus', 'newcomer_goal'].includes(teaser.kind)
   );
   const showJourneyStrip = Boolean(jv && jv.blockMap && !unlockCard && !firstNewSong && !teaserReady);
-  if (unlockCard) {
+  if (d.isMusicalGift && d.giftSong) {
+    ctx.fillStyle = '#FFF1F2';
+    rrect(ctx, mx + 18, teaserY, mw - 36, teaserH, 10);
+    ctx.fill();
+    ctx.strokeStyle = '#FDA4AF';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#BE123C';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.fillText(
+      fitCanvasText(ctx, `🎁 专属赠曲《${d.giftSong.shortName}》· 点此完整聆听 🎧`, mw - 52),
+      W * 0.5,
+      teaserY + teaserH * 0.5
+    );
+    app._addBtn(mx + 18, teaserY, mw - 36, teaserH, () => {
+      app._clearVictorySongPreviewTimer?.();
+      app.audio.playSongPreview(d.giftSong, { full: true });
+      app._showToast(`🎧 正在聆听好友赠送的《${d.giftSong.name}》`, 2200);
+    });
+  } else if (unlockCard) {
     ctx.fillStyle = pal.okBg;
     rrect(ctx, mx + 18, teaserY, mw - 36, teaserH, 10);
     ctx.fill();
@@ -412,9 +434,16 @@ function renderVictoryModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
   const shareRowY = nextY + nextH + (compact ? 7 : 9);
   const shareRowH = compact ? 34 : 36;
   const showDoubleBtn = Boolean(app.adManager.hasRewardedAd() && d.canDoubleCoins);
-  const primaryShareLabel = d.pkWon ? `⚔ 回敬战书(${d.moves}步)` : '🎨 战绩海报';
+  const primaryShareLabel = d.isMusicalGift
+    ? '🎁 回赠一首歌'
+    : d.pkWon
+      ? `⚔ 回敬战书(${d.moves}步)`
+      : '🎨 战绩海报';
   const onPrimaryShare = () => {
-    if (d.pkWon) {
+    if (d.isMusicalGift) {
+      app._customOpts.giftMode = true;
+      app._openLevelsModal('custom');
+    } else if (d.pkWon) {
       app._shareRevengeChallenge(d);
     } else {
       app._shareVictoryPoster(d);
@@ -492,6 +521,9 @@ function renderVictoryModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
   ];
   if (d.mode === 'daily') {
     subBtns.push({ lbl: '📋 日战报', fn: () => app._copyDailyReport(d) });
+  }
+  if (app.social && app.social.hasRecordedClip) {
+    subBtns.push({ lbl: '🎬 晒视频', fn: () => app._shareRecordedVideo(d) });
   }
   subBtns.push({
     lbl: '🎧 回放',
@@ -874,16 +906,17 @@ function renderStatsModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
   ctx.textBaseline = 'middle';
   ctx.fillText(`🎯 悬赏手账与生涯（♪ ${snap.coins}）`, mx + 16, my + 22);
 
-  // 清晰 4 Tab：今日悬赏 / 月度手账 / 新手目标 / 生涯成就[18项翻页]
+  // 清晰 5 Tab：悬赏 / 手账 / 目标 / 图鉴 / 成就
   const tabs = [
-    { id: 'quests', lbl: '今日悬赏' },
-    { id: 'calendar', lbl: '月度手账' },
-    { id: 'goals', lbl: '新手目标' },
-    { id: 'achievements', lbl: '生涯成就' },
+    { id: 'quests', lbl: '悬赏' },
+    { id: 'calendar', lbl: '手账' },
+    { id: 'goals', lbl: '目标' },
+    { id: 'codex', lbl: '图鉴' },
+    { id: 'achievements', lbl: '成就' },
   ];
-  const tw = (mw - 32 - 15) / 4;
+  const tw = (mw - 32 - 16) / 5;
   tabs.forEach((tb, i) => {
-    const tx = mx + 16 + i * (tw + 5);
+    const tx = mx + 16 + i * (tw + 4);
     const on = app._statsTab === tb.id;
     ctx.fillStyle = on ? pal.primaryBg : pal.surfaceAlt;
     rrect(ctx, tx, my + 40, tw, 27, 9);
@@ -1206,8 +1239,83 @@ function renderStatsModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
       ctx.font = '9px sans-serif';
       ctx.fillText(m.k, mcx + mcw * 0.5, sumY + 33);
     });
+  } else if (app._statsTab === 'codex') {
+    // Tab 4：📖 收藏图鉴（22 款剪影收集进度 + 6 大机关百科 + 12 首名曲总览）
+    const codex = app.engine.getCollectionCodex();
+    ctx.fillStyle = pal.activeBg;
+    rrect(ctx, mx + 16, bodyTop, mw - 32, 30, 10);
+    ctx.fill();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = pal.accent;
+    ctx.font = 'bold 11px sans-serif';
+    ctx.fillText(
+      `📖 剪影 ${codex.discoveredShapeCount}/${codex.totalShapes} · 名曲 ${codex.songsUnlocked}/${codex.songsTotal} · 机关 ${codex.seenMechanicCount}/${codex.totalMechanics}`,
+      W * 0.5,
+      bodyTop + 15
+    );
+
+    // 22 款剪影紧凑 4 列图鉴格（6 行，点击显示出处）
+    const cols = 4;
+    const rows = Math.ceil(codex.shapes.length / cols);
+    const gridTop = bodyTop + 36;
+    const mechReserve = 66;
+    const gridH = Math.max(150, bodyBottom - gridTop - mechReserve);
+    const cellGap = 4;
+    const cw = (mw - 32 - cellGap * (cols - 1)) / cols;
+    const ch = Math.max(23, Math.min(34, (gridH - cellGap * (rows - 1)) / rows));
+    codex.shapes.forEach((sh, i) => {
+      const c = i % cols;
+      const r = Math.floor(i / cols);
+      const sx = mx + 16 + c * (cw + cellGap);
+      const sy = gridTop + r * (ch + cellGap);
+      ctx.fillStyle = sh.discovered ? pal.okBg : pal.surfaceAlt;
+      rrect(ctx, sx, sy, cw, ch, 8);
+      ctx.fill();
+      if (sh.discovered) {
+        ctx.strokeStyle = pal.okBorder;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+      ctx.textAlign = 'center';
+      ctx.fillStyle = sh.discovered ? pal.okFg : pal.muted;
+      ctx.font = sh.discovered ? 'bold 10px sans-serif' : '10px sans-serif';
+      const lbl = sh.discovered ? `${sh.icon}${sh.name.slice(0, 3)}` : '🔒 未遇';
+      ctx.fillText(fitCanvasText(ctx, lbl, cw - 6), sx + cw * 0.5, sy + ch * 0.5 + 0.5);
+      app._addBtn(sx, sy, cw, ch, () => {
+        app._showToast(
+          sh.discovered
+            ? `${sh.icon} 剪影【${sh.name}】· 已收录（出没：${sh.realmShort}）`
+            : '🔒 神秘剪影 · 闯关或在工坊中体验即可点亮图鉴！',
+          2200
+        );
+      });
+    });
+
+    // 底部 6 大机关收集徽章条
+    const mTop = bodyBottom - 56;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = pal.muted;
+    ctx.font = 'bold 10px sans-serif';
+    ctx.fillText('🧩 六大特色机关图鉴（点看说明）', mx + 18, mTop + 6);
+    const mw6 = (mw - 32 - 5 * 4) / 6;
+    codex.mechanics.forEach((mc, i) => {
+      const mcx = mx + 16 + i * (mw6 + 4);
+      const mcy = mTop + 16;
+      ctx.fillStyle = mc.seen ? pal.warnBg : pal.surfaceAlt;
+      rrect(ctx, mcx, mcy, mw6, 36, 9);
+      ctx.fill();
+      ctx.textAlign = 'center';
+      ctx.font = '14px sans-serif';
+      ctx.fillStyle = mc.seen ? pal.warnFg : pal.muted;
+      ctx.fillText(mc.seen ? mc.icon : '?', mcx + mw6 * 0.5, mcy + 13);
+      ctx.font = '9px sans-serif';
+      ctx.fillText(mc.seen ? mc.title.slice(-2) : '未遇', mcx + mw6 * 0.5, mcy + 28);
+      app._addBtn(mcx, mcy, mw6, 36, () => {
+        app._showToast(`${mc.icon} ${mc.title}：${mc.summary}`, 2800);
+      });
+    });
   } else {
-    // Tab 4：生涯成就（18 项，每页 6 项，3 页翻页）
+    // Tab 5：生涯成就
     const pageSize = 6;
     const totalPages = Math.max(1, Math.ceil(ACHIEVEMENTS.length / pageSize));
     app._achPage = Math.max(0, Math.min(totalPages - 1, app._achPage || 0));
@@ -1487,8 +1595,8 @@ function renderLevelsModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
     const co = app._customOpts;
     const shapeId = ALL_SHAPE_IDS[co.shapeIdx % ALL_SHAPE_IDS.length];
     const sh = SHAPES[shapeId] || SHAPES.note;
-    const stepH = compact ? 42 : 46;
-    const stepGap = compact ? 5 : 8;
+    const stepH = compact ? 36 : 40;
+    const stepGap = compact ? 4 : 6;
 
     const drawStepper = (y, label, valueText, onPrev, onNext) => {
       ctx.fillStyle = pal.surface;
@@ -1592,14 +1700,56 @@ function renderLevelsModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
       co.seed = Math.floor(1000 + Math.random() * 98999);
     });
 
-    const launchY = Math.min(rowY + stepH + 22, my + mh - 96);
+    const giftSongList = SONGS.filter((sg) => app.engine.isSongUnlocked(sg.id));
+    const activeGiftSong = giftSongList[(co.giftSongIdx || 0) % Math.max(1, giftSongList.length)] || SONGS[0];
+    const activeGiftMsg = SAFE_GIFT_MESSAGES[(co.giftMsgId || 0) % SAFE_GIFT_MESSAGES.length] || SAFE_GIFT_MESSAGES[0];
+
+    // 🎁 用箭阵送一首歌（选曲 + 内置 8 款合规温情祝福，零自由输入！）
+    const giftY = rowY + stepH + (compact ? 6 : 8);
+    const giftH = compact ? 52 : 58;
+    ctx.fillStyle = pal.isDark ? '#3B1224' : '#FFF1F2';
+    rrect(ctx, mx + 16, giftY, mw - 32, giftH, 11);
+    ctx.fill();
+    ctx.strokeStyle = '#FDA4AF';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
+    const gHalf = (mw - 48) * 0.5;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#E11D48';
+    ctx.font = 'bold 10px sans-serif';
+    ctx.fillText('🎁 用箭阵送一首歌（点切换曲目 / 祝福）', mx + 24, giftY + 14);
+
+    ctx.fillStyle = pal.isDark ? 'rgba(255,255,255,0.1)' : '#FFFFFF';
+    rrect(ctx, mx + 22, giftY + 24, gHalf, 24, 8);
+    ctx.fill();
+    ctx.fillStyle = pal.text;
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(fitCanvasText(ctx, `💿 ${activeGiftSong.shortName} ↻`, gHalf - 8), mx + 22 + gHalf * 0.5, giftY + 36);
+    app._addBtn(mx + 22, giftY + 24, gHalf, 24, () => {
+      co.giftSongIdx = ((co.giftSongIdx || 0) + 1) % Math.max(1, giftSongList.length);
+      app.audio.playSongPreview(giftSongList[co.giftSongIdx] || SONGS[0]);
+    });
+
+    ctx.fillStyle = pal.isDark ? 'rgba(255,255,255,0.1)' : '#FFFFFF';
+    rrect(ctx, mx + 26 + gHalf, giftY + 24, gHalf, 24, 8);
+    ctx.fill();
+    ctx.fillStyle = pal.text;
+    ctx.fillText(fitCanvasText(ctx, `${activeGiftMsg.label} ↻`, gHalf - 8), mx + 26 + gHalf * 1.5, giftY + 36);
+    app._addBtn(mx + 26 + gHalf, giftY + 24, gHalf, 24, () => {
+      co.giftMsgId = ((co.giftMsgId || 0) + 1) % SAFE_GIFT_MESSAGES.length;
+    });
+
+    const launchY = Math.min(giftY + giftH + 8, my + mh - 90);
+    const lHalf = (mw - 46) * 0.5;
     ctx.fillStyle = '#10B981';
-    rrect(ctx, mx + 20, launchY, mw - 40, 40, 12);
+    rrect(ctx, mx + 18, launchY, lHalf, 38, 12);
     ctx.fill();
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = 'bold 14px sans-serif';
-    ctx.fillText('🚀 开启自定义试炼', W * 0.5, launchY + 20);
-    app._addBtn(mx + 20, launchY, mw - 40, 40, () => {
+    ctx.font = 'bold 13px sans-serif';
+    ctx.fillText('🚀 开始试炼', mx + 18 + lHalf * 0.5, launchY + 19);
+    app._addBtn(mx + 18, launchY, lHalf, 38, () => {
       app._enterPlayMode('custom', {
         shapeId,
         difficulty: co.difficulty,
@@ -1607,6 +1757,25 @@ function renderLevelsModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
         twistPreset: co.twistPreset,
         seed: co.seed,
       });
+    });
+
+    ctx.fillStyle = '#E11D48';
+    rrect(ctx, mx + 28 + lHalf, launchY, lHalf, 38, 12);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillText('🎁 打包送歌', mx + 28 + lHalf * 1.5, launchY + 19);
+    app._addBtn(mx + 28 + lHalf, launchY, lHalf, 38, () => {
+      const giftSpec = {
+        shapeId,
+        difficulty: Math.min(4.5, co.difficulty),
+        objective: co.objective,
+        twistPreset: co.twistPreset,
+        seed: co.seed,
+        giftSongId: activeGiftSong.id,
+        giftMsgId: activeGiftMsg.id,
+      };
+      app._enterPlayMode('custom', giftSpec);
+      app._shareMusicalGift(giftSpec);
     });
   }
 
@@ -2115,6 +2284,12 @@ function renderSettingsModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
   });
 
   const toggles = [
+    {
+      title: '🌊 调性环境铺底音',
+      sub: '按当前曲目调性铺一层轻柔环境音（禅模式更舒缓）',
+      on: st.ambientEnabled !== false,
+      fn: () => app.engine.setAmbientEnabled(st.ambientEnabled === false),
+    },
     {
       title: '✋ 方向拨弦手势',
       sub: '顺着箭头指向滑屏即可拨弦连扫飞出',

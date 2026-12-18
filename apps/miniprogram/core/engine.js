@@ -39,6 +39,8 @@ import {
   JOURNEY_UNLOCKS,
 } from './journey.js';
 import { MelodyDirector, midiToHz, SONG_UNLOCK_RULES, SONGS, TIMBRE_CATALOG } from './melodies.js';
+import { getSafeGiftMessage } from './share-codec.js';
+import { SHAPES } from './shapes.js';
 import {
   buildOccupancyGrid,
   checkArrowEscape,
@@ -189,7 +191,7 @@ export const MECHANIC_INTRO_CARDS = {
 /** 规范化启动/分享参数签名（用于小游戏 onShow 防切后台重复开局） */
 export function buildLaunchQueryKey(opts) {
   const q = (opts && opts.query) || {};
-  const fields = ['mode', 'level', 'fm', 'fs', 'ft', 'help', 'tag', 'date', 'week', 'floor', 'shape', 'diff', 'obj', 'twist', 'seed', 'rid', 'rmv', 'rlv', 'rpc', 'rst'];
+  const fields = ['mode', 'level', 'fm', 'fs', 'ft', 'help', 'tag', 'date', 'week', 'floor', 'shape', 'diff', 'obj', 'twist', 'seed', 'song', 'gift', 'rid', 'rmv', 'rlv', 'rpc', 'rst'];
   const parts = [];
   for (const k of fields) {
     if (q[k] !== undefined && q[k] !== null && String(q[k]) !== '') {
@@ -339,6 +341,7 @@ const DEFAULT_SAVE = {
     earned: 0,
   },
   streakRepairs: {},
+  discoveredShapes: [],
   lastTomorrowPreviewDate: '',
   clockGuard: {
     maxTs: 0,
@@ -348,6 +351,7 @@ const DEFAULT_SAVE = {
     volume: 0.9,
     hapticEnabled: true,
     strumEnabled: true,
+    ambientEnabled: true,
     colorblindMode: false,
     reduceMotion: false,
     unlockAllModes: false,
@@ -727,6 +731,26 @@ export function mergeSave(raw, nowTs = Date.now()) {
     }
   }
 
+  // 收藏图鉴：22 款剪影收集记录（兼容旧存档自动从已通关记录回填！）
+  const discoveredShapeSet = new Set(
+    Array.isArray(base.discoveredShapes)
+      ? base.discoveredShapes.filter((sid) => typeof sid === 'string' && Boolean(SHAPES[sid]))
+      : []
+  );
+  for (const ck of Object.keys(completed)) {
+    const [mPrefix, idPart] = ck.split(':');
+    if (CAMPAIGN_MODES.includes(mPrefix) && idPart) {
+      const mNum = parseInt(idPart.slice(1), 10);
+      if (Number.isFinite(mNum) && mNum >= 1 && mNum <= 2000) {
+        try {
+          const sp = getLevelSpec(mPrefix, mNum - 1);
+          if (sp && sp.shapeId && SHAPES[sp.shapeId]) discoveredShapeSet.add(sp.shapeId);
+        } catch {}
+      }
+    }
+  }
+  const discoveredShapes = Array.from(discoveredShapeSet);
+
   return {
     completed,
     theme,
@@ -761,12 +785,14 @@ export function mergeSave(raw, nowTs = Date.now()) {
     dailyHints: savedHints,
     dailyReplayCoins,
     streakRepairs,
+    discoveredShapes,
     lastTomorrowPreviewDate,
     clockGuard,
     settings: {
       volume,
       hapticEnabled: rawSettings.hapticEnabled !== false,
       strumEnabled: rawSettings.strumEnabled !== false,
+      ambientEnabled: rawSettings.ambientEnabled !== false,
       colorblindMode: Boolean(rawSettings.colorblindMode),
       reduceMotion: Boolean(rawSettings.reduceMotion),
       unlockAllModes: Boolean(rawSettings.unlockAllModes),
@@ -844,6 +870,8 @@ export class ArrowChimeEngine {
     this.rushStage = 0;
     this.rushTimeLeft = 60;
     this.rushScore = 0;
+    this.zenStage = 0;
+    this.zenClearedSession = 0;
     this.reviveUsed = false;
     this.paused = false;
     // 🔋 空闲渲染节流（可通过 adapters.idleThrottle=false 关闭，例如录屏 / 调试）
@@ -1090,6 +1118,7 @@ export class ArrowChimeEngine {
       nextUnlock: all ? null : getNextJourneyUnlock(journeyCleared),
       modes: {
         classic: true,
+        zen: true,
         clear_all: reach('clear_all'),
         daily: reach('daily'),
         weekly: reach('weekly'),
@@ -1110,6 +1139,67 @@ export class ArrowChimeEngine {
         zoom: all || clears >= 1 || (this.renderer.cellSize > 0 && this.renderer.cellSize < 18),
       },
     };
+  }
+
+  _recordDiscoveredShape(shapeId) {
+    if (!shapeId || !SHAPES[shapeId]) return false;
+    if (!Array.isArray(this.save.discoveredShapes)) this.save.discoveredShapes = [];
+    if (this.save.discoveredShapes.includes(shapeId)) return false;
+    this.save.discoveredShapes.push(shapeId);
+    return true;
+  }
+
+  /** 收藏图鉴总览（22 款剪影 + 6 大核心机关 + 12 首名曲 + 全部成就） */
+  getCollectionCodex() {
+    const discSet = new Set(this.save.discoveredShapes || []);
+    const seenMechSet = new Set(this.save.seenMechanics || []);
+    const shapes = ALL_SHAPE_IDS.map((id) => {
+      const sh = SHAPES[id];
+      const realm = REALMS.find((r) => Array.isArray(r.shapes) && r.shapes.includes(id)) || REALMS[0];
+      return {
+        id,
+        icon: sh?.icon || '➔',
+        name: sh?.name || id,
+        discovered: discSet.has(id),
+        realmShort: realm ? `${realm.badge}${realm.short}` : '工坊',
+      };
+    });
+    const coreMechIds = ['keys', 'ice', 'bombs', 'twins', 'chimes', 'pitches'];
+    const mechanics = coreMechIds
+      .map((id) => MECHANIC_INTRO_CARDS[id])
+      .filter(Boolean)
+      .map((m) => ({
+        ...m,
+        seen: seenMechSet.has(m.id),
+      }));
+    const unlockedSongs = SONGS.filter((s) => this.isSongUnlocked(s.id)).length;
+    return {
+      shapes,
+      discoveredShapeCount: shapes.filter((s) => s.discovered).length,
+      totalShapes: shapes.length,
+      mechanics,
+      seenMechanicCount: mechanics.filter((m) => m.seen).length,
+      totalMechanics: mechanics.length,
+      songsUnlocked: unlockedSongs,
+      songsTotal: SONGS.length,
+      achievementsCount: this.save.achievements?.length || 0,
+      achievementsTotal: ACHIEVEMENTS.length,
+    };
+  }
+
+  _syncAmbientAudio() {
+    if (
+      !this.paused &&
+      !this.save.muted &&
+      this.save.settings?.ambientEnabled !== false &&
+      this.state &&
+      this.state.status === 'playing'
+    ) {
+      const song = this.melody.getCurrentSong();
+      this.audio.startAmbient?.(song, { isZen: this.mode === 'zen' });
+    } else {
+      this.audio.stopAmbient?.();
+    }
   }
 
   /** 动态 Fever 连击容错窗（2.4s -> 2.8s -> 3.2s，引擎 launch/step 与旋律三处严格同步） */
@@ -2127,6 +2217,9 @@ export class ArrowChimeEngine {
     if (this.mode === 'rush') {
       return { mode: 'rush', arg: 0, options: {} };
     }
+    if (this.mode === 'zen') {
+      return { mode: 'zen', arg: (this.zenStage || 0) + 1, options: {} };
+    }
     return { mode: this.mode, arg: this.levelIdx + 1, options: {} };
   }
 
@@ -2171,6 +2264,9 @@ export class ArrowChimeEngine {
           challengeMeta: this.state.challengeMeta,
         }
       );
+    }
+    if (this.mode === 'zen') {
+      return this.startLevel('zen', this.zenStage || 0, { skipAbandon: true });
     }
     return this.startLevel(this.mode, this.mode === 'rush' ? 0 : this.levelIdx, {
       skipAbandon: true,
@@ -2221,6 +2317,9 @@ export class ArrowChimeEngine {
       this.rushStage = 0;
       this.rushTimeLeft = 60.0;
       this.rushScore = 0;
+    }
+    if (mode === 'zen') {
+      this.zenStage = typeof idxOrSpec === 'number' ? Math.max(0, idxOrSpec | 0) : this.zenStage || 0;
     }
 
     let towerRun = null;
@@ -2275,11 +2374,18 @@ export class ArrowChimeEngine {
                 }
             : mode === 'rush'
               ? this.rushStage
-              : mode === 'custom'
-                ? this.customSpec
-                : this.levelIdx;
+              : mode === 'zen'
+                ? this.zenStage
+                : mode === 'custom'
+                  ? this.customSpec
+                  : this.levelIdx;
 
     const built = buildLevel(mode, arg);
+    if (built.spec?.shapeId) {
+      if (this._recordDiscoveredShape(built.spec.shapeId)) {
+        this.persistSave();
+      }
+    }
     this.reviveUsed = false;
     this._lastStrumBounceId = null;
     this._lastConcertBeatIdx = -1;
@@ -2475,6 +2581,7 @@ export class ArrowChimeEngine {
 
     this._refreshOnboardingGuide();
     this.renderer.resetCamera(built.width, built.height);
+    this._syncAmbientAudio();
     this.analytics.track(
       'level_start',
       {
@@ -2501,6 +2608,13 @@ export class ArrowChimeEngine {
       // 接龙落地提示由 _setupRelayState 统一发出
     } else if (failAssistActive) {
       this.ui.onToast?.('💡 连败护航已开启：免费送首步提示 + 本局首错免扣心！', 2800);
+    } else if (built.spec?.giftSongId) {
+      const gSong = SONGS.find((sg) => sg.id === built.spec.giftSongId);
+      this.ui.onToast?.(`🎁 好友用箭阵为你包好了一首《${gSong ? gSong.shortName : '清音名曲'}》，解开聆听祝福！`, 3000);
+    } else if (mode === 'zen') {
+      if (this.zenStage === 0) {
+        this.ui.onToast?.('🌿 禅韵解压模式：不扣心、不计步，静心拨弦畅享轻音', 2600);
+      }
     } else if (this.state.journey && this.state.journey.isBoss) {
       this.ui.onToast?.(`👑 第 ${this.state.journey.num} 关 · 关主战！首通额外 +${JOURNEY_BOSS_BONUS_COINS} 音符币`, 2600);
     } else if (this.state.journey && this.state.journey.interlude) {
@@ -3045,6 +3159,13 @@ export class ArrowChimeEngine {
       isFreeOnboardingHints: this.mode === 'classic' && this.levelIdx < 5,
       failAssistActive: Boolean(s.failAssistActive),
       failAssistShieldLeft: Number(s.failAssistShieldLeft) || 0,
+      isMusicalGift: Boolean(s.spec?.giftSongId),
+      giftSongId: s.spec?.giftSongId || null,
+      giftMessage: s.spec?.giftSongId ? getSafeGiftMessage(s.spec.giftMsgId ?? 0) : null,
+      zenStage: this.zenStage || 0,
+      zenClearedSession: this.zenClearedSession || 0,
+      discoveredShapeCount: this.save.discoveredShapes?.length || 0,
+      totalShapes: ALL_SHAPE_IDS.length,
       monthTitle: this.getMonthlyCalendarSummary().earnedTitle || '',
       unlocks: this.getUnlockState(),
       diffTier,
@@ -3183,6 +3304,7 @@ export class ArrowChimeEngine {
 
   setPaused(paused) {
     this.paused = Boolean(paused);
+    this._syncAmbientAudio();
     // 🎧 示范进行中被暂停（切后台 / 弹窗）：作废这次示范，恢复后免费重放，避免玩家错过旋律
     const echo = this.state?.echo;
     if (this.paused && echo && echo.demoActive) {
@@ -4060,6 +4182,16 @@ export class ArrowChimeEngine {
     this.audio.playBlocked?.();
     this.haptic.heavy?.();
 
+    // 🌿 禅韵解压模式：永不扣心、只轻柔标出挡路箭，保持放松流畅体验
+    if (this.mode === 'zen') {
+      if (blocker) {
+        blocker.flashTimer = 0.55;
+        blocker.flashColor = '#F59E0B';
+      }
+      this.spawnFloatText(impactPt[0], impactPt[1], '🌿 静心微调 · 先移橙色挡路箭', '#0D9488');
+      return;
+    }
+
     // P0-4 小格子误触保护：格子宽度 < 16px 时，本关首次误触只高亮提示、绝不扣心！
     if (this.renderer.cellSize > 0 && this.renderer.cellSize < 16 && !this.state.smallCellGraceUsed) {
       this.state.smallCellGraceUsed = true;
@@ -4259,6 +4391,23 @@ export class ArrowChimeEngine {
     const remaining = this.getActiveArrows().length;
     const isAllCleared = reason === 'all_cleared';
     const recital = this.melody.getRecitalData();
+
+    // 🌿 禅韵解压模式：绝不写主线 completed / 不刷星币；温柔演奏尾音并自动平滑进入下一盘！
+    if (this.mode === 'zen') {
+      s.victorySettled = true;
+      this.zenClearedSession = (this.zenClearedSession || 0) + 1;
+      const nextZenStage = (this.zenStage || 0) + 1;
+      this.persistSave();
+      this.emitHud();
+      this.ui.onToast?.(`🌿 清音流转 · 已静心完成第 ${this.zenClearedSession} 盘，即将切换下一盘…`, 1800);
+      this._schedule(() => prewarmLevel('zen', nextZenStage), 120);
+      this._schedule(() => {
+        if (this.mode === 'zen' && !this.paused) {
+          this.startLevel('zen', nextZenStage, { skipAbandon: true, suppressMechanicIntro: true });
+        }
+      }, 1350);
+      return;
+    }
 
     // 👥 群接龙：蓝箭被本棒解救 → 整条龙成功，走接龙专属结算（不入工坊记录、不进普通结算弹窗）
     if (s.relay && s.relay.role === 'active') {
@@ -4706,15 +4855,24 @@ export class ArrowChimeEngine {
             : `⚔ 同题挑战完成！本次 ${s.moves} 步（好友纪录 ${friendMoves} 步）`
         : null;
 
+    const isMusicalGift = Boolean(s.spec?.giftSongId);
+    const giftSong = isMusicalGift ? SONGS.find((sg) => sg.id === s.spec.giftSongId) || this.melody.getCurrentSong() : null;
+    const giftMessage = isMusicalGift ? getSafeGiftMessage(s.spec.giftMsgId ?? 0) : null;
+    const celebrationSong = isMusicalGift ? giftSong : null;
+
     this._schedule(() => {
       this.ui.onVictory?.({
         reason,
         isAllCleared,
         isBonusClearSummary: false,
         isNewRecord,
+        isMusicalGift,
+        giftSong,
+        giftMessage,
+        celebrationSong,
         stars,
         earnedPar,
-        starHint: pkText || starHint,
+        starHint: isMusicalGift && giftMessage ? `${giftMessage.label} · ${giftMessage.text}` : pkText || starHint,
         coinsEarned: totalCoinsEarned,
         baseCoins,
         chestCoins,
@@ -5048,6 +5206,13 @@ export class ArrowChimeEngine {
     this.emitHud();
   }
 
+  setAmbientEnabled(enabled) {
+    this.save.settings.ambientEnabled = Boolean(enabled);
+    this.persistSave();
+    this._syncAmbientAudio();
+    this.emitHud();
+  }
+
   /** ♿ 减少动效：玩家设置或系统偏好任一开启即生效（关闭屏幕震动、彩纸减量） */
   _applyReduceMotion() {
     this.renderer.setReduceMotion?.(Boolean(this.save?.settings?.reduceMotion) || Boolean(this.osReduceMotion));
@@ -5097,6 +5262,7 @@ export class ArrowChimeEngine {
       this.melody.setTimbreOverride(this.save.settings.timbreOverride || 'auto');
       this.audio.setVolume?.(this.save.settings.volume);
       this.audio.setMuted?.(Boolean(this.save.muted));
+      this._syncAmbientAudio();
       this.persistSave();
       if (!options.skipStartLevel) {
         this.startLevel(this.mode, this.getSavedLevelIdx(this.mode), { clampToUnlocked: true, skipAbandon: true });
@@ -5118,6 +5284,7 @@ export class ArrowChimeEngine {
     this.melody.setTimbreOverride('auto');
     this.audio.setVolume?.(this.save.settings.volume);
     this.audio.setMuted?.(false);
+    this._syncAmbientAudio();
     this.persistSave();
     this.startLevel('classic', 0, { skipAbandon: true });
   }
@@ -5151,6 +5318,7 @@ export class ArrowChimeEngine {
     this.save.muted = !this.save.muted;
     this.persistSave();
     this.audio.setMuted?.(this.save.muted);
+    this._syncAmbientAudio();
     this.emitHud();
     this.ui.onToast?.(this.save.muted ? '🔇 音效已静音' : '🔊 音效已开启');
     return this.save.muted;
@@ -5165,6 +5333,7 @@ export class ArrowChimeEngine {
     const song = this.melody.setSongMode(nextMode);
     this.save.songMode = this.melody.mode;
     this.persistSave();
+    this._syncAmbientAudio();
     this.emitHud();
     const label = this.melody.mode === 'auto' ? `自动轮换（当前：${song.shortName}）` : song.name;
     this.ui.onToast?.(`🎵 演奏曲目：${label}`);
@@ -5178,6 +5347,7 @@ export class ArrowChimeEngine {
     const song = this.melody.setSongMode(songModeId || 'auto');
     this.save.songMode = this.melody.mode;
     this.persistSave();
+    this._syncAmbientAudio();
     this.emitHud();
     const label = this.melody.mode === 'auto' ? `自动随关换曲（当前：${song.shortName}）` : song.name;
     this.ui.onToast?.(`🎵 已切换曲目：${label}`);

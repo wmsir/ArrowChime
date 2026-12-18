@@ -60,6 +60,8 @@ export class MiniGameAudioEngine {
     this.innerPool = [];
     this.poolCursor = 0;
     this._recitalTimers = [];
+    this._ambientNodes = null;
+    this._ambientKey = '';
     this._bindInterruptionRecovery();
   }
 
@@ -75,6 +77,7 @@ export class MiniGameAudioEngine {
       if (typeof api.onAudioInterruptionBegin === 'function') {
         api.onAudioInterruptionBegin(() => {
           this.stopRecital();
+          this.stopAmbient();
         });
       }
     } catch {}
@@ -112,11 +115,87 @@ export class MiniGameAudioEngine {
 
   setVolume(vol) {
     this.volume = Math.max(0, Math.min(1, Number(vol) || 0));
+    if (this._ambientNodes && this._ambientNodes.padGain && this.ctx) {
+      try {
+        const base = this._ambientKey.endsWith(':z') ? 0.04 : 0.022;
+        this._ambientNodes.padGain.gain.setValueAtTime(Math.max(0.0005, base * this.volume), this.ctx.currentTime || 0);
+      } catch {}
+    }
   }
 
   setMuted(muted) {
     this.muted = Boolean(muted);
-    if (this.muted) this.stopRecital();
+    if (this.muted) {
+      this.stopRecital();
+      this.stopAmbient();
+    }
+  }
+
+  /** 按当前曲目调性合成轻柔低频五度环境铺底音（零体积纯 WebAudio 合成） */
+  startAmbient(song, opts = {}) {
+    if (this.muted || !this.useWebAudio) {
+      this.stopAmbient();
+      return;
+    }
+    const ctx = this.ctx;
+    if (!ctx || ctx.state === 'closed') return;
+    const rootMidi = (song && Array.isArray(song.chords) && song.chords[0] && song.chords[0][0]) || 48;
+    const isZen = Boolean(opts && opts.isZen);
+    const key = `${rootMidi}:${isZen ? 'z' : 'n'}`;
+    if (this._ambientNodes && this._ambientKey === key) return;
+
+    this.stopAmbient();
+    try {
+      const now = ctx.currentTime || 0;
+      const rootHz = 440 * Math.pow(2, (rootMidi - 69) / 12);
+      const fifthHz = rootHz * 1.4983;
+
+      const osc1 = ctx.createOscillator();
+      const osc2 = ctx.createOscillator();
+      const g2 = ctx.createGain();
+      const padGain = ctx.createGain();
+      osc1.type = 'sine';
+      osc2.type = 'sine';
+      osc1.frequency.setValueAtTime(rootHz, now);
+      osc2.frequency.setValueAtTime(fifthHz, now);
+
+      const targetVol = Math.max(0.001, (isZen ? 0.04 : 0.022) * this.volume);
+      g2.gain.setValueAtTime(0.45, now);
+      padGain.gain.setValueAtTime(0.0005, now);
+      if (typeof padGain.gain.linearRampToValueAtTime === 'function') {
+        padGain.gain.linearRampToValueAtTime(targetVol, now + 0.8);
+      } else {
+        padGain.gain.setValueAtTime(targetVol, now);
+      }
+
+      osc1.connect(padGain);
+      osc2.connect(g2);
+      g2.connect(padGain);
+      this._connectWithPan(ctx, padGain, 0);
+
+      osc1.start(now);
+      osc2.start(now);
+      this._ambientNodes = { osc1, osc2, padGain };
+      this._ambientKey = key;
+    } catch {
+      this._ambientNodes = null;
+      this._ambientKey = '';
+    }
+  }
+
+  stopAmbient() {
+    const nodes = this._ambientNodes;
+    this._ambientNodes = null;
+    this._ambientKey = '';
+    if (!nodes) return;
+    try {
+      const now = (this.ctx && this.ctx.currentTime) || 0;
+      if (nodes.padGain && nodes.padGain.gain && typeof nodes.padGain.gain.linearRampToValueAtTime === 'function') {
+        nodes.padGain.gain.linearRampToValueAtTime(0.0005, now + 0.16);
+      }
+      if (nodes.osc1) nodes.osc1.stop(now + 0.18);
+      if (nodes.osc2) nodes.osc2.stop(now + 0.18);
+    } catch {}
   }
 
   _ensureCtx() {

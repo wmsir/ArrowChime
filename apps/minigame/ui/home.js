@@ -506,10 +506,11 @@ export function renderHomeScreen(app, ctx, W, H, snap) {
     app._addBtn(cx, cy, cw, lay.cardH, c.fn);
   });
 
-  // 4. 紧凑 6 玩法胶囊条：复刻 | 全清 | 机关 | 乐章 | 冲刺 | 周试（随主线闯关之路逐步开放）
+  // 4. 紧凑 7 玩法胶囊条：禅韵 | 复刻 | 全清 | 机关 | 乐章 | 冲刺 | 周试（随主线闯关之路逐步开放）
   const weekKeyStr = getWeekKey();
   const weekNumLabel = `W${String(Number(weekKeyStr.slice(6)) || 1)}`;
   const modePills = [
+    { id: 'zen', icon: '🌿', lbl: '禅韵' },
     { id: 'echo', icon: '🎧', lbl: '复刻' },
     { id: 'clear_all', icon: '✨', lbl: '全清' },
     { id: 'twist', icon: '🧩', lbl: '机关' },
@@ -517,7 +518,7 @@ export function renderHomeScreen(app, ctx, W, H, snap) {
     { id: 'rush', icon: '⚡', lbl: '冲刺' },
     { id: 'weekly', icon: '', liveWeek: true, lbl: snap.weeklyCompletedThisWeek ? '周✓' : '周试' },
   ];
-  const mpGap = 6;
+  const mpGap = 4;
   const mpW = (contentW - mpGap * (modePills.length - 1)) / modePills.length;
   modePills.forEach((mp, idx) => {
     const mx = padX + idx * (mpW + mpGap);
@@ -526,7 +527,7 @@ export function renderHomeScreen(app, ctx, W, H, snap) {
     const isNextUnlock = !unlocked && snap.unlocks?.nextUnlock?.id === mp.id;
 
     ctx.fillStyle = unlocked ? 'rgba(255,255,255,0.18)' : 'rgba(15,23,42,0.18)';
-    rrect(ctx, mx, my, mpW, lay.modeStripH, 11);
+    rrect(ctx, mx, my, mpW, lay.modeStripH, 10);
     ctx.fill();
     // 下一个即将解锁的玩法：琥珀描边，提示「再过 N 关」就开放
     ctx.strokeStyle = isNextUnlock ? '#FDE047' : unlocked ? 'rgba(255,255,255,0.24)' : 'rgba(255,255,255,0.12)';
@@ -534,17 +535,17 @@ export function renderHomeScreen(app, ctx, W, H, snap) {
     ctx.stroke();
 
     ctx.fillStyle = unlocked ? '#FFFFFF' : 'rgba(255,255,255,0.62)';
-    ctx.font = 'bold 11px sans-serif';
+    ctx.font = 'bold 10px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     if (mp.liveWeek && unlocked && typeof app.gfx.drawLiveWeekBadge === 'function') {
-      const badgeSize = Math.min(16, lay.modeStripH - 12);
-      app.gfx.drawLiveWeekBadge(ctx, mx + 14, my + lay.modeStripH * 0.5, badgeSize, weekNumLabel);
-      ctx.fillText(fitCanvasText(ctx, mp.lbl, mpW - 24), mx + mpW * 0.5 + 8, my + lay.modeStripH * 0.5);
+      const badgeSize = Math.min(14, lay.modeStripH - 13);
+      app.gfx.drawLiveWeekBadge(ctx, mx + 11, my + lay.modeStripH * 0.5, badgeSize, weekNumLabel);
+      ctx.fillText(fitCanvasText(ctx, mp.lbl, mpW - 19), mx + mpW * 0.5 + 6, my + lay.modeStripH * 0.5);
     } else {
       const txt = unlocked ? `${mp.icon}${mp.lbl}` : `🔒${mp.lbl}`;
       if (isNextUnlock) ctx.fillStyle = '#FDE047';
-      ctx.fillText(fitCanvasText(ctx, txt, mpW - 6), mx + mpW * 0.5, my + lay.modeStripH * 0.5);
+      ctx.fillText(fitCanvasText(ctx, txt, mpW - 4), mx + mpW * 0.5, my + lay.modeStripH * 0.5);
     }
 
     app._addBtn(mx, my, mpW, lay.modeStripH, () => {
@@ -558,7 +559,7 @@ export function renderHomeScreen(app, ctx, W, H, snap) {
         return;
       }
       const targetIdx =
-        mp.id === 'weekly' || mp.id === 'rush' ? 0 : app.engine.getSavedLevelIdx(mp.id);
+        mp.id === 'weekly' || mp.id === 'rush' || mp.id === 'zen' ? 0 : app.engine.getSavedLevelIdx(mp.id);
       app._enterPlayMode(mp.id, targetIdx);
     });
   });

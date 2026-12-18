@@ -98,6 +98,13 @@ export const MODE_INFO = {
     subtitle: '每周全球同塔 · 3心跨层续航 · 过层抽取音律祝福冲击更高楼层！',
     objective: 'free_blue',
   },
+  zen: {
+    id: 'zen',
+    banner: '禅韵静心清音',
+    title: '禅韵解压',
+    subtitle: '不扣红心、不计步数，随柔和环境乐音一盘接一盘静心拨弦解压！',
+    objective: 'clear_all',
+  },
 };
 
 /** 10 大百关主题章节（每 100 关独立主题剪影池、主打曲目、专属大关主与章节宝箱） */
@@ -661,14 +668,19 @@ export function buildCustomSpec(opts = {}) {
 
   const twistInfo = twistTagAndDesc(twistConfig, 'custom');
   const scale = shapeId === 'master_heart' ? 1.0 : Math.round((1.0 + normD * 0.36) * 100) / 100;
+  const giftSong = opts.giftSongId ? SONGS.find((s) => s.id === opts.giftSongId) || null : null;
+  const giftMsgId = Number.isInteger(Number(opts.giftMsgId)) && Number(opts.giftMsgId) >= 0 ? Number(opts.giftMsgId) : null;
+  const isMusicalGift = Boolean(giftSong);
 
   return {
     id: `custom-${shapeId}-${difficulty.toFixed(1)}-${objective}-${twistPreset}-${seedNum}`,
     num: seedNum,
     chapter: 1,
     pos: 0,
-    realm: { name: '自定义工坊', short: '工坊', badge: '🛠' },
-    tierName: `自定义 · 难度 ${difficulty.toFixed(1)}`,
+    realm: isMusicalGift
+      ? { name: '音乐礼盒', short: '送歌', badge: '🎁' }
+      : { name: '自定义工坊', short: '工坊', badge: '🛠' },
+    tierName: isMusicalGift ? `🎁 送歌 ·《${giftSong.shortName}》` : `自定义 · 难度 ${difficulty.toFixed(1)}`,
     difficulty,
     wave: WAVE_PROFILE[3],
     shapeId,
@@ -676,9 +688,16 @@ export function buildCustomSpec(opts = {}) {
     objective,
     twistPreset,
     customSeed: seedNum,
-    name: `${SHAPES[shapeId].name} #${seedNum}`,
-    tag: twistInfo.tag || (objective === 'clear_all' ? '自定义全清' : '自定义蓝箭'),
-    desc: twistInfo.desc || `自定义工坊 · 种子 #${seedNum}（点击「分享」即可发给好友同题挑战）`,
+    giftSongId: giftSong ? giftSong.id : null,
+    giftMsgId: isMusicalGift ? (giftMsgId ?? 0) : null,
+    forcedSongId: giftSong ? giftSong.id : null,
+    name: isMusicalGift ? `🎁《${giftSong.shortName}》· ${SHAPES[shapeId].name}` : `${SHAPES[shapeId].name} #${seedNum}`,
+    tag: isMusicalGift
+      ? `🎁 音乐礼盒 · ${giftSong.shortName}`
+      : twistInfo.tag || (objective === 'clear_all' ? '自定义全清' : '自定义蓝箭'),
+    desc: isMusicalGift
+      ? `🎁 好友用箭阵为你包好了一首《${giftSong.name}》，解开箭阵即可完整聆听并拆开祝福！`
+      : twistInfo.desc || `自定义工坊 · 种子 #${seedNum}（点击「分享」即可发给好友同题挑战）`,
     handcrafted: false,
     seed: hashString(`${GENERATOR_VERSION}:custom:${shapeId}:${difficulty.toFixed(1)}:${objective}:${twistPreset}:${seedNum}`),
     minBlueMoves: Math.round(6 + normD * 16),
@@ -886,6 +905,39 @@ export function buildLevel(mode, levelIndexOrSpec) {
       reverseCharges: 1,
       variant: stage % 3,
     };
+  } else if (mode === 'zen') {
+    const stage = Math.max(0, typeof levelIndexOrSpec === 'number' ? levelIndexOrSpec | 0 : 0);
+    const zenShapes = ['heart', 'note', 'moon', 'fish', 'clover', 'butterfly', 'lantern', 'bell', 'star', 'cat', 'tree', 'diamond'];
+    const shapeId = zenShapes[stage % zenShapes.length];
+    const difficulty = Math.round((1.8 + (stage % 5) * 0.35) * 10) / 10;
+    const today = getTodayKey();
+    const seed = hashString(`${GENERATOR_VERSION}:zen:${today}:Z${stage}`);
+    spec = {
+      id: `zen-${stage + 1}`,
+      num: stage + 1,
+      chapter: 1,
+      pos: stage % 10,
+      realm: { name: '禅韵解压', short: '禅韵', badge: '🌿' },
+      tierName: `禅韵第 ${stage + 1} 盘 · 静心解压`,
+      difficulty,
+      diffTier: formatDifficultyTier(difficulty),
+      wave: WAVE_PROFILE[5],
+      shapeId,
+      scale: Math.round((0.94 + (stage % 3) * 0.06) * 100) / 100,
+      name: `静心第 ${stage + 1} 盘 · ${SHAPES[shapeId].name}`,
+      tag: '🌿 禅韵解压',
+      desc: '🌿 禅韵模式：不扣红心、不计步数，清完自动接下一盘，伴随调性轻音放松身心',
+      handcrafted: false,
+      seed,
+      minBlueMoves: 6,
+      targetMaxLen: 12,
+      spiralRate: 0.16,
+      trapLayers: 3,
+      bombSlack: 5,
+      twistConfig: stage % 3 === 2 ? { chimes: 2 } : null,
+      reverseCharges: 3,
+      variant: stage % 3,
+    };
   } else {
     spec = getLevelSpec(mode, Math.max(0, levelIndexOrSpec | 0));
   }
@@ -893,7 +945,7 @@ export function buildLevel(mode, levelIndexOrSpec) {
   const hasBlue =
     mode === 'custom'
       ? spec.objective !== 'clear_all'
-      : mode !== 'clear_all' && mode !== 'concert' && mode !== 'echo';
+      : mode !== 'clear_all' && mode !== 'concert' && mode !== 'echo' && mode !== 'zen';
 
   const cacheKey = `${mode}:${spec.id}:${spec.seed}`;
   let base = cacheGet(cacheKey);
