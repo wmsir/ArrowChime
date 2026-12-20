@@ -64,6 +64,7 @@ Page({
     hasCampaign: true,
     nextBtnText: '🔒 下一关',
     appVersion: APP_VERSION,
+    adEnabled: false,
     adBannerUnitId: '',
     adBannerVisible: false,
     adVictoryCustomUnitId: '',
@@ -114,11 +115,18 @@ Page({
     const bannerUnitId = this.adManager.getBannerUnitId();
     const customUnitId = this.adManager.getVictoryCustomUnitId();
     this.setData({
+      adEnabled: this.adManager.isAdEnabled(),
       adBannerUnitId: bannerUnitId,
       adBannerVisible: Boolean(bannerUnitId),
       adVictoryCustomUnitId: customUnitId,
     });
     this._pendingAdReward = null;
+    this._onAudioInterruptionEnd = () => {
+      this.audio?.resume();
+    };
+    if (typeof wx !== 'undefined' && typeof wx.onAudioInterruptionEnd === 'function') {
+      wx.onAudioInterruptionEnd(this._onAudioInterruptionEnd);
+    }
     this.touchState = {
       dragging: false,
       strumming: false,
@@ -132,6 +140,10 @@ Page({
     };
     this.canvasRect = { left: 0, top: 0, width: 340, height: 420 };
     this._running = false;
+    this._hidden = false;
+    this._rafId = 0;
+    this._needsRender = false;
+    this._tickBound = null;
     this._lastTs = Date.now();
     this._lastRushText = '';
     this._toastTimer = null;
@@ -166,9 +178,13 @@ Page({
             victoryData: data,
             victoryTimeText: `${data.elapsedSec.toFixed(1)}秒`,
           });
+          this.wakeLoop(true);
           // 插屏广告已移至 onVictoryNext，绝不遮挡通关结算与音乐盒回放！
         },
-        onGameOver: (data) => this.setData({ gameOverData: data }),
+        onGameOver: (data) => {
+          this.setData({ gameOverData: data });
+          this.wakeLoop(true);
+        },
       },
     });
     this.audio.setMuted(Boolean(this.engine.save.muted));
@@ -179,19 +195,74 @@ Page({
   },
 
   onHide() {
+    this._hidden = true;
+    this._cancelLoop();
     this.engine?.setPaused(true);
     this.audio?.stopRecital();
   },
 
   onShow() {
-    if (this.engine && !this.data.showMusicModal && !this.data.showLevelsModal && !this.data.victoryData && !this.data.gameOverData) {
+    this._hidden = false;
+    this.audio?.resume();
+    if (this.engine && !this._isAnyModalOpen()) {
       this.engine.setPaused(false);
     }
+    this.wakeLoop(true);
   },
 
   onUnload() {
     this._running = false;
-    this.audio?.stopRecital();
+    this._cancelLoop();
+    if (this._toastTimer) {
+      clearTimeout(this._toastTimer);
+      this._toastTimer = null;
+    }
+    if (this._onAudioInterruptionEnd && typeof wx !== 'undefined' && typeof wx.offAudioInterruptionEnd === 'function') {
+      wx.offAudioInterruptionEnd(this._onAudioInterruptionEnd);
+      this._onAudioInterruptionEnd = null;
+    }
+    this.audio?.destroy();
+  },
+
+  _isAnyModalOpen() {
+    return Boolean(
+      this.data.showMusicModal ||
+      this.data.showLevelsModal ||
+      this.data.victoryData ||
+      this.data.gameOverData ||
+      this.data.adPrompt
+    );
+  },
+
+  _cancelLoop() {
+    if (!this._rafId) return;
+    const id = this._rafId;
+    this._rafId = 0;
+    try {
+      if (this.canvasNode && typeof this.canvasNode.cancelAnimationFrame === 'function') {
+        this.canvasNode.cancelAnimationFrame(id);
+      } else if (typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(id);
+      }
+    } catch {}
+  },
+
+  shouldRunLoop() {
+    if (!this._running || this._hidden || !this.canvasNode) return false;
+    if (this._needsRender) return true;
+    const fx = this.engine?.state?.effects;
+    if (Array.isArray(fx) && fx.length > 0) return true;
+    if (this._isAnyModalOpen()) return false;
+    if (this.engine?.paused) return false;
+    return true;
+  },
+
+  wakeLoop(markDirty = false) {
+    if (markDirty) this._needsRender = true;
+    if (!this._running || this._hidden || this._rafId || !this.canvasNode || !this._tickBound) return;
+    if (!this.shouldRunLoop()) return;
+    this._lastTs = Date.now();
+    this._rafId = this.canvasNode.requestAnimationFrame(this._tickBound);
   },
 
   _initCanvas() {
@@ -222,11 +293,13 @@ Page({
 
         this._running = true;
         this._lastTs = Date.now();
-        const tick = () => {
-          if (!this._running) return;
+        this._tickBound = () => {
+          this._rafId = 0;
+          if (!this._running || this._hidden) return;
           const now = Date.now();
           const dt = Math.min(0.05, Math.max(0.001, (now - this._lastTs) / 1000));
           this._lastTs = now;
+          this._needsRender = false;
           this.engine.step(dt, now / 1000);
           // 节流刷新限时文本（仅在 0.1s 变化时 setData，彻底杜绝 60fps 桥接卡顿！）
           if (this.engine.mode === 'rush' && this.engine.state.status === 'playing') {
@@ -236,9 +309,11 @@ Page({
               this.setData({ rushTimeText: nextTxt });
             }
           }
-          canvas.requestAnimationFrame(tick);
+          if (this.shouldRunLoop()) {
+            this._rafId = canvas.requestAnimationFrame(this._tickBound);
+          }
         };
-        canvas.requestAnimationFrame(tick);
+        this.wakeLoop(true);
       });
   },
 
@@ -300,6 +375,7 @@ Page({
       hasCampaign,
       nextBtnText,
     });
+    this.wakeLoop(true);
   },
 
   _showToast(text, duration = 2000) {
@@ -310,6 +386,8 @@ Page({
 
   // === 微信触摸：点击 + 拨弦扫箭 + 缩放拖拽 + 双指缩放 ===
   onTouchStart(e) {
+    this.audio?.resume();
+    this.wakeLoop(true);
     const touches = e.touches || [];
     if (touches.length === 2) {
       const dx = touches[1].clientX - touches[0].clientX;
@@ -526,6 +604,7 @@ Page({
     this._pendingAdReward = null;
     this.setData({ adPrompt: null });
     this.engine.setPaused(false);
+    this.wakeLoop(true);
   },
   onConfirmAdPrompt() {
     const scene = this._pendingAdReward;
@@ -533,6 +612,7 @@ Page({
     this.setData({ adPrompt: null });
     this.adManager.showRewardedVideo().then((res) => {
       this.engine.setPaused(false);
+      this.wakeLoop(true);
       if (!res.rewarded) {
         this._showToast('完整观看后即可领取礼遇奖励哦');
         return;
@@ -555,7 +635,10 @@ Page({
   onBannerError() {
     this.setData({ adBannerVisible: false });
   },
-  onOpenMusic() { this.setData({ showMusicModal: true }); },
+  onOpenMusic() {
+    this.engine.setPaused(true);
+    this.setData({ showMusicModal: true });
+  },
   onSelectSong(e) {
     const id = e.currentTarget.dataset.song;
     this.engine.selectSong(id);
@@ -570,6 +653,10 @@ Page({
   onCloseModals() {
     this.audio.stopRecital();
     this.setData({ showMusicModal: false, showLevelsModal: false, victoryData: null, gameOverData: null });
+    if (!this._hidden) {
+      this.engine?.setPaused(false);
+      this.wakeLoop(true);
+    }
   },
   noop() {},
 
@@ -604,7 +691,9 @@ Page({
       return;
     }
     this.setData({ showLevelsModal: false });
+    this.engine.setPaused(false);
     this.engine.startLevel(mode, targetIdx);
+    this.wakeLoop(true);
   },
   onPickLevel(e) {
     const idx = Number(e.currentTarget.dataset.idx);
@@ -614,10 +703,13 @@ Page({
       return;
     }
     this.setData({ showLevelsModal: false });
+    this.engine.setPaused(false);
     this.engine.startLevel(mode, idx);
+    this.wakeLoop(true);
   },
 
   _renderLevelsSheet(mode, activeChapter) {
+    this.engine.setPaused(true);
     const isConcert = mode === 'concert';
     const isTwist = mode === 'twist';
     const maxUnlockedIdx = this.engine.getMaxUnlockedIdx(mode);

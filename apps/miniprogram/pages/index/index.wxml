@@ -132,7 +132,7 @@
       </view>
       <view class="modal-actions">
         <view class="btn-primary" bindtap="onVictoryNext">{{victoryData.nextLabel}}</view>
-        <view wx:if="{{victoryData.canDoubleCoins}}" class="btn-secondary" bindtap="onDoubleCoins">📺 双倍领取音符币 (+{{victoryData.coinsEarned}}🎵)</view>
+        <view wx:if="{{victoryData.canDoubleCoins && adEnabled}}" class="btn-secondary" bindtap="onDoubleCoins">📺 双倍领取音符币 (+{{victoryData.coinsEarned}}🎵)</view>
         <view class="btn-recital" bindtap="onPlayRecital">🎧 回放本局演奏</view>
         <view wx:if="{{!victoryData.isAllCleared && !victoryData.isBonusClearSummary && victoryData.remaining > 0}}" class="btn-secondary" bindtap="onKeepClearing">继续自由拨弦清空剩余 {{victoryData.remaining}} 箭 🎵</view>
         <button class="btn-secondary share-full" open-type="share">分享本关给微信好友同题挑战</button>

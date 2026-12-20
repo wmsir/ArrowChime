@@ -48,6 +48,7 @@ export class MiniProgramAudioEngine {
     this.volume = 0.9;
     this.useWebAudio = typeof wx !== 'undefined' && typeof wx.createWebAudioContext === 'function';
     this.wavCache = new Map();
+    this._maxWavCache = 32;
     this.innerPool = [];
     this.poolCursor = 0;
     this._recitalTimers = [];
@@ -78,13 +79,64 @@ export class MiniProgramAudioEngine {
     return this.ctx;
   }
 
+  resume() {
+    if (this.muted || !this.ctx) return;
+    try {
+      if ((this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') && typeof this.ctx.resume === 'function') {
+        this.ctx.resume();
+      }
+    } catch {}
+  }
+
+  destroy() {
+    this.stopRecital();
+    while (this.innerPool.length > 0) {
+      const player = this.innerPool.pop();
+      try {
+        player.stop?.();
+        player.destroy?.();
+      } catch {}
+    }
+    try {
+      const fs = typeof wx !== 'undefined' && wx.getFileSystemManager ? wx.getFileSystemManager() : null;
+      if (fs && typeof fs.unlinkSync === 'function') {
+        for (const filePath of this.wavCache.values()) {
+          try {
+            fs.unlinkSync(filePath);
+          } catch {}
+        }
+      }
+    } catch {}
+    this.wavCache.clear();
+    if (this.ctx) {
+      try {
+        this.ctx.close?.();
+      } catch {}
+      this.ctx = null;
+    }
+  }
+
   _playFallbackTone(freqHz, durationSec = 0.22) {
     if (this.muted || typeof wx === 'undefined' || !wx.getFileSystemManager) return;
     try {
       const key = `${Math.round(freqHz)}_${Math.round(durationSec * 100)}`;
       let filePath = this.wavCache.get(key);
-      if (!filePath) {
+      if (filePath) {
+        // LRU 命中刷新顺序
+        this.wavCache.delete(key);
+        this.wavCache.set(key, filePath);
+      } else {
         const fs = wx.getFileSystemManager();
+        while (this.wavCache.size >= this._maxWavCache) {
+          const oldestKey = this.wavCache.keys().next().value;
+          const oldestPath = this.wavCache.get(oldestKey);
+          this.wavCache.delete(oldestKey);
+          if (oldestPath && typeof fs.unlinkSync === 'function') {
+            try {
+              fs.unlinkSync(oldestPath);
+            } catch {}
+          }
+        }
         filePath = `${wx.env.USER_DATA_PATH}/ac_${key}.wav`;
         const b64 = encodeSineWavBase64(freqHz, durationSec);
         fs.writeFileSync(filePath, b64, 'base64');

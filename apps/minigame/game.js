@@ -295,7 +295,13 @@ export class ArrowChimeMiniGame {
     this._lastHandledLaunchKey = '';
     this._prewarmedKey = '';
     this._prewarmTimer = null;
-    this._dirty = true;
+    this._dirtyFlag = true;
+    this._inTick = false;
+    this._hidden = false;
+    this._toastExpireTimer = null;
+    this._tickBound = null;
+    this._rafUsesTimeout = false;
+    this._raf = null;
     this._lastRankDrawTs = 0;
     this._lastCalClockTs = 0;
     this._stopped = false;
@@ -360,8 +366,7 @@ export class ArrowChimeMiniGame {
           this._dirty = true;
         },
         onToast: (text, ms = 2200) => {
-          this.toast = { text, until: Date.now() + ms };
-          this._dirty = true;
+          this._showToast(text, ms);
         },
         onHeartBreak: (remainingLives) => {
           this._heartBreakAnim = {
@@ -437,6 +442,7 @@ export class ArrowChimeMiniGame {
 
     if (typeof api.onShow === 'function') {
       api.onShow((opt) => {
+        this._hidden = false;
         this.audio.resume();
         if (opt && opt.shareTicket) {
           this._activeShareTicket = String(opt.shareTicket);
@@ -453,11 +459,13 @@ export class ArrowChimeMiniGame {
         } else if (!this.modal && this.screen === 'play') {
           this.engine.setPaused(false);
         }
-        this._dirty = true;
+        this.wakeLoop(true);
       });
     }
     if (typeof api.onHide === 'function') {
       api.onHide(() => {
+        this._hidden = true;
+        this._cancelLoop();
         this.engine.setPaused(true);
         this.audio.stopRecital();
         this.audio.stopAmbient();
@@ -569,80 +577,136 @@ export class ArrowChimeMiniGame {
     }, 180);
   }
 
+  get _dirty() {
+    return this._dirtyFlag;
+  }
+
+  set _dirty(val) {
+    const next = Boolean(val);
+    this._dirtyFlag = next;
+    if (next && !this._inTick && !this._stopped && !this._hidden && this._tickBound) {
+      this.wakeLoop();
+    }
+  }
+
+  _cancelLoop() {
+    if (!this._rafId) return;
+    const id = this._rafId;
+    this._rafId = 0;
+    if (this._rafUsesTimeout) {
+      clearTimeout(id);
+    } else if (typeof cancelAnimationFrame === 'function') {
+      try {
+        cancelAnimationFrame(id);
+      } catch {}
+    }
+  }
+
+  shouldRunLoop() {
+    if (this._stopped || this._hidden) return false;
+    if (this._dirtyFlag) return true;
+    if (this._heartBreakAnim || this._shieldBreakAnim || this._preChargeAnim) return true;
+    if (this.screen === 'play' && !this.modal && !this.engine.paused) return true;
+    if (this.screen === 'play' && this.modal && this.modal.type === 'victory') {
+      const hasFx = Boolean(this.engine.state?.effects && this.engine.state.effects.length > 0);
+      if (hasFx || this._victoryAnimAge < 0.65) return true;
+    }
+    if (this.modal && this.modal.type === 'rank') return true;
+    if (this.modal && this.modal.type === 'stats' && this._statsTab === 'calendar') return true;
+    return false;
+  }
+
+  wakeLoop(markDirty = false) {
+    if (markDirty) this._dirtyFlag = true;
+    if (this._stopped || this._hidden || this._rafId || !this._tickBound) return;
+    if (!this.shouldRunLoop()) return;
+    this._lastTs = Date.now();
+    this._rafId = this._raf(this._tickBound);
+  }
+
   _startLoop() {
-    const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
-    const tick = () => {
-      if (this._stopped) return;
-      const now = Date.now();
-      const dt = Math.min(0.05, Math.max(0.001, (now - this._lastTs) / 1000));
-      this._lastTs = now;
+    this._rafUsesTimeout = typeof requestAnimationFrame !== 'function';
+    this._raf = this._rafUsesTimeout ? (fn) => setTimeout(fn, 16) : requestAnimationFrame;
+    this._tickBound = () => {
+      this._rafId = 0;
+      if (this._stopped || this._hidden) return;
+      this._inTick = true;
+      try {
+        const now = Date.now();
+        const dt = Math.min(0.05, Math.max(0.001, (now - this._lastTs) / 1000));
+        this._lastTs = now;
 
-      const playingActive = this.screen === 'play' && !this.modal;
-      const victoryEffects =
-        this.screen === 'play' &&
-        this.modal &&
-        this.modal.type === 'victory' &&
-        this.engine.state.effects &&
-        this.engine.state.effects.length > 0;
+        const playingActive = this.screen === 'play' && !this.modal && !this.engine.paused;
+        const victoryEffects =
+          this.screen === 'play' &&
+          this.modal &&
+          this.modal.type === 'victory' &&
+          this.engine.state.effects &&
+          this.engine.state.effects.length > 0;
 
-      if (playingActive || victoryEffects) {
-        this.engine.step(dt, now / 1000);
-        // 🔋 棋盘处于空闲降帧时不重绘整屏（HUD 变化由 onHud 单独置脏），小游戏端同样省电
-        if (this.engine.lastFrameRendered !== false) this._dirty = true;
-      }
-
-      // 有限帧微动效：播完自动停帧省电
-      if (this._heartBreakAnim) {
-        this._heartBreakAnim.age += dt;
-        if (this._heartBreakAnim.age >= this._heartBreakAnim.dur) {
-          this._heartBreakAnim = null;
+        if (playingActive || victoryEffects) {
+          this.engine.step(dt, now / 1000);
+          // 🔋 棋盘处于空闲降帧时不重绘整屏（HUD 变化由 onHud 单独置脏），小游戏端同样省电
+          if (this.engine.lastFrameRendered !== false) this._dirty = true;
         }
-        this._dirty = true;
-      }
-      if (this._shieldBreakAnim) {
-        this._shieldBreakAnim.age += dt;
-        if (this._shieldBreakAnim.age >= this._shieldBreakAnim.dur) {
-          this._shieldBreakAnim = null;
+
+        // 有限帧微动效：播完自动停帧省电
+        if (this._heartBreakAnim) {
+          this._heartBreakAnim.age += dt;
+          if (this._heartBreakAnim.age >= this._heartBreakAnim.dur) {
+            this._heartBreakAnim = null;
+          }
+          this._dirtyFlag = true;
         }
-        this._dirty = true;
-      }
-      if (this._preChargeAnim) {
-        this._preChargeAnim.age += dt;
-        if (this._preChargeAnim.age >= this._preChargeAnim.dur) {
-          this._preChargeAnim = null;
+        if (this._shieldBreakAnim) {
+          this._shieldBreakAnim.age += dt;
+          if (this._shieldBreakAnim.age >= this._shieldBreakAnim.dur) {
+            this._shieldBreakAnim = null;
+          }
+          this._dirtyFlag = true;
         }
-        this._dirty = true;
-      }
-      if (this.modal && this.modal.type === 'victory' && this._victoryAnimAge < 0.65) {
-        this._victoryAnimAge = Math.min(0.65, this._victoryAnimAge + dt);
-        this._dirty = true;
-      }
+        if (this._preChargeAnim) {
+          this._preChargeAnim.age += dt;
+          if (this._preChargeAnim.age >= this._preChargeAnim.dur) {
+            this._preChargeAnim = null;
+          }
+          this._dirtyFlag = true;
+        }
+        if (this.modal && this.modal.type === 'victory' && this._victoryAnimAge < 0.65) {
+          this._victoryAnimAge = Math.min(0.65, this._victoryAnimAge + dt);
+          this._dirtyFlag = true;
+        }
 
-      if (this.toast && now >= this.toast.until) {
-        this.toast = null;
-        this._dirty = true;
-      }
+        if (this.toast && now >= this.toast.until) {
+          this.toast = null;
+          this._dirtyFlag = true;
+        }
 
-      // 好友榜弹窗打开时 ~12fps 同步子域；月度手账打开时 1fps 更新 UTC+8 倒计时；静态首页零空转
-      const rankNeedSync = this.modal && this.modal.type === 'rank' && now - this._lastRankDrawTs >= 85;
-      if (rankNeedSync) {
-        this._lastRankDrawTs = now;
-        this._dirty = true;
-      }
-      const calNeedTick =
-        this.modal && this.modal.type === 'stats' && this._statsTab === 'calendar' && now - this._lastCalClockTs >= 1000;
-      if (calNeedTick) {
-        this._lastCalClockTs = now;
-        this._dirty = true;
-      }
+        // 好友榜弹窗打开时 ~12fps 同步子域；月度手账打开时 1fps 更新 UTC+8 倒计时；静态首页与结算页零空转
+        const rankNeedSync = this.modal && this.modal.type === 'rank' && now - this._lastRankDrawTs >= 85;
+        if (rankNeedSync) {
+          this._lastRankDrawTs = now;
+          this._dirtyFlag = true;
+        }
+        const calNeedTick =
+          this.modal && this.modal.type === 'stats' && this._statsTab === 'calendar' && now - this._lastCalClockTs >= 1000;
+        if (calNeedTick) {
+          this._lastCalClockTs = now;
+          this._dirtyFlag = true;
+        }
 
-      if (this._dirty) {
-        this._dirty = false;
-        this._render();
+        if (this._dirtyFlag) {
+          this._dirtyFlag = false;
+          this._render();
+        }
+      } finally {
+        this._inTick = false;
       }
-      this._rafId = raf(tick);
+      if (this.shouldRunLoop()) {
+        this._rafId = this._raf(this._tickBound);
+      }
     };
-    this._rafId = raf(tick);
+    this.wakeLoop(true);
   }
 
   _clearVictorySongPreviewTimer() {
@@ -652,18 +716,22 @@ export class ArrowChimeMiniGame {
     }
   }
 
+  _clearToastExpireTimer() {
+    if (this._toastExpireTimer) {
+      clearTimeout(this._toastExpireTimer);
+      this._toastExpireTimer = null;
+    }
+  }
+
   stop() {
     this._stopped = true;
     this._clearVictorySongPreviewTimer();
+    this._clearToastExpireTimer();
     if (this._prewarmTimer) {
       clearTimeout(this._prewarmTimer);
       this._prewarmTimer = null;
     }
-    if (this._rafId && typeof cancelAnimationFrame === 'function') {
-      try {
-        cancelAnimationFrame(this._rafId);
-      } catch {}
-    }
+    this._cancelLoop();
     this.audio?.stopRecital();
     this.audio?.stopAmbient();
     this.engine?._clearTimers();
@@ -675,7 +743,16 @@ export class ArrowChimeMiniGame {
   }
 
   _showToast(text, ms = 2200) {
+    this._clearToastExpireTimer();
     this.toast = { text, until: Date.now() + ms };
+    this._toastExpireTimer = setTimeout(() => {
+      this._toastExpireTimer = null;
+      if (this._stopped) return;
+      if (this.toast && Date.now() >= this.toast.until) {
+        this.toast = null;
+        this._dirty = true;
+      }
+    }, Math.max(50, ms) + 30);
     this._dirty = true;
   }
 

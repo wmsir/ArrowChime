@@ -750,6 +750,22 @@
     </div>
   </div>
 
+  <!-- 应用内通用确认 / 输入对话框（替代阻塞式 window.confirm / window.prompt） -->
+  <div class="modal-backdrop hidden" id="appDialogModal" role="dialog" aria-modal="true">
+    <div class="modal-box app-dialog-box">
+      <div class="modal-head">
+        <h2 class="modal-title" id="appDialogTitle">提示</h2>
+        <button class="close-btn" id="btnAppDialogClose" type="button" aria-label="关闭">✕</button>
+      </div>
+      <p class="app-dialog-message" id="appDialogMessage"></p>
+      <textarea class="app-dialog-textarea hidden" id="appDialogInput" rows="4" spellcheck="false"></textarea>
+      <div class="app-dialog-actions">
+        <button class="btn-ghost" id="btnAppDialogCancel" type="button">取消</button>
+        <button class="btn-primary" id="btnAppDialogConfirm" type="button">确定</button>
+      </div>
+    </div>
+  </div>
+
   <script type="module" src="./src/main.js"></script>
 </body>
 </html>

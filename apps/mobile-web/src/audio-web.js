@@ -61,7 +61,8 @@ export class WebAudioMusicEngine {
       return;
     }
     const ctx = this.ctx;
-    if (!ctx || ctx.state === 'closed') return;
+    // 严格守卫：仅当 AudioContext 已处于 running 态时才创建铺底振荡器，避免 suspended 态持续泄漏节点
+    if (!ctx || ctx.state !== 'running') return;
     const rootMidi = (song && Array.isArray(song.chords) && song.chords[0] && song.chords[0][0]) || 48;
     const isZen = Boolean(opts && opts.isZen);
     const key = `${rootMidi}:${isZen ? 'z' : 'n'}`;
@@ -112,7 +113,7 @@ export class WebAudioMusicEngine {
       osc2.start(now);
       lfo.start(now);
 
-      this._ambientNodes = { osc1, osc2, lfo, padGain };
+      this._ambientNodes = { osc1, osc2, lfo, lfoGain, lp, g2, padGain };
       this._ambientKey = key;
     } catch {
       this._ambientNodes = null;
@@ -125,19 +126,43 @@ export class WebAudioMusicEngine {
     this._ambientNodes = null;
     this._ambientKey = '';
     if (!nodes) return;
+
+    let cleaned = false;
+    const disconnectAll = () => {
+      if (cleaned) return;
+      cleaned = true;
+      for (const n of [nodes.osc1, nodes.osc2, nodes.lfo, nodes.lfoGain, nodes.lp, nodes.g2, nodes.padGain]) {
+        if (n && typeof n.disconnect === 'function') {
+          try {
+            n.disconnect();
+          } catch {}
+        }
+      }
+    };
+
     try {
       const ctx = this.ctx;
       const now = ctx ? ctx.currentTime : 0;
-      if (nodes.padGain && ctx) {
+      if (nodes.padGain && ctx && ctx.state === 'running') {
         nodes.padGain.gain.cancelScheduledValues(now);
         nodes.padGain.gain.setValueAtTime(Math.max(0.0001, nodes.padGain.gain.value || 0.02), now);
         nodes.padGain.gain.linearRampToValueAtTime(0.0001, now + 0.18);
       }
-      const stopAt = now + 0.22;
-      if (nodes.osc1) nodes.osc1.stop(stopAt);
+      const stopAt = ctx && ctx.state === 'running' ? now + 0.22 : now;
+      if (nodes.osc1) {
+        nodes.osc1.onended = disconnectAll;
+        nodes.osc1.stop(stopAt);
+      }
       if (nodes.osc2) nodes.osc2.stop(stopAt);
       if (nodes.lfo) nodes.lfo.stop(stopAt);
-    } catch {}
+      if (!ctx || ctx.state !== 'running') {
+        disconnectAll();
+      } else {
+        setTimeout(disconnectAll, 280);
+      }
+    } catch {
+      disconnectAll();
+    }
   }
 
   ensureContext() {

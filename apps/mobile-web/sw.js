@@ -41,24 +41,49 @@ self.addEventListener('activate', (e) => {
 });
 
 /**
- * Network-First with Cache Fallback + ignoreSearch:
- * 在线优先拉取最新版本；离线时即使带 ?mode=...&level=... 深链参数也能精准命中缓存正常直玩！
- * 同源静态资源一律向服务器重新验证（no-cache → 304 极轻量），避免浏览器 HTTP 缓存
- * 在发版后 10 分钟内混用新旧 ES 模块（例如新 main.js + 旧 engine.js）导致白屏。
+ * 版本化静态资源 Cache-First + 导航 HTML Network-First：
+ *  - 同源预缓存的静态脚本/样式/图标直接命中版本缓存秒开（零冷启动 RTT 阻塞），
+ *    未命中预缓存的非导航同源资源使用 no-cache 向服务器重新验证并写入当前版本缓存，
+ *    配合版本号隔离的 CACHE_NAME 与 activate 清理旧缓存，彻底避免新旧 ES 模块混用。
+ *  - 导航 HTML 请求保持 Network-First，在线优先拉取最新入口，离线时 ignoreSearch 回退缓存。
  */
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
   const sameOrigin = new URL(e.request.url).origin === self.location.origin;
-  const netReq = sameOrigin && e.request.mode !== 'navigate' ? fetch(e.request, { cache: 'no-cache' }) : fetch(e.request);
+
+  if (e.request.mode === 'navigate') {
+    e.respondWith(
+      fetch(e.request)
+        .then((resp) => {
+          if (resp && resp.status === 200 && resp.type === 'basic') {
+            const clone = resp.clone();
+            caches.open(CACHE_NAME).then((c) => c.put(e.request, clone));
+          }
+          return resp;
+        })
+        .catch(() => caches.match(e.request, { ignoreSearch: true }).then((r) => r || caches.match('./index.html')))
+    );
+    return;
+  }
+
+  if (sameOrigin && e.request.mode !== 'navigate') {
+    e.respondWith(
+      caches.open(CACHE_NAME).then((cache) =>
+        cache.match(e.request, { ignoreSearch: true }).then((cached) => {
+          if (cached) return cached;
+          return fetch(e.request, { cache: 'no-cache' }).then((resp) => {
+            if (resp && resp.status === 200 && resp.type === 'basic') {
+              cache.put(e.request, resp.clone());
+            }
+            return resp;
+          });
+        })
+      )
+    );
+    return;
+  }
+
   e.respondWith(
-    netReq
-      .then((resp) => {
-        if (resp && resp.status === 200 && resp.type === 'basic') {
-          const clone = resp.clone();
-          caches.open(CACHE_NAME).then((c) => c.put(e.request, clone));
-        }
-        return resp;
-      })
-      .catch(() => caches.match(e.request, { ignoreSearch: true }))
+    fetch(e.request).catch(() => caches.match(e.request, { ignoreSearch: true }))
   );
 });

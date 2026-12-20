@@ -62,6 +62,10 @@ export class MiniProgramAdManager {
     return Boolean(this.isEnabled() && this.config.rewardedUnitId && typeof wx.createRewardedVideoAd === 'function');
   }
 
+  isAdEnabled() {
+    return this.hasRewardedAd();
+  }
+
   getBannerUnitId() {
     return this.isEnabled() && this.config.showBannerInPlay && this.config.bannerUnitId
       ? this.config.bannerUnitId

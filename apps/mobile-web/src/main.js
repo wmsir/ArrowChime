@@ -211,6 +211,9 @@ class MobileApp {
     this._activeStatsTab = 'quests';
     this._inHome = true;
     this._nativeHydrated = false;
+    this._animTimers = new Set();
+    this._lastSessionId = -1;
+    this._appDialogResolver = null;
     this._mediaRecorder = null;
     this._recordChunks = [];
     this._recordedBlobUrl = null;
@@ -708,6 +711,13 @@ class MobileApp {
       btnStartCustom: $('btnStartCustom'),
 
       helpModal: $('helpModal'),
+      appDialogModal: $('appDialogModal'),
+      appDialogTitle: $('appDialogTitle'),
+      appDialogMessage: $('appDialogMessage'),
+      appDialogInput: $('appDialogInput'),
+      btnAppDialogClose: $('btnAppDialogClose'),
+      btnAppDialogCancel: $('btnAppDialogCancel'),
+      btnAppDialogConfirm: $('btnAppDialogConfirm'),
     };
   }
 
@@ -900,6 +910,7 @@ class MobileApp {
       this.dom.relayModal,
       this.dom.tomorrowPreviewModal,
       this.dom.privacyModal,
+      this.dom.appDialogModal,
     ];
   }
 
@@ -919,6 +930,10 @@ class MobileApp {
   handleBackAction() {
     const d = this.dom;
     if (this.isAnyModalOpen()) {
+      if (this._isOpen(d.appDialogModal)) {
+        this._resolveAppDialog(null);
+        return true;
+      }
       // 隐私协议：返回键交给系统（再按一次退出），不视为同意；试炼塔三选一必须明确选择
       if (this._isOpen(d.privacyModal)) return false;
       if (this._isOpen(d.towerBlessingModal)) return true;
@@ -1045,8 +1060,100 @@ class MobileApp {
     }
   }
 
+  _scheduleAnimTimer(fn, ms) {
+    const id = setTimeout(() => {
+      this._animTimers.delete(id);
+      fn();
+    }, ms);
+    this._animTimers.add(id);
+    return id;
+  }
+
+  _clearAnimTimers() {
+    for (const id of this._animTimers) {
+      clearTimeout(id);
+    }
+    this._animTimers.clear();
+    if (Array.isArray(this.dom.hearts)) {
+      this.dom.hearts.forEach((el) => el && el.classList.remove('breaking'));
+    }
+    if (this.dom.hudShieldBadge) {
+      this.dom.hudShieldBadge.classList.remove('breaking');
+    }
+  }
+
+  _resolveAppDialog(result) {
+    const resolver = this._appDialogResolver;
+    this._appDialogResolver = null;
+    if (this.dom.appDialogModal) {
+      this.dom.appDialogModal.classList.add('hidden');
+    }
+    this.syncPauseState();
+    if (resolver) resolver(result);
+  }
+
+  openConfirmDialog({ title = '确认操作', message = '', confirmText = '确定', cancelText = '取消', danger = false } = {}) {
+    if (this._appDialogResolver) {
+      this._resolveAppDialog(false);
+    }
+    this._appDialogMode = 'confirm';
+    this.dom.appDialogTitle.textContent = title;
+    this.dom.appDialogMessage.textContent = message;
+    this.dom.appDialogInput.classList.add('hidden');
+    this.dom.appDialogInput.value = '';
+    this.dom.appDialogInput.readOnly = false;
+    this.dom.btnAppDialogCancel.textContent = cancelText;
+    this.dom.btnAppDialogCancel.classList.remove('hidden');
+    this.dom.btnAppDialogConfirm.textContent = confirmText;
+    this.dom.btnAppDialogConfirm.classList.toggle('btn-danger', Boolean(danger));
+    this.dom.appDialogModal.classList.remove('hidden');
+    this.syncPauseState();
+    return new Promise((resolve) => {
+      this._appDialogResolver = (val) => resolve(Boolean(val));
+      this.dom.btnAppDialogConfirm.focus();
+    });
+  }
+
+  openPromptDialog({
+    title = '请输入',
+    message = '',
+    defaultValue = '',
+    placeholder = '',
+    readOnly = false,
+    confirmText = readOnly ? '关闭' : '确定',
+    cancelText = '取消',
+  } = {}) {
+    if (this._appDialogResolver) {
+      this._resolveAppDialog(null);
+    }
+    this._appDialogMode = readOnly ? 'copy' : 'prompt';
+    this.dom.appDialogTitle.textContent = title;
+    this.dom.appDialogMessage.textContent = message;
+    this.dom.appDialogInput.value = defaultValue;
+    this.dom.appDialogInput.placeholder = placeholder;
+    this.dom.appDialogInput.readOnly = Boolean(readOnly);
+    this.dom.appDialogInput.classList.remove('hidden');
+    this.dom.btnAppDialogCancel.textContent = cancelText;
+    this.dom.btnAppDialogCancel.classList.toggle('hidden', Boolean(readOnly));
+    this.dom.btnAppDialogConfirm.textContent = confirmText;
+    this.dom.btnAppDialogConfirm.classList.remove('btn-danger');
+    this.dom.appDialogModal.classList.remove('hidden');
+    this.syncPauseState();
+    return new Promise((resolve) => {
+      this._appDialogResolver = (val) => resolve(typeof val === 'string' ? val : null);
+      this.dom.appDialogInput.focus();
+      if (readOnly || defaultValue) {
+        this.dom.appDialogInput.select();
+      }
+    });
+  }
+
   hideAllModals() {
     this._clearNewSongPreviewTimer();
+    this._clearAnimTimers();
+    if (this._appDialogResolver) {
+      this._resolveAppDialog(null);
+    }
     this.audio.stopRecital();
     this.getAllModals().forEach((m) => m && m.classList.add('hidden'));
     this.syncPauseState();
@@ -1056,7 +1163,7 @@ class MobileApp {
     const el = this.dom.hearts[idx];
     if (!el) return;
     el.classList.add('breaking', 'lost');
-    setTimeout(() => el.classList.remove('breaking'), 380);
+    this._scheduleAnimTimer(() => el.classList.remove('breaking'), 380);
   }
 
   animateShieldBreak() {
@@ -1065,7 +1172,7 @@ class MobileApp {
     if (!el) return;
     el.classList.remove('hidden');
     el.classList.add('breaking');
-    setTimeout(() => {
+    this._scheduleAnimTimer(() => {
       el.classList.remove('breaking');
       const hasTowerShield = this.engine.mode === 'tower' && Boolean(this.engine.state?.towerShieldReady);
       const hasAssistShield = (this.engine.state?.failAssistShieldLeft || 0) > 0;
@@ -1076,6 +1183,10 @@ class MobileApp {
   }
 
   renderHud(snap) {
+    if (this._lastSessionId !== this.engine.sessionId) {
+      this._lastSessionId = this.engine.sessionId;
+      this._clearAnimTimers();
+    }
     document.body.setAttribute('data-theme', snap.themeId);
     this.dom.iconSoundOn.classList.toggle('hidden', snap.muted);
     this.dom.iconSoundOff.classList.toggle('hidden', !snap.muted);
@@ -1480,6 +1591,7 @@ class MobileApp {
 
   openVictoryModal(data) {
     this._clearNewSongPreviewTimer();
+    this._clearAnimTimers();
     this.stopCanvasRecording();
     this._lastVictoryData = data;
     this._lastVictoryRecital = data.recital || null;
@@ -1596,7 +1708,7 @@ class MobileApp {
     const stars = this.dom.victoryStars.querySelectorAll('.star');
     stars.forEach((el, i) => {
       el.classList.remove('lit');
-      if (i < data.stars) setTimeout(() => el.classList.add('lit'), 120 + i * 130);
+      if (i < data.stars) this._scheduleAnimTimer(() => el.classList.add('lit'), 120 + i * 130);
     });
 
     const hasRecital = Boolean(data.recital && data.recital.notes && data.recital.notes.length >= 2);
@@ -2657,10 +2769,23 @@ class MobileApp {
     window.addEventListener('resize', () => {
       if (!this._inHome) this.attachAndResizeCanvas();
     });
-    window.addEventListener('touchstart', () => {
+    const onFirstTouch = () => {
       this.audio.unlockIOS();
       this.audio.resumeIfNeeded();
-    }, { passive: true });
+      if (this.audio.ctx && this.audio.ctx.state === 'running') {
+        window.removeEventListener('touchstart', onFirstTouch);
+      } else if (this.audio.ctx && typeof this.audio.ctx.resume === 'function') {
+        this.audio.ctx
+          .resume()
+          .then(() => {
+            if (this.audio.ctx && this.audio.ctx.state === 'running') {
+              window.removeEventListener('touchstart', onFirstTouch);
+            }
+          })
+          .catch(() => {});
+      }
+    };
+    window.addEventListener('touchstart', onFirstTouch, { passive: true });
     window.addEventListener('pageshow', () => {
       this.audio.resumeIfNeeded();
       this.syncPauseState();
@@ -2772,7 +2897,30 @@ class MobileApp {
     this.dom.btnLevels.addEventListener('click', () => this.openLevelsModal());
     this.dom.btnStats.addEventListener('click', () => this.openStatsModal('quests'));
     this.dom.btnTheme.addEventListener('click', () => this.openSettingsModal());
-    this.dom.btnMute.addEventListener('click', () => this.engine.toggleMute());
+    this.dom.btnMute.addEventListener('click', () => {
+      const willUnmute = Boolean(this.engine.save.muted);
+      if (willUnmute) {
+        this.audio.unlockIOS();
+        this.audio.resumeIfNeeded();
+      }
+      const muted = this.engine.toggleMute();
+      if (!muted) {
+        this.audio.unlockIOS();
+        this.audio.resumeIfNeeded();
+        if (this.audio.ctx && this.audio.ctx.state !== 'running' && typeof this.audio.ctx.resume === 'function') {
+          this.audio.ctx
+            .resume()
+            .then(() => {
+              if (!this.engine.save.muted && !this._inHome && !this.isAnyModalOpen()) {
+                this.engine._syncAmbientAudio();
+              }
+            })
+            .catch(() => {});
+        } else if (!this._inHome && !this.isAnyModalOpen()) {
+          this.engine._syncAmbientAudio();
+        }
+      }
+    });
     this.dom.btnHelp.addEventListener('click', () => {
       this.dom.helpModal.classList.remove('hidden');
       this.syncPauseState();
@@ -2851,19 +2999,30 @@ class MobileApp {
       this.engine.setUnlockAllModes(this.dom.settingUnlockAll.checked);
       this.renderHomeScreen();
     });
-    this.dom.btnExportSave.addEventListener('click', () => {
+    this.dom.btnExportSave.addEventListener('click', async () => {
       const code = this.engine.exportSaveJson();
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard
-          .writeText(code)
-          .then(() => this.showToast('💾 存档码已复制到剪贴板，可粘贴保存备份！'))
-          .catch(() => window.prompt('请复制下方存档码妥善保存：', code));
-      } else {
-        window.prompt('请复制下方存档码妥善保存：', code);
+        try {
+          await navigator.clipboard.writeText(code);
+          this.showToast('💾 存档码已复制到剪贴板，可粘贴保存备份！');
+          return;
+        } catch {}
       }
+      await this.openPromptDialog({
+        title: '导出存档码',
+        message: '请长按或全选复制下方存档码妥善保存：',
+        defaultValue: code,
+        readOnly: true,
+        confirmText: '完成',
+      });
     });
-    this.dom.btnImportSave.addEventListener('click', () => {
-      const pasted = window.prompt('请粘贴之前导出的箭弦清音存档 JSON：');
+    this.dom.btnImportSave.addEventListener('click', async () => {
+      const pasted = await this.openPromptDialog({
+        title: '导入存档',
+        message: '请粘贴之前导出的箭弦清音存档 JSON：',
+        placeholder: '粘贴存档 JSON 内容...',
+        confirmText: '恢复存档',
+      });
       if (!pasted) return;
       if (this.engine.importSaveJson(pasted)) {
         this.hideAllModals();
@@ -2872,8 +3031,14 @@ class MobileApp {
         this.showToast('⚠️ 存档格式无效，未改动当前进度');
       }
     });
-    this.dom.btnResetSave.addEventListener('click', () => {
-      if (!window.confirm('确定清空全部闯关进度、成就与音符币并从第 1 关重新开始吗？')) return;
+    this.dom.btnResetSave.addEventListener('click', async () => {
+      const ok = await this.openConfirmDialog({
+        title: '重置全部存档',
+        message: '确定清空全部闯关进度、成就与音符币并从第 1 关重新开始吗？',
+        confirmText: '确认重置',
+        danger: true,
+      });
+      if (!ok) return;
       this.hideAllModals();
       this.engine.resetSave();
       this.showHomeScreen();
@@ -3011,34 +3176,43 @@ class MobileApp {
     });
 
     // 工具栏
-    this.dom.btnHint.addEventListener('click', () => {
+    this.dom.btnHint.addEventListener('click', async () => {
       const res = this.engine.triggerHint();
       if (res && res.needRefill) {
-        if (window.confirm(`今日免费提示已用完，是否花费 ${HINT_PACK_COST} 🎵 音符币兑换 +3 次智能提示？`)) {
-          if (this.engine.buyHintsWithCoins(3)) {
-            this.engine.triggerHint();
-          }
+        const ok = await this.openConfirmDialog({
+          title: '兑换智能提示',
+          message: `今日免费提示已用完，是否花费 ${HINT_PACK_COST} 🎵 音符币兑换 +3 次智能提示？`,
+          confirmText: `花费 ${HINT_PACK_COST}🎵 兑换`,
+        });
+        if (ok && this.engine.buyHintsWithCoins(3)) {
+          this.engine.triggerHint();
         }
       }
     });
     this.dom.btnSightlines.addEventListener('click', () => this.engine.toggleSightlines());
-    this.dom.btnReverse.addEventListener('click', () => {
+    this.dom.btnReverse.addEventListener('click', async () => {
       if (this.engine.state.reverseCharges <= 0 && this.engine.state.toolMode !== 'reverse') {
-        if (window.confirm(`本关安全反转已用完，是否花费 ${REVERSE_PACK_COST} 🎵 音符币补充 +1 次安全反转？`)) {
-          if (this.engine.buyReverseWithCoins(1)) {
-            this.engine.toggleReverseMode();
-          }
+        const ok = await this.openConfirmDialog({
+          title: '补充安全反转',
+          message: `本关安全反转已用完，是否花费 ${REVERSE_PACK_COST} 🎵 音符币补充 +1 次安全反转？`,
+          confirmText: `花费 ${REVERSE_PACK_COST}🎵 补充`,
+        });
+        if (ok && this.engine.buyReverseWithCoins(1)) {
+          this.engine.toggleReverseMode();
         }
         return;
       }
       this.engine.toggleReverseMode();
     });
-    this.dom.btnUndo.addEventListener('click', () => {
+    this.dom.btnUndo.addEventListener('click', async () => {
       if (this.engine.state.undoCharges <= 0 && this.engine.state.undoStack.length > 0) {
-        if (window.confirm(`本关战术撤回已用完，是否花费 ${UNDO_PACK_COST} 🎵 音符币补充 +1 次撤回？`)) {
-          if (this.engine.buyUndoWithCoins(1)) {
-            this.engine.undo();
-          }
+        const ok = await this.openConfirmDialog({
+          title: '补充战术撤回',
+          message: `本关战术撤回已用完，是否花费 ${UNDO_PACK_COST} 🎵 音符币补充 +1 次撤回？`,
+          confirmText: `花费 ${UNDO_PACK_COST}🎵 补充`,
+        });
+        if (ok && this.engine.buyUndoWithCoins(1)) {
+          this.engine.undo();
         }
         return;
       }
@@ -3158,16 +3332,22 @@ class MobileApp {
     });
     this.dom.btnExportVideo.addEventListener('click', () => this.exportRecordedVideo());
 
-    this.dom.btnCopyDailyReport.addEventListener('click', () => {
+    this.dom.btnCopyDailyReport.addEventListener('click', async () => {
       const report = buildDailyEmojiReport(this._lastVictoryData || {});
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard
-          .writeText(report)
-          .then(() => this.showToast('📋 已复制每日无剧透战报，快去群里接龙！', 2400))
-          .catch(() => window.prompt('长按复制每日战报：', report));
-      } else {
-        window.prompt('长按复制每日战报：', report);
+        try {
+          await navigator.clipboard.writeText(report);
+          this.showToast('📋 已复制每日无剧透战报，快去群里接龙！', 2400);
+          return;
+        } catch {}
       }
+      await this.openPromptDialog({
+        title: '每日无剧透战报',
+        message: '长按或全选复制下方每日战报发到群里接龙：',
+        defaultValue: report,
+        readOnly: true,
+        confirmText: '完成',
+      });
     });
 
     this.dom.btnKeepClearing.addEventListener('click', () => {
@@ -3214,6 +3394,31 @@ class MobileApp {
 
     this.dom.btnGameOverHelp.addEventListener('click', () => {
       this.shareCurrentLevel(null, { isHelpRequest: true, gameOverData: this._lastGameOverData });
+    });
+
+    // 应用内通用确认 / 输入对话框按钮绑定
+    this.dom.btnAppDialogClose.addEventListener('click', () => this._resolveAppDialog(null));
+    this.dom.btnAppDialogCancel.addEventListener('click', () => this._resolveAppDialog(null));
+    this.dom.btnAppDialogConfirm.addEventListener('click', () => {
+      if (this._appDialogMode === 'prompt') {
+        this._resolveAppDialog(this.dom.appDialogInput.value);
+      } else {
+        this._resolveAppDialog(true);
+      }
+    });
+    this.dom.appDialogModal.addEventListener('click', (e) => {
+      if (e.target === this.dom.appDialogModal) {
+        this._resolveAppDialog(null);
+      }
+    });
+    this.dom.appDialogInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        this._resolveAppDialog(null);
+      } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        this.dom.btnAppDialogConfirm.click();
+      }
     });
 
     document.querySelectorAll('[data-close]').forEach((btn) => {
@@ -3405,6 +3610,16 @@ class MobileApp {
       const k = e.key.toLowerCase();
 
       if (this.isAnyModalOpen()) {
+        if (this._isOpen(this.dom.appDialogModal)) {
+          if (k === 'escape') {
+            e.preventDefault();
+            this._resolveAppDialog(null);
+          } else if (k === 'enter' && this._appDialogMode !== 'prompt') {
+            e.preventDefault();
+            this.dom.btnAppDialogConfirm.click();
+          }
+          return;
+        }
         if (k === 'escape' && this.dom.privacyModal.classList.contains('hidden') && this.dom.towerBlessingModal.classList.contains('hidden')) {
           if (this._isOpen(this.dom.mechanicIntroModal)) this.dom.btnMechIntroOk.click();
           else this.hideAllModals();

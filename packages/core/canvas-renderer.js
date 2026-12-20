@@ -401,6 +401,26 @@ export class BoardRenderer {
     this.arrowSkin = ARROW_SKINS.classic;
     this._backdropCache = { canvas: null, key: '' };
     this._sightlineCache = { key: '', items: [] };
+    this._scratchActiveArrows = [];
+    this._scratchDrawOrder = [];
+    this._scratchById = new Map();
+    this._scratchDrawnPairs = new Set();
+    this._scratchHintId = null;
+    this._scratchHoverId = null;
+    this._compareDrawOrder = (a, b) => {
+      const ra = this._arrowDrawRank(a);
+      const rb = this._arrowDrawRank(b);
+      return ra - rb;
+    };
+  }
+
+  _arrowDrawRank(x) {
+    if (x.state === 'exiting') return 5;
+    if (x.state === 'bouncing') return 4;
+    if (x.kind === 'blue') return 3;
+    if (x.id === this._scratchHintId || x.id === this._scratchHoverId) return 2;
+    if (x.kind !== 'normal') return 1;
+    return 0;
   }
 
   setColorblindMode(enabled) {
@@ -612,7 +632,13 @@ export class BoardRenderer {
       this._drawSilhouetteBackdrop(ctx, state.maskGrid, state.width, state.height, theme);
     }
 
-    const activeArrows = state.arrows.filter((a) => a.state !== 'gone');
+    const activeArrows = this._scratchActiveArrows;
+    activeArrows.length = 0;
+    const allArrows = state.arrows;
+    for (let i = 0; i < allArrows.length; i++) {
+      const a = allArrows[i];
+      if (a.state !== 'gone') activeArrows.push(a);
+    }
     const denseBoard = activeArrows.length > 35;
 
     // 1. 智能分色射线预览 & 提示引导线
@@ -620,7 +646,14 @@ export class BoardRenderer {
       this._drawAllSightlines(ctx, activeArrows, state.width, state.height, theme, state.boardRevision || 0);
     }
     if (state.hintArrowId != null) {
-      const hintArrow = activeArrows.find((a) => a.id === state.hintArrowId && a.state === 'idle');
+      let hintArrow = null;
+      for (let i = 0; i < activeArrows.length; i++) {
+        const a = activeArrows[i];
+        if (a.id === state.hintArrowId && a.state === 'idle') {
+          hintArrow = a;
+          break;
+        }
+      }
       if (hintArrow) {
         this._drawHintRay(ctx, hintArrow, state.width, state.height, nowSec, theme);
       }
@@ -634,21 +667,18 @@ export class BoardRenderer {
     // 2. 双子 / 钥匙连接线
     this._drawSpecialLinks(ctx, activeArrows, state.hoveredId, nowSec, theme);
 
-    // 3. 按层级绘制雕塑圆角箭头
-    const drawOrder = activeArrows.slice().sort((a, b) => {
-      const rank = (x) => {
-        if (x.state === 'exiting') return 5;
-        if (x.state === 'bouncing') return 4;
-        if (x.kind === 'blue') return 3;
-        if (x.id === state.hintArrowId || x.id === state.hoveredId) return 2;
-        if (x.kind !== 'normal') return 1;
-        return 0;
-      };
-      return rank(a) - rank(b);
-    });
+    // 3. 按层级绘制雕塑圆角箭头（复用暂存数组与比较器，杜绝每帧 GC 抖动）
+    const drawOrder = this._scratchDrawOrder;
+    drawOrder.length = activeArrows.length;
+    for (let i = 0; i < activeArrows.length; i++) {
+      drawOrder[i] = activeArrows[i];
+    }
+    this._scratchHintId = state.hintArrowId;
+    this._scratchHoverId = state.hoveredId;
+    drawOrder.sort(this._compareDrawOrder);
 
-    for (const arrow of drawOrder) {
-      this._drawArrow(ctx, arrow, state, nowSec, theme, denseBoard);
+    for (let i = 0; i < drawOrder.length; i++) {
+      this._drawArrow(ctx, drawOrder[i], state, nowSec, theme, denseBoard);
     }
 
     // 3.2 长按预览：挡路点红圈置于箭头之上，一眼看清「是谁挡住了我」
@@ -1195,14 +1225,31 @@ export class BoardRenderer {
   }
 
   _drawSpecialLinks(ctx, arrows, hoveredId, nowSec, theme) {
-    const byId = new Map(arrows.map((a) => [a.id, a]));
-    const drawnPairs = new Set();
+    let hasPaired = false;
+    for (let i = 0; i < arrows.length; i++) {
+      if (arrows[i].state === 'idle' && arrows[i].pairId != null) {
+        hasPaired = true;
+        break;
+      }
+    }
+    if (!hasPaired) return;
 
-    for (const a of arrows) {
+    const byId = this._scratchById;
+    byId.clear();
+    for (let i = 0; i < arrows.length; i++) {
+      byId.set(arrows[i].id, arrows[i]);
+    }
+    const drawnPairs = this._scratchDrawnPairs;
+    drawnPairs.clear();
+
+    for (let i = 0; i < arrows.length; i++) {
+      const a = arrows[i];
       if (a.state !== 'idle' || a.pairId == null) continue;
       const partner = byId.get(a.pairId);
       if (!partner || partner.state !== 'idle') continue;
-      const key = `${Math.min(a.id, partner.id)}-${Math.max(a.id, partner.id)}`;
+      const lo = a.id < partner.id ? a.id : partner.id;
+      const hi = a.id < partner.id ? partner.id : a.id;
+      const key = lo * 100000 + hi;
       if (drawnPairs.has(key)) continue;
       drawnPairs.add(key);
 
