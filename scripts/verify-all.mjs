@@ -384,7 +384,7 @@ console.log('[4/6] All 12 royalty-free songs, Tier 3 escalation, cadence & recit
   eng.save.unlockedLevelByMode.classic = 30;
   eng.startLevel('classic', 25);
   assert(eng.getSavedLevelIdx('classic') === 25, 'lastLevelByMode should persist level 26 (idx 25)');
-  assert(ACHIEVEMENTS.length === 26, `T15: Expected 26 achievement definitions, got ${ACHIEVEMENTS.length}`);
+  assert(ACHIEVEMENTS.length === 28, `T15: Expected 28 achievement definitions, got ${ACHIEVEMENTS.length}`);
 
   // Test pause freezes rush countdown & elapsed timer
   eng.startLevel('rush', 0);
@@ -658,9 +658,9 @@ console.log('[4/6] All 12 royalty-free songs, Tier 3 escalation, cadence & recit
     conEng._clearTimers();
   }
 
-  // [P1-11] Themes (8) & Arrow Skins (5) with L100 chapter milestone auto-unlock
+  // [P1-11] Themes (10 incl. celadon & crimson_gold) & Arrow Skins (5) with L100 chapter milestone auto-unlock
   {
-    assert(THEME_ORDER.length === 8, `P1-11: Expected 8 themes, got ${THEME_ORDER.length}`);
+    assert(THEME_ORDER.length === 10, `P1-11: Expected 10 themes, got ${THEME_ORDER.length}`);
     assert(ARROW_SKIN_CATALOG.length === 5, `P1-11: Expected 5 arrow skins, got ${ARROW_SKIN_CATALOG.length}`);
     const msEng = new ArrowChimeEngine({ storage: { load: () => null, save: () => {} } });
     assert(msEng.isThemeUnlocked('amber') === false && msEng.isSkinUnlocked('gold') === false, 'P1-11: L100 milestone theme/skin locked initially');
@@ -3227,6 +3227,114 @@ for (const [W, H, mb, sb] of [
     e29s8._clearTimers();
   }
   console.log('[T29] 4 Spatial Mechanics (Prism/Gate/Pierce/Mist) & 12 Monthly Season Mutators verified');
+
+  // === [T30] 阶段三：伴奏小音灵养成 + 清音雅阁互动摆件 + 2款赛季/雅阁专属画纸 + 真实演奏贺卡 ===
+  {
+    const {
+      COMPANION_CATALOG,
+      COMPANION_STAGES,
+      PAVILION_ITEMS,
+      getCompanionStage,
+      getPavilionSummary,
+    } = await import('../packages/core/companion.js');
+
+    // [T30a] 目录完整性
+    assert(COMPANION_CATALOG.length === 3 && COMPANION_STAGES.length === 5, 'T30a: Must define 3 spirit companions and 5 evolution stages');
+    assert(PAVILION_ITEMS.length === 8 && PAVILION_ITEMS.every((it) => it.freqHz > 200), 'T30a: Must define 8 chime pavilion ornaments');
+    assert(getCompanionStage(0).level === 1 && getCompanionStage(160).level === 3 && getCompanionStage(600).isMax, 'T30a: Companion stage curve check');
+
+    // [T30b] 音灵喂养、升阶被动（猫灵护心 + 锦鲤机会+1 + 鹤灵预充能）与成就
+    const e30 = new ArrowChimeEngine({
+      storage: { load: () => null, save: () => {} },
+      now: () => Date.UTC(2026, 11, 15, 4, 0, 0),
+    });
+    e30.save.coins = 500;
+    const f1 = e30.feedCompanion({ source: 'ad' }); // +50 XP
+    const f2 = e30.feedCompanion({ source: 'coins' }); // +25 XP -> 75 XP (Lv.2)
+    assert(f1.ok && f2.ok && e30.getCompanionState().active.stage.level === 2, 'T30b: Feeding companion via ad + coins must level celadon_cat to Lv.2');
+
+    // 猫灵 Lv2 主线护心被动
+    e30.startLevel('classic', 0, { skipAbandon: true });
+    e30.deductHeart();
+    assert(e30.state.lives === 3 && e30.save.companion.guardUsedDate === e30._getTodayKey(), 'T30b: Lv.2 celadon_cat must shield 1 campaign mistake per day');
+    // 升至 Lv.3 解锁 companion_lv3 成就
+    e30.addCompanionXp(100, true);
+    assert(e30.save.achievements.includes('companion_lv3'), 'T30b: Reaching Lv.3 must unlock companion_lv3 achievement');
+
+    // 锦鲤音灵解锁（赛季雅律18★自动免费解锁）+ Lv3 每日机会 +1
+    e30.save.season.peakStars = 20;
+    assert(e30.isCompanionUnlocked('koi_spirit') === true, 'T30b: Season Gold (18★+) must auto-unlock koi_spirit');
+    e30.selectCompanion('koi_spirit');
+    e30.addCompanionXp(170, true, 'koi_spirit');
+    assert(e30.getDailyTicketsState().freeBase === 6, 'T30b: Lv.3 koi_spirit must increase daily free ticket base to 6');
+
+    // 竹叶鹤灵（试炼塔 F10 免费解锁）+ Lv2 试炼塔开局 +15% 共鸣
+    e30.save.tower.bestFloor = 10;
+    assert(e30.isCompanionUnlocked('bamboo_crane') === true, 'T30b: Tower F10 must auto-unlock bamboo_crane');
+    e30.selectCompanion('bamboo_crane');
+    e30.addCompanionXp(70, true, 'bamboo_crane');
+    e30.startTowerRun({ resume: false, skipTicket: true, skipAbandon: true });
+    assert(e30.state.harmonyCharge >= 15, `T30b: Lv.2 bamboo_crane must start Tower with >=15% harmony (got ${e30.state.harmonyCharge})`);
+
+    // [T30c] 清音雅阁收录、免费里程碑、雅致称号、自动解锁青瓷/鎏金主题 & 成就
+    assert(e30.isPavilionItemFreeClaimable('celadon_seal') === true && e30.isPavilionItemFreeClaimable('tower_pagoda') === true, 'T30c: Milestones must mark celadon_seal & tower_pagoda free claimable');
+    assert(e30.unlockPavilionItem('celadon_seal').free === true, 'T30c: Free claim celadon_seal must succeed');
+    assert(e30.unlockPavilionItem('tower_pagoda').free === true, 'T30c: Free claim tower_pagoda must succeed');
+    assert(e30.unlockPavilionItem('porcelain_bell').ok === true, 'T30c: Buying porcelain_bell with coins must succeed');
+    assert(e30.unlockPavilionItem('guzheng_stand').ok === true, 'T30c: Buying guzheng_stand must unlock pavilion_4');
+    assert(e30.save.achievements.includes('pavilion_4'), 'T30c: Owning 4 pavilion items must unlock pavilion_4');
+    assert(getPavilionSummary(e30.save.pavilion.owned).grace >= 80, 'T30c: Pavilion grace must sum owned items (>=80)');
+    assert(e30.isThemeUnlocked('celadon') === true, 'T30c: Grace >= 80 / Season Gold must auto-unlock celadon theme');
+    e30.save.season.peakStars = 105;
+    assert(e30.isThemeUnlocked('crimson_gold') === true, 'T30c: Season King (100★+) must auto-unlock crimson_gold theme');
+
+    // [T30d] 真实演奏箭阵贺卡封装 + MiniGame 音灵雅阁与局内挂件渲染冒烟
+    const giftSpec = e30.buildRecitalGiftSpec({ moves: 6, maxCombo: 7, recital: { songId: 'jasmine', notes: [1, 2, 3] } });
+    assert(giftSpec.customSpec.giftSongId === 'jasmine' && giftSpec.notesCount === 3, 'T30d: buildRecitalGiftSpec must package real played song & notes');
+
+    const drawn30 = [];
+    const makeCtx30 = () => {
+      const grad = { addColorStop() {} };
+      return {
+        save() {}, restore() {}, translate() {}, rotate() {}, scale() {}, setTransform() {},
+        beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arc() {}, arcTo() {},
+        bezierCurveTo() {}, quadraticCurveTo() {}, fill() {}, stroke() {}, clip() {}, rect() {},
+        fillRect() {}, clearRect() {}, strokeRect() {}, drawImage() {}, setLineDash() {},
+        createLinearGradient() { return grad; },
+        createRadialGradient() { return grad; },
+        measureText(t) { return { width: String(t || '').length * 8 }; },
+        fillText(t) { drawn30.push(String(t)); },
+        strokeText() {},
+      };
+    };
+    const wx30 = {
+      getWindowInfo: () => ({ windowWidth: 390, windowHeight: 844, pixelRatio: 2, safeArea: { top: 44, bottom: 810 } }),
+      getMenuButtonBoundingClientRect: () => ({ top: 48, height: 32, bottom: 80, left: 290 }),
+      createCanvas: () => ({ width: 780, height: 1688, getContext: makeCtx30, toTempFilePathSync: () => '/tmp/t30.jpg' }),
+      getStorageSync: () => null,
+      setStorageSync: () => {},
+      getLaunchOptionsSync: () => ({}),
+      onShow: () => {}, onHide: () => {}, onTouchStart: () => {}, onTouchMove: () => {},
+      onTouchEnd: () => {}, onTouchCancel: () => {}, onWindowResize: () => {}, onAudioInterruptionEnd: () => {},
+      showShareMenu: () => {}, onShareAppMessage: () => {}, onShareTimeline: () => {}, vibrateShort: () => {},
+      getOpenDataContext: () => ({ canvas: { width: 600, height: 460 }, postMessage: () => {} }),
+    };
+    const prevRaf30 = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = () => 1;
+    const app30 = new ArrowChimeMiniGame(wx30);
+    app30._openAlbumModal('companion');
+    drawn30.length = 0;
+    app30._render();
+    assert(drawn30.some((t) => t.includes('青瓷猫灵')) && drawn30.some((t) => t.includes('清音雅阁')), 'T30d: MiniGame Album companion tab must render pet & pavilion tabs');
+    app30._companionSubTab = 'pavilion';
+    drawn30.length = 0;
+    app30._render();
+    assert(drawn30.some((t) => t.includes('青瓷风铃')) && drawn30.some((t) => t.includes('王者鎏金钟')), 'T30d: MiniGame Pavilion tab must render interactive chime ornaments');
+    app30.stop();
+    e30._clearTimers();
+    globalThis.requestAnimationFrame = prevRaf30;
+  }
+  console.log('[T30] Spirit Companions, Clear-Sound Pavilion, 2 Seasonal Themes & Recital Gift Card verified');
 }
 
 const sourceListingJson = JSON.parse(

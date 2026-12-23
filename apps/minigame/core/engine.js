@@ -96,6 +96,22 @@ import {
   VALID_SEASON_MILESTONE_IDS,
   VALID_TICKET_BUFF_IDS,
 } from './season.js';
+import {
+  COMPANION_CATALOG,
+  COMPANION_FEED_COIN_COST,
+  COMPANION_FEED_XP_AD,
+  COMPANION_FEED_XP_COINS,
+  COMPANION_STAGES,
+  getCompanionById,
+  getCompanionStage,
+  getPavilionItemById,
+  getPavilionSummary,
+  MAX_DAILY_COMPANION_FEEDS,
+  PAVILION_ITEMS,
+  PAVILION_TITLES,
+  VALID_COMPANION_IDS,
+  VALID_PAVILION_ITEM_IDS,
+} from './companion.js';
 
 export {
   MAX_DAILY_TOWER_COINS,
@@ -131,9 +147,21 @@ export {
   computeInheritedStars,
   computeSeasonSettlementCoins,
   settleSeasonMatch,
+  COMPANION_CATALOG,
+  COMPANION_FEED_COIN_COST,
+  COMPANION_FEED_XP_AD,
+  COMPANION_FEED_XP_COINS,
+  COMPANION_STAGES,
+  MAX_DAILY_COMPANION_FEEDS,
+  PAVILION_ITEMS,
+  PAVILION_TITLES,
+  getCompanionById,
+  getCompanionStage,
+  getPavilionItemById,
+  getPavilionSummary,
 };
 
-export const THEME_ORDER = ['classic', 'paper', 'jade', 'sakura', 'blueprint', 'amber', 'bamboo', 'starry'];
+export const THEME_ORDER = ['classic', 'paper', 'jade', 'sakura', 'blueprint', 'amber', 'bamboo', 'starry', 'celadon', 'crimson_gold'];
 export const THEME_UNLOCK_COSTS = {
   classic: 0,
   paper: 0,
@@ -143,6 +171,8 @@ export const THEME_UNLOCK_COSTS = {
   amber: 140,
   bamboo: 180,
   starry: 240,
+  celadon: 160,
+  crimson_gold: 280,
 };
 /** 整百章节里程碑自动解锁画纸（也可提前用音符币收藏） */
 export const THEME_MILESTONE_LEVELS = {
@@ -372,6 +402,8 @@ export const ACHIEVEMENTS = [
   { id: 'season_gold', icon: '🥇', name: '雅律新星', desc: '在清音赛季排位晋级「雅律」段位' },
   { id: 'season_king', icon: '👑', name: '清音王者', desc: '在清音赛季排位登顶「清音王者」段位' },
   { id: 'endgame_1', icon: '🎯', name: '一箭定音', desc: '成功破解 1 道「每日极限残局」' },
+  { id: 'companion_lv3', icon: '🐾', name: '灵音化形', desc: '将任意伴奏小音灵培养至 Lv.3 雅灵' },
+  { id: 'pavilion_4', icon: '🏯', name: '雅阁初成', desc: '在清音雅阁收藏至少 4 件音律摆件' },
 ];
 
 const VALID_SONG_IDS = new Set(SONGS.map((s) => s.id));
@@ -456,6 +488,17 @@ const DEFAULT_SAVE = {
   dailyReplayCoins: {
     date: '',
     earned: 0,
+  },
+  companion: {
+    activeId: 'celadon_cat',
+    unlocked: ['celadon_cat'],
+    xpById: { celadon_cat: 0 },
+    feedDate: '',
+    feedsToday: 0,
+    guardUsedDate: '',
+  },
+  pavilion: {
+    owned: [],
   },
   streakRepairs: {},
   discoveredShapes: [],
@@ -1084,6 +1127,38 @@ export function mergeSave(raw, nowTs = Date.now()) {
     dailyHints: savedHints,
     dailyTickets,
     dailyReplayCoins,
+    companion: (() => {
+      const rawC = base.companion && typeof base.companion === 'object' ? base.companion : {};
+      const unlocked = Array.from(
+        new Set([
+          'celadon_cat',
+          ...(Array.isArray(rawC.unlocked) ? rawC.unlocked.filter((id) => VALID_COMPANION_IDS.has(id)) : []),
+        ])
+      );
+      const activeId = typeof rawC.activeId === 'string' && unlocked.includes(rawC.activeId) ? rawC.activeId : 'celadon_cat';
+      const xpById = { celadon_cat: 0 };
+      if (rawC.xpById && typeof rawC.xpById === 'object') {
+        for (const [cid, val] of Object.entries(rawC.xpById)) {
+          if (VALID_COMPANION_IDS.has(cid)) xpById[cid] = sanitizeNonNegInt(val, 0, 99999);
+        }
+      }
+      return {
+        activeId,
+        unlocked,
+        xpById,
+        feedDate: typeof rawC.feedDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rawC.feedDate) ? rawC.feedDate : '',
+        feedsToday: sanitizeNonNegInt(rawC.feedsToday, 0, MAX_DAILY_COMPANION_FEEDS),
+        guardUsedDate:
+          typeof rawC.guardUsedDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rawC.guardUsedDate)
+            ? rawC.guardUsedDate
+            : '',
+      };
+    })(),
+    pavilion: {
+      owned: Array.isArray(base.pavilion?.owned)
+        ? Array.from(new Set(base.pavilion.owned.filter((id) => VALID_PAVILION_ITEM_IDS.has(id))))
+        : [],
+    },
     streakRepairs,
     discoveredShapes,
     lastTomorrowPreviewDate,
@@ -2148,9 +2223,10 @@ export class ArrowChimeEngine {
       };
     }
     const dt = this.save.dailyTickets;
+    const baseFreeTickets = this._getDailyFreeTicketBase();
     if (!this.isClockRolledBack() && (!dt.date || today > dt.date)) {
       dt.date = today;
-      dt.remaining = Math.max(DAILY_FREE_TICKETS, Number(dt.remaining) || 0);
+      dt.remaining = Math.max(baseFreeTickets, Number(dt.remaining) || 0);
       dt.adRefillsUsed = 0;
       dt.streakRefundsUsed = 0;
       dt.emergencyShieldsUsed = 0;
@@ -2160,13 +2236,22 @@ export class ArrowChimeEngine {
     return dt;
   }
 
+  _getDailyFreeTicketBase() {
+    const comp = this.save?.companion;
+    if (comp && comp.activeId === 'koi_spirit') {
+      const st = getCompanionStage(comp.xpById?.koi_spirit || 0);
+      if (st.level >= 3) return DAILY_FREE_TICKETS + 1;
+    }
+    return DAILY_FREE_TICKETS;
+  }
+
   getDailyTicketsState() {
     const dt = this._ensureDailyTickets();
     const pendingBuff = dt.pendingBuff ? getTicketBuffById(dt.pendingBuff) : null;
     return {
       date: dt.date,
       remaining: Math.max(0, Number(dt.remaining) || 0),
-      freeBase: DAILY_FREE_TICKETS,
+      freeBase: this._getDailyFreeTicketBase(),
       adRefillsUsed: dt.adRefillsUsed || 0,
       adRefillsMax: MAX_DAILY_TICKET_AD_REFILLS,
       adRefillsLeft: Math.max(0, MAX_DAILY_TICKET_AD_REFILLS - (dt.adRefillsUsed || 0)),
@@ -2475,6 +2560,14 @@ export class ArrowChimeEngine {
       sv.bravery = (sv.bravery || 0) + 50;
       buffBraveryBonus += 50;
     }
+    // 🐟 锦鲤音灵 Lv2+ 被动：排位胜局额外 +10 勇者积分
+    if (won && this.save.companion?.activeId === 'koi_spirit') {
+      const kSt = getCompanionStage(this.save.companion.xpById?.koi_spirit || 0);
+      if (kSt.level >= 2) {
+        sv.bravery = (sv.bravery || 0) + 10;
+        buffBraveryBonus += 10;
+      }
+    }
     if (won && activeMut) {
       if (activeMut.id === 'combo_bravery' && (s.maxCombo || 0) >= 5) {
         sv.bravery = (sv.bravery || 0) + 25;
@@ -2563,6 +2656,7 @@ export class ArrowChimeEngine {
     if (won) {
       this.save.stats.totalLevelsCleared++;
       this._recordDailyQuest('clears', 1, 'sum');
+      this.addCompanionXp(10, true);
     }
     if ((sv.peakStars || 0) >= 18) this._unlockAchievement('season_gold');
     if ((sv.peakStars || 0) >= 100) this._unlockAchievement('season_king');
@@ -2914,7 +3008,280 @@ export class ArrowChimeEngine {
       if (!this.save.unlockedThemes.includes(themeId)) this.save.unlockedThemes.push(themeId);
       return true;
     }
+    const peakStars = Math.max(Number(this.save.season?.peakStars) || 0, Number(this.save.season?.totalStars) || 0);
+    const pavGrace = getPavilionSummary(this.save.pavilion?.owned || []).grace;
+    if (themeId === 'celadon' && (peakStars >= 18 || pavGrace >= 80)) {
+      if (!this.save.unlockedThemes.includes(themeId)) this.save.unlockedThemes.push(themeId);
+      return true;
+    }
+    if (themeId === 'crimson_gold' && (peakStars >= 100 || pavGrace >= 160)) {
+      if (!this.save.unlockedThemes.includes(themeId)) this.save.unlockedThemes.push(themeId);
+      return true;
+    }
     return false;
+  }
+
+  // === 🐾 伴奏小音灵养成与 🏯 清音雅阁收藏 ===
+  _ensureCompanionSave() {
+    const today = this._getTodayKey();
+    if (!this.save.companion || typeof this.save.companion !== 'object') {
+      this.save.companion = {
+        activeId: 'celadon_cat',
+        unlocked: ['celadon_cat'],
+        xpById: { celadon_cat: 0 },
+        feedDate: today,
+        feedsToday: 0,
+        guardUsedDate: '',
+      };
+    }
+    const c = this.save.companion;
+    if (!Array.isArray(c.unlocked) || !c.unlocked.includes('celadon_cat')) {
+      c.unlocked = Array.from(new Set(['celadon_cat', ...(Array.isArray(c.unlocked) ? c.unlocked : [])]));
+    }
+    if (!c.xpById || typeof c.xpById !== 'object') c.xpById = { celadon_cat: 0 };
+    if (!this.isClockRolledBack() && (!c.feedDate || today > c.feedDate)) {
+      c.feedDate = today;
+      c.feedsToday = 0;
+    }
+    return c;
+  }
+
+  isCompanionUnlocked(id) {
+    const c = this._ensureCompanionSave();
+    if (c.unlocked.includes(id)) return true;
+    const def = getCompanionById(id);
+    if (!def || def.cost === 0) return true;
+    const peakStars = Math.max(Number(this.save.season?.peakStars) || 0, Number(this.save.season?.totalStars) || 0);
+    const bestFloor = Number(this.save.tower?.bestFloor) || 0;
+    if (def.seasonMinStars && peakStars >= def.seasonMinStars) {
+      c.unlocked.push(id);
+      return true;
+    }
+    if (def.towerMinFloor && bestFloor >= def.towerMinFloor) {
+      c.unlocked.push(id);
+      return true;
+    }
+    return false;
+  }
+
+  getCompanionState() {
+    const c = this._ensureCompanionSave();
+    const list = COMPANION_CATALOG.map((def) => {
+      const unlocked = this.isCompanionUnlocked(def.id);
+      const stage = getCompanionStage(c.xpById[def.id] || 0);
+      return {
+        ...def,
+        unlocked,
+        active: c.activeId === def.id,
+        stage,
+      };
+    });
+    const active = list.find((x) => x.id === c.activeId) || list[0];
+    return {
+      active,
+      activeId: active.id,
+      list,
+      feedsToday: c.feedsToday || 0,
+      feedsMax: MAX_DAILY_COMPANION_FEEDS,
+      feedsLeft: Math.max(0, MAX_DAILY_COMPANION_FEEDS - (c.feedsToday || 0)),
+      feedCoinCost: COMPANION_FEED_COIN_COST,
+      feedXpCoins: COMPANION_FEED_XP_COINS,
+      feedXpAd: COMPANION_FEED_XP_AD,
+      guardAvailableToday:
+        active.id === 'celadon_cat' && active.stage.level >= 2 && c.guardUsedDate !== this._getTodayKey(),
+    };
+  }
+
+  unlockCompanion(id) {
+    if (!VALID_COMPANION_IDS.has(id)) return { ok: false, reason: 'invalid' };
+    if (this.isCompanionUnlocked(id)) {
+      this.selectCompanion(id);
+      return { ok: true, already: true };
+    }
+    const def = getCompanionById(id);
+    const cost = def.cost || 120;
+    if (this.save.coins < cost) {
+      this.ui.onToast?.(`♪ 音符币不足（领养${def.name}需 ${cost}♪，或达成赛季/试炼塔条件免费领）`, 2400);
+      return { ok: false, reason: 'insufficient_coins', cost };
+    }
+    const c = this._ensureCompanionSave();
+    this.save.coins -= cost;
+    c.unlocked.push(id);
+    c.activeId = id;
+    this.analytics.track('unlock_item', { kind: 'companion', id, cost }, this.save);
+    this.persistSave();
+    this.emitHud();
+    this.ui.onToast?.(`${def.icon} 已结缘伴奏音灵【${def.name}】！`, 2400);
+    return { ok: true };
+  }
+
+  selectCompanion(id) {
+    if (!this.isCompanionUnlocked(id)) return false;
+    const c = this._ensureCompanionSave();
+    c.activeId = id;
+    const def = getCompanionById(id);
+    this.persistSave();
+    this.emitHud();
+    this.ui.onToast?.(`${def.icon} 已切换伴奏音灵【${def.name}】`, 1800);
+    return true;
+  }
+
+  addCompanionXp(delta, silent = true, idOverride = null) {
+    const gain = Math.max(0, Math.floor(Number(delta) || 0));
+    if (gain <= 0) return { ok: false, leveledUp: false };
+    const c = this._ensureCompanionSave();
+    const targetId = idOverride && c.unlocked.includes(idOverride) ? idOverride : c.activeId || 'celadon_cat';
+    const prevStage = getCompanionStage(c.xpById[targetId] || 0);
+    c.xpById[targetId] = Math.min(99999, (c.xpById[targetId] || 0) + gain);
+    const nextStage = getCompanionStage(c.xpById[targetId]);
+    const leveledUp = nextStage.level > prevStage.level;
+    if (nextStage.level >= 3) this._unlockAchievement('companion_lv3');
+    this.persistSave();
+    if (leveledUp && !silent) {
+      const def = getCompanionById(targetId);
+      this.ui.onToast?.(`${def.icon} ${def.name}晋阶至【Lv.${nextStage.level} ${nextStage.name}】！`, 2600);
+    }
+    return { ok: true, leveledUp, prevStage, nextStage, xp: c.xpById[targetId] };
+  }
+
+  feedCompanion(options = {}) {
+    if (this.isClockRolledBack()) {
+      this.ui.onToast?.('⏰ 检测到系统时间异常回退，暂不可喂养音灵');
+      return { ok: false, reason: 'clock_rollback' };
+    }
+    const c = this._ensureCompanionSave();
+    if ((c.feedsToday || 0) >= MAX_DAILY_COMPANION_FEEDS) {
+      this.ui.onToast?.(`🐾 今日喂养已达上限（${MAX_DAILY_COMPANION_FEEDS}/${MAX_DAILY_COMPANION_FEEDS}次），明天再来吧！`, 2200);
+      return { ok: false, reason: 'daily_cap' };
+    }
+    const source = options.source || 'coins';
+    let xpGain = COMPANION_FEED_XP_COINS;
+    if (source === 'coins') {
+      if (this.save.coins < COMPANION_FEED_COIN_COST) {
+        this.ui.onToast?.(`♪ 音符币不足（喂养需 ${COMPANION_FEED_COIN_COST}♪，当前 ${this.save.coins}♪）`, 2200);
+        return { ok: false, reason: 'insufficient_coins', cost: COMPANION_FEED_COIN_COST };
+      }
+      this.save.coins -= COMPANION_FEED_COIN_COST;
+      this.analytics.track('coin_spend', { scene: 'feed_companion', cost: COMPANION_FEED_COIN_COST }, this.save);
+    } else if (source === 'ad' || source === 'fallback') {
+      xpGain = COMPANION_FEED_XP_AD;
+      this.analytics.track(source === 'ad' ? 'ad_reward' : 'ad_fallback', { scene: 'feed_companion', xpGain }, this.save);
+    }
+    c.feedsToday = (c.feedsToday || 0) + 1;
+    const res = this.addCompanionXp(xpGain, false, options.id || c.activeId);
+    this.audio.playHint?.();
+    this.haptic.light?.();
+    this.emitHud();
+    if (!res.leveledUp) {
+      const def = getCompanionById(options.id || c.activeId);
+      this.ui.onToast?.(`${def.icon} 喂养${def.name}成功！灵气 +${xpGain}（Lv.${res.nextStage.level} ${res.nextStage.name}）`, 2200);
+    }
+    return { ok: true, xpGain, ...res, feedsLeft: Math.max(0, MAX_DAILY_COMPANION_FEEDS - c.feedsToday) };
+  }
+
+  _ensurePavilionSave() {
+    if (!this.save.pavilion || typeof this.save.pavilion !== 'object') {
+      this.save.pavilion = { owned: [] };
+    }
+    if (!Array.isArray(this.save.pavilion.owned)) this.save.pavilion.owned = [];
+    return this.save.pavilion;
+  }
+
+  isPavilionItemFreeClaimable(id) {
+    const item = getPavilionItemById(id);
+    if (!item) return false;
+    const peakStars = Math.max(Number(this.save.season?.peakStars) || 0, Number(this.save.season?.totalStars) || 0);
+    const bestFloor = Number(this.save.tower?.bestFloor) || 0;
+    if (item.seasonMinStars && peakStars >= item.seasonMinStars) return true;
+    if (item.towerMinFloor && bestFloor >= item.towerMinFloor) return true;
+    return false;
+  }
+
+  getPavilionState() {
+    const pav = this._ensurePavilionSave();
+    const ownedSet = new Set(pav.owned);
+    const items = PAVILION_ITEMS.map((it) => ({
+      ...it,
+      owned: ownedSet.has(it.id),
+      freeClaimable: !ownedSet.has(it.id) && this.isPavilionItemFreeClaimable(it.id),
+    }));
+    const summary = getPavilionSummary(pav.owned);
+    return { summary, items };
+  }
+
+  playPavilionChime(id) {
+    const item = getPavilionItemById(id);
+    if (!item) return false;
+    if (typeof this.audio.playEchoNote === 'function') {
+      this.audio.playEchoNote(item.freqHz, 'chime', 0, 0.9);
+    } else {
+      this.audio.playChimeWave?.() || this.audio.playHint?.();
+    }
+    this.haptic.light?.();
+    this.ui.onToast?.(`${item.icon} ${item.name} · 奏响 ${item.noteName}`, 1600);
+    return true;
+  }
+
+  unlockPavilionItem(id) {
+    const item = getPavilionItemById(id);
+    if (!item) return { ok: false, reason: 'invalid' };
+    const pav = this._ensurePavilionSave();
+    if (pav.owned.includes(id)) {
+      this.playPavilionChime(id);
+      return { ok: true, already: true };
+    }
+    const free = this.isPavilionItemFreeClaimable(id);
+    if (!free) {
+      if (this.save.coins < item.cost) {
+        this.ui.onToast?.(`♪ 音符币不足（收藏${item.name}需 ${item.cost}♪）`, 2200);
+        return { ok: false, reason: 'insufficient_coins', cost: item.cost };
+      }
+      this.save.coins -= item.cost;
+      this.analytics.track('unlock_item', { kind: 'pavilion', id, cost: item.cost }, this.save);
+    }
+    pav.owned.push(id);
+    if (pav.owned.length >= 4) this._unlockAchievement('pavilion_4');
+    this.isThemeUnlocked('celadon');
+    this.isThemeUnlocked('crimson_gold');
+    this.persistSave();
+    this.playPavilionChime(id);
+    this.emitHud();
+    this.ui.onToast?.(
+      free
+        ? `🏯 免费收录荣誉摆件【${item.icon}${item.name}】！雅致 +${item.grace}`
+        : `🏯 已添置雅阁摆件【${item.icon}${item.name}】！雅致 +${item.grace}`,
+      2400
+    );
+    return { ok: true, free, item };
+  }
+
+  /** 🎶 真实演奏箭阵贺卡：将本局通关曲目与箭阵一键封装为可分享的音乐礼盒规格 */
+  buildRecitalGiftSpec(victoryData = null) {
+    const s = this.state;
+    const song = this.melody.getCurrentSong();
+    const songId = (victoryData && victoryData.recital && victoryData.recital.songId) || song.id || 'canon';
+    const shapeId = (s && s.spec && s.spec.shapeId) || 'heart';
+    const maxCombo = (victoryData && victoryData.maxCombo) || (s && s.maxCombo) || 1;
+    const moves = (victoryData && victoryData.moves) || (s && s.moves) || 5;
+    const notesCount = (victoryData && victoryData.recital && victoryData.recital.notes && victoryData.recital.notes.length) || moves;
+    const giftMsgId = maxCombo >= 6 ? 6 : moves <= ((s && s.parMoves) || 8) ? 7 : 1;
+    const seed = Math.max(1000, ((s && s.spec && s.spec.seed) || 2026) % 99000);
+    return {
+      customSpec: {
+        shapeId,
+        difficulty: 3.2,
+        objective: 'free_blue',
+        twistPreset: 'none',
+        seed,
+        giftSongId: songId,
+        giftMsgId,
+      },
+      songId,
+      songName: song.name,
+      notesCount,
+      maxCombo,
+      moves,
+    };
   }
 
   unlockTheme(themeId) {
@@ -3680,6 +4047,12 @@ export class ArrowChimeEngine {
     } else if (seasonMutator && seasonMutator.id === 'festival_all') {
       preCharge = Math.max(preCharge, 20);
     }
+    // 🦢 竹叶鹤灵 Lv2+/Lv4+ 被动：试炼塔与赛季排位开局自带 +15% / +25% 共鸣能量
+    if ((mode === 'tower' || mode === 'season') && !isShareChallenge && this.save.companion?.activeId === 'bamboo_crane') {
+      const craneSt = getCompanionStage(this.save.companion.xpById?.bamboo_crane || 0);
+      if (craneSt.level >= 4) preCharge = Math.max(preCharge, 25);
+      else if (craneSt.level >= 2) preCharge = Math.max(preCharge, 15);
+    }
     const seasonMutTimeBonus = seasonMutator && seasonMutator.id === 'tidal_time' ? 10 : 0;
     const seasonMutReverseBonus = seasonMutator && seasonMutator.id === 'master_reverse' ? 1 : 0;
 
@@ -4414,6 +4787,8 @@ export class ArrowChimeEngine {
       maxLives: Number(s.maxLives) || 3,
       bossState: s.bossState ? { ...s.bossState } : null,
       towerSynergies: (s.towerSynergies || []).slice(),
+      companion: this.getCompanionState(),
+      pavilion: this.getPavilionState(),
       weeklyCompletedThisWeek: Boolean(weeklyRec),
       weeklyRecord: weeklyRec,
       canRepairStreak: this.canRepairYesterdayStreak(),
@@ -5830,6 +6205,22 @@ export class ArrowChimeEngine {
       return;
     }
 
+    // 🐱 青瓷猫灵 Lv2+ 被动：每日主线首次误触自动护心 1 次！
+    if (isCampaignMode(this.mode) && !s.isShareChallenge && this.save.companion?.activeId === 'celadon_cat') {
+      const cSave = this._ensureCompanionSave();
+      const catStage = getCompanionStage(cSave.xpById?.celadon_cat || 0);
+      const today = this._getTodayKey();
+      if (catStage.level >= 2 && cSave.guardUsedDate !== today) {
+        cSave.guardUsedDate = today;
+        this.persistSave();
+        this.spawnRing(s.width * 0.5, s.height * 0.45, '#14B8A6', 2.8, 3.0);
+        this.spawnFloatText(s.width * 0.5, s.height * 0.26, '🐱 青瓷猫灵护心!', '#0D9488');
+        this.ui.onShieldBreak?.();
+        this.emitHud();
+        return;
+      }
+    }
+
     s.combo = 0;
     s.musicTier = 0;
     this.melody.onMistake();
@@ -6300,6 +6691,11 @@ export class ArrowChimeEngine {
         if (concertGrade === 'SSS') baseCoins += 15;
         else if (concertGrade === 'SS') baseCoins += 10;
         else if (concertGrade === 'S') baseCoins += 5;
+        // 🐱 青瓷猫灵 Lv3+ 被动：主线首通额外 +2♪
+        if (isCampaignMode(this.mode) && this.save.companion?.activeId === 'celadon_cat') {
+          const catSt = getCompanionStage(this.save.companion.xpById?.celadon_cat || 0);
+          if (catSt.level >= 3) baseCoins += 2;
+        }
         // P0 修复：音高箭奖励仅在真正首通结算时一次性入账！
         if ((s.pitchBonusEarned || 0) > 0) {
           baseCoins += s.pitchBonusEarned;
@@ -6382,6 +6778,10 @@ export class ArrowChimeEngine {
       }
     }
 
+    // 通关成长：伴奏小音灵获取灵气经验
+    if (!s.isShareChallenge && this.mode !== 'custom' && this.mode !== 'zen') {
+      this.addCompanionXp(this.mode === 'endgame' || this.mode === 'tower' ? 10 : 6, true);
+    }
     const totalCoinsEarned = baseCoins + chestCoins + bossBonus;
 
     // 生涯中后期成就检查

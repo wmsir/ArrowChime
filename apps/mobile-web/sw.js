@@ -1,4 +1,4 @@
-const CACHE_NAME = 'arrowchime-v1.0.19';
+const CACHE_NAME = 'arrowchime-v1.0.20';
 const ASSETS = [
   './',
   './index.html',
@@ -21,6 +21,7 @@ const ASSETS = [
   './core/share-codec.js',
   './core/tower.js',
   './core/season.js',
+  './core/companion.js',
   './core/journey.js',
   './core/engine.js',
   './core/version.js',

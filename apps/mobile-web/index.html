@@ -213,6 +213,7 @@
           <div class="stage-float-pill hidden" id="pkStatusPill"></div>
           <!-- 试炼塔已持有祝福徽标条 -->
           <div class="tower-hud-bar hidden" id="towerBlessingsBar"></div>
+          <button class="companion-hud-pill hidden" id="hudCompanionPill" type="button" title="伴奏小音灵（点击查看养成与雅阁）">🐱 Lv.1</button>
           <button class="recenter-btn hidden" id="btnRecenter" title="重置缩放并居中棋盘 [C]">⌖ 居中</button>
           <div class="sub-banner hidden" id="subBanner"></div>
           <div class="toast-msg hidden" id="toastMsg" role="status" aria-live="polite"></div>
@@ -270,13 +271,17 @@
         <h2 class="modal-title">💿 唱片收藏馆</h2>
         <button class="close-btn" data-close="musicModal" aria-label="关闭">✕</button>
       </div>
-      <div class="sheet-tabs">
-        <button class="sheet-tab active" id="tabSongs" type="button">🎵 十二名曲唱片册</button>
-        <button class="sheet-tab" id="tabTimbres" type="button">🎹 乐器音色库</button>
+      <div class="sheet-tabs tabs-4">
+        <button class="sheet-tab active" id="tabSongs" type="button">🎵 唱片</button>
+        <button class="sheet-tab" id="tabTimbres" type="button">🎹 乐器</button>
+        <button class="sheet-tab" id="tabCompanion" type="button">🐾 音灵</button>
+        <button class="sheet-tab" id="tabPavilion" type="button">🏯 雅阁</button>
       </div>
       <p class="music-desc" id="musicAlbumHint">攒满 ⭐ 星级自动解锁珍藏唱片，也可随时试听并用 🎵 音符币提前收入囊中！</p>
       <div class="song-list" id="songList"></div>
       <div class="timbre-grid hidden" id="timbreList"></div>
+      <div class="companion-panel hidden" id="companionPanel"></div>
+      <div class="pavilion-panel hidden" id="pavilionPanel"></div>
     </div>
   </div>
 
@@ -456,6 +461,7 @@
         <button class="btn-primary" id="btnVictoryNext">下一关 →</button>
         <div class="victory-icon-row">
           <button class="v-icon-btn hidden" id="btnPlayRecital" type="button" title="回放本局演奏">🎧<span>回放</span></button>
+          <button class="v-icon-btn hidden" id="btnVictoryGiftCard" type="button" title="把本局曲目与演奏一键打包成音乐贺卡送给好友">🎁<span>演奏贺卡</span></button>
           <button class="v-icon-btn hidden" id="btnKeepClearing" type="button" title="继续自由拨弦清空剩余箭头">✨<span>清场</span></button>
           <button class="v-icon-btn" id="btnVictoryShare" type="button" title="生成真实箭阵战绩图并分享好友同题PK">🖼️<span id="victoryShareLabel">战绩图</span></button>
           <button class="v-icon-btn hidden" id="btnExportVideo" type="button" title="导出本局录屏视频（可发抖音/视频号/小红书）">🎬<span>导出视频</span></button>
@@ -748,6 +754,10 @@
             <div class="legend-item"><span class="swatch twin">◆</span><div><strong>双子连动</strong><small>两支紫箭同步起飞，须两侧畅通</small></div></div>
             <div class="legend-item"><span class="swatch chime">♪</span><div><strong>铃音共鸣箭</strong><small>全体冰封 -2、炸弹引信 +2 并充能</small></div></div>
             <div class="legend-item"><span class="swatch pitch">1</span><div><strong>音高音阶箭</strong><small>按 1→2→3 顺序放飞首通 +5🎵 与充能</small></div></div>
+            <div class="legend-item"><span class="swatch pitch">⇄</span><div><strong>转向棱镜箭</strong><small>飞出时远程翻转配对目标箭首尾朝向</small></div></div>
+            <div class="legend-item"><span class="swatch key">奇</span><div><strong>节拍闸门箭</strong><small>随奇偶步数绿红交替开闭，闭闸不扣心</small></div></div>
+            <div class="legend-item"><span class="swatch twin">≫</span><div><strong>穿云破障箭</strong><small>可穿透前方 1 支阻挡直飞并融冰 -2</small></div></div>
+            <div class="legend-item"><span class="swatch ice">?</span><div><strong>迷雾暗箭</strong><small>清除附近 2 格内任意箭头吹散云雾</small></div></div>
           </div>
         </div>
       </div>

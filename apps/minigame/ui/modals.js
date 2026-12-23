@@ -560,6 +560,12 @@ function renderVictoryModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
       if (d.recital) app.audio.playRecital(d.recital);
     },
   });
+  if (d.mode !== 'tower' && !d.isMusicalGift) {
+    subBtns.push({
+      lbl: '🎁 贺卡',
+      fn: () => app._shareRecitalGiftCard(d),
+    });
+  }
   if (d.remaining > 0 && !d.isAllCleared && !d.isBonusClearSummary && d.mode !== 'tower') {
     subBtns.push({
       lbl: '✨ 清场',
@@ -1862,31 +1868,32 @@ function renderLevelsModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
 
 /** 6. 唱片与装扮弹窗（补回「🔀 自动随关切曲 (auto)」+ 深色皮肤适配） */
 function renderAlbumModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
-  const { rrect, fitCanvasText } = app.gfx;
+  const { rrect, fitCanvasText, cleanCanvasText } = app.gfx;
 
   ctx.fillStyle = pal.text;
   ctx.font = 'bold 15px sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText(`💿 唱片与装扮（♪ ${snap.coins}）`, mx + 16, my + 22);
+  ctx.fillText(`💿 唱片 · 音灵 · 雅阁（♪ ${snap.coins}）`, mx + 16, my + 22);
 
   const tabs = [
     { id: 'songs1', lbl: '曲1-6' },
     { id: 'songs2', lbl: '曲7-12' },
-    { id: 'timbres', lbl: '乐器库' },
-    { id: 'looks', lbl: '画纸/箭肤' },
+    { id: 'timbres', lbl: '乐器' },
+    { id: 'looks', lbl: '装扮' },
+    { id: 'companion', lbl: '音灵雅阁' },
   ];
-  const tw = (mw - 32 - 15) / 4;
+  const tw = (mw - 32 - 4 * (tabs.length - 1)) / tabs.length;
   tabs.forEach((tb, ti) => {
-    const tx = mx + 16 + ti * (tw + 5);
+    const tx = mx + 16 + ti * (tw + 4);
     const on = app._albumTab === tb.id;
     ctx.fillStyle = on ? pal.primaryBg : pal.surfaceAlt;
     rrect(ctx, tx, my + 40, tw, 27, 9);
     ctx.fill();
     ctx.fillStyle = on ? pal.primaryFg : pal.subText;
-    ctx.font = 'bold 11px sans-serif';
+    ctx.font = 'bold 10px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(tb.lbl, tx + tw * 0.5, my + 53.5);
+    ctx.fillText(fitCanvasText(ctx, tb.lbl, tw - 4), tx + tw * 0.5, my + 53.5);
     app._addBtn(tx, my + 40, tw, 27, () => {
       app._albumTab = tb.id;
     });
@@ -1896,7 +1903,204 @@ function renderAlbumModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
   const bodyBottom = my + mh - 50;
   const bodyH = Math.max(180, bodyBottom - bodyTop);
 
-  if (app._albumTab === 'timbres') {
+  if (app._albumTab === 'companion') {
+    const subTab = app._companionSubTab || 'pet';
+    const subW = (mw - 38) * 0.5;
+    [
+      { id: 'pet', lbl: '🐾 伴奏小音灵' },
+      { id: 'pavilion', lbl: '🏯 清音雅阁' },
+    ].forEach((st, i) => {
+      const sx = mx + 16 + i * (subW + 6);
+      const on = subTab === st.id;
+      ctx.fillStyle = on ? pal.activeBg : pal.surface;
+      rrect(ctx, sx, bodyTop, subW, 25, 8);
+      ctx.fill();
+      ctx.fillStyle = on ? pal.accent : pal.muted;
+      ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(st.lbl, sx + subW * 0.5, bodyTop + 12.5);
+      app._addBtn(sx, bodyTop, subW, 25, () => {
+        app._companionSubTab = st.id;
+      });
+    });
+
+    const subTop = bodyTop + 31;
+    const subAvail = Math.max(160, bodyBottom - subTop);
+
+    if (subTab === 'pet') {
+      const cs = snap.companion || app.engine.getCompanionState();
+      const act = cs.active;
+      const stg = act.stage;
+      const hasAd = app.adManager.hasRewardedAd();
+
+      // 顶部当前音灵互动养成卡
+      const heroH = Math.min(118, Math.floor(subAvail * 0.44));
+      ctx.fillStyle = pal.surface;
+      rrect(ctx, mx + 16, subTop, mw - 32, heroH, 12);
+      ctx.fill();
+      ctx.strokeStyle = act.color || '#0D9488';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(mx + 46, subTop + heroH * 0.36, 20, 0, Math.PI * 2);
+      ctx.fillStyle = act.color || '#0D9488';
+      ctx.fill();
+      ctx.font = '21px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillText(cleanCanvasText(act.icon), mx + 46, subTop + heroH * 0.36 + 1);
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = pal.text;
+      ctx.font = 'bold 13px sans-serif';
+      ctx.fillText(
+        fitCanvasText(ctx, `${act.name} · Lv.${stg.level} ${stg.name}`, mw - 104),
+        mx + 74,
+        subTop + 18
+      );
+      ctx.fillStyle = pal.muted;
+      ctx.font = '10px sans-serif';
+      ctx.fillText(fitCanvasText(ctx, act.perkDesc, mw - 104), mx + 74, subTop + 36);
+
+      // 灵气进度条
+      const xpX = mx + 74;
+      const xpY = subTop + 49;
+      const xpW = mw - 104;
+      ctx.fillStyle = pal.surfaceAlt;
+      rrect(ctx, xpX, xpY, xpW, 7, 3.5);
+      ctx.fill();
+      if (stg.progress > 0) {
+        ctx.fillStyle = act.color || '#0D9488';
+        rrect(ctx, xpX, xpY, Math.max(7, xpW * stg.progress), 7, 3.5);
+        ctx.fill();
+      }
+
+      // 喂养双键（视频双倍喂养 / 15♪ 音符币喂养）
+      const feedY = subTop + heroH - 34;
+      const feedW = (mw - 50) * 0.5;
+      const canFeed = cs.feedsLeft > 0;
+      ctx.fillStyle = canFeed ? '#F59E0B' : pal.surfaceAlt;
+      rrect(ctx, mx + 22, feedY, feedW, 27, 9);
+      ctx.fill();
+      ctx.fillStyle = canFeed ? '#FFFFFF' : pal.muted;
+      ctx.font = 'bold 10px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(
+        hasAd ? `📺 视频双倍(+${cs.feedXpAd}灵气)` : `🎵 投喂(+${cs.feedXpCoins}·余${cs.feedsLeft})`,
+        mx + 22 + feedW * 0.5,
+        feedY + 13.5
+      );
+      app._addBtn(mx + 22, feedY, feedW, 27, () => {
+        if (hasAd) app._onFeedCompanionByAd();
+        else app.engine.feedCompanion({ source: 'coins' });
+      });
+
+      const coinBtnX = mx + 28 + feedW;
+      ctx.fillStyle = canFeed ? pal.primaryBg : pal.surfaceAlt;
+      rrect(ctx, coinBtnX, feedY, feedW, 27, 9);
+      ctx.fill();
+      ctx.fillStyle = canFeed ? pal.primaryFg : pal.muted;
+      ctx.fillText(
+        `♪ ${cs.feedCoinCost}币喂养 (余${cs.feedsLeft})`,
+        coinBtnX + feedW * 0.5,
+        feedY + 13.5
+      );
+      app._addBtn(coinBtnX, feedY, feedW, 27, () => app.engine.feedCompanion({ source: 'coins' }));
+
+      // 下方 3 位音灵切换/领养列表
+      const listTop = subTop + heroH + 8;
+      const step = Math.min(54, Math.floor((bodyBottom - listTop) / cs.list.length));
+      const rh = Math.max(38, step - 5);
+      cs.list.forEach((pet, idx) => {
+        const py = listTop + idx * step;
+        ctx.fillStyle = pet.active ? pal.activeBg : pal.surface;
+        rrect(ctx, mx + 16, py, mw - 32, rh, 10);
+        ctx.fill();
+        if (pet.active) {
+          ctx.strokeStyle = pet.color || pal.activeBorder;
+          ctx.lineWidth = 1.3;
+          ctx.stroke();
+        }
+        ctx.textAlign = 'left';
+        ctx.fillStyle = pet.active ? pal.accent : pal.text;
+        ctx.font = 'bold 12px sans-serif';
+        ctx.fillText(
+          `${cleanCanvasText(pet.icon)} ${pet.name} · Lv.${pet.stage.level}`,
+          mx + 24,
+          py + rh * 0.34
+        );
+        ctx.fillStyle = pal.muted;
+        ctx.font = '10px sans-serif';
+        ctx.fillText(fitCanvasText(ctx, pet.perkLabel, mw - 120), mx + 24, py + rh * 0.72);
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle = pet.unlocked ? pal.accent : pal.warnFg;
+        ctx.font = 'bold 10px sans-serif';
+        ctx.fillText(
+          pet.active ? '陪伴中' : pet.unlocked ? '切换' : fitCanvasText(ctx, pet.unlockHint, 92),
+          mx + mw - 24,
+          py + rh * 0.5
+        );
+        app._addBtn(mx + 16, py, mw - 32, rh, () => {
+          if (!pet.unlocked) app.engine.unlockCompanion(pet.id);
+          else app.engine.selectCompanion(pet.id);
+        });
+      });
+    } else {
+      // 🏯 清音雅阁：雅致称号头栏 + 2×4 八件交互摆件（点已藏摆件可实时奏响清音！）
+      const pv = snap.pavilion || app.engine.getPavilionState();
+      const sum = pv.summary;
+      const hdrH = 30;
+      ctx.fillStyle = pal.surface;
+      rrect(ctx, mx + 16, subTop, mw - 32, hdrH, 9);
+      ctx.fill();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = pal.accent;
+      ctx.font = 'bold 11px sans-serif';
+      ctx.fillText(
+        fitCanvasText(ctx, `${sum.badge} ${sum.title} · 雅致 ${sum.grace} · 已藏 ${sum.ownedCount}/${sum.totalCount}（点摆件听音）`, mw - 44),
+        W * 0.5,
+        subTop + hdrH * 0.5
+      );
+
+      const gridTop = subTop + hdrH + 7;
+      const rows = Math.ceil(pv.items.length / 2);
+      const cw = (mw - 42) * 0.5;
+      const step = Math.min(62, Math.floor((bodyBottom - gridTop) / rows));
+      const ch = Math.max(42, step - 6);
+      pv.items.forEach((it, idx) => {
+        const col = idx % 2;
+        const row = Math.floor(idx / 2);
+        const cx = mx + 16 + col * (cw + 10);
+        const cy = gridTop + row * step;
+        ctx.fillStyle = it.owned ? pal.activeBg : it.freeClaimable ? pal.warnBg : pal.surface;
+        rrect(ctx, cx, cy, cw, ch, 10);
+        ctx.fill();
+        if (it.owned || it.freeClaimable) {
+          ctx.strokeStyle = it.freeClaimable ? '#F59E0B' : pal.activeBorder;
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+        }
+        ctx.textAlign = 'left';
+        ctx.fillStyle = it.owned ? pal.accent : pal.text;
+        ctx.font = 'bold 11px sans-serif';
+        ctx.fillText(fitCanvasText(ctx, `${cleanCanvasText(it.icon)} ${it.name}`, cw - 14), cx + 9, cy + ch * 0.34);
+        ctx.fillStyle = it.owned ? pal.okFg : it.freeClaimable ? pal.warnFg : pal.muted;
+        ctx.font = '10px sans-serif';
+        const stLbl = it.owned
+          ? `♪ 试听 ${it.noteName}`
+          : it.freeClaimable
+            ? '🎁 达标免费领!'
+            : `🔒 ${it.unlockHint}`;
+        ctx.fillText(fitCanvasText(ctx, stLbl, cw - 14), cx + 9, cy + ch * 0.72);
+        app._addBtn(cx, cy, cw, ch, () => {
+          if (it.owned) app.engine.playPavilionChime(it.id);
+          else app.engine.unlockPavilionItem(it.id);
+        });
+      });
+    }
+  } else if (app._albumTab === 'timbres') {
     const curT = snap.timbreOverride || 'auto';
     const step = Math.min(46, Math.floor(bodyH / TIMBRE_CATALOG.length));
     const rh = Math.max(32, step - 6);

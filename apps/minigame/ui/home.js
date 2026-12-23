@@ -443,8 +443,8 @@ export function renderHomeScreen(app, ctx, W, H, snap) {
     },
     {
       id: 'album',
-      label: '💿 唱片与装扮',
-      sub: '12名曲 · 6乐器 · 8画纸',
+      label: '💿 唱片与雅阁',
+      sub: '12名曲 · 音灵 · 雅阁 · 10画纸',
       bg: 'rgba(255,255,255,0.17)',
       border: 'rgba(255,255,255,0.22)',
       liveCal: false,

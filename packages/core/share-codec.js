@@ -25,6 +25,7 @@ export const VALID_SHARE_MODES = [
   'echo',
   'relay',
   'zen',
+  'endgame',
 ];
 
 /** 👥 群接龙：落子历史最大长度（与 engine RELAY_MAX_MOVES 对齐） */
@@ -58,7 +59,7 @@ function sanitizeRelayId(raw) {
   return /^[a-z0-9]{6,12}$/.test(s) ? s : null;
 }
 
-const VALID_TWIST_PRESETS = ['none', 'basic', 'all', 'chime'];
+const VALID_TWIST_PRESETS = ['none', 'basic', 'all', 'chime', 'spatial'];
 const VALID_SONG_IDS = new Set(SONGS.map((s) => s.id));
 
 /** 官方内置 6 条合规安全战书签（零自由输入、零 U+FE0F） */

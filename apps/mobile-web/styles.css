@@ -3078,3 +3078,106 @@ body[data-theme="starry"] .gift-reveal-card strong { color: #fda4af; }
 }
 .ticket-buff-row strong { color: #ffffff; }
 .ticket-buff-row span { color: #cbd5e1; font-size: 11px; }
+
+/* 🐾 伴奏小音灵局内律动挂件 & 🏯 清音雅阁面板 */
+.companion-hud-pill {
+  position: absolute;
+  left: 10px;
+  bottom: 42px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1.5px solid #0d9488;
+  background: rgba(255, 255, 255, 0.92);
+  color: #0f172a;
+  font-size: 11px;
+  font-weight: 800;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.14);
+  cursor: pointer;
+  transition: transform 0.18s ease, border-color 0.2s ease;
+}
+.companion-hud-pill.is-combo {
+  border-color: #f59e0b;
+  box-shadow: 0 0 12px rgba(245, 158, 11, 0.45);
+  transform: translateY(-2px) scale(1.05);
+}
+.companion-hero-card {
+  background: var(--surface-alt, #f8fafc);
+  border: 1.5px solid #0d9488;
+  border-radius: 14px;
+  padding: 12px;
+  margin-bottom: 10px;
+}
+.companion-hero-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.companion-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+.companion-xp-track {
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.1);
+  overflow: hidden;
+  margin: 6px 0 10px;
+}
+.companion-xp-track > i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #14b8a6, #f59e0b);
+}
+.companion-feed-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.pavilion-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--surface-alt, #f8fafc);
+  margin-bottom: 10px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.pavilion-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.pavilion-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1.2px solid rgba(15, 23, 42, 0.1);
+  background: var(--surface-alt, #f8fafc);
+  text-align: left;
+  cursor: pointer;
+}
+.pavilion-card.owned {
+  border-color: #2563eb;
+  background: rgba(37, 99, 235, 0.08);
+}
+.pavilion-card.free-ready {
+  border-color: #f59e0b;
+  background: rgba(245, 158, 11, 0.14);
+}

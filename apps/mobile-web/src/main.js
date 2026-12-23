@@ -529,6 +529,7 @@ class MobileApp {
       btnRelayHome: $('btnRelayHome'),
       pkStatusPill: $('pkStatusPill'),
       towerBlessingsBar: $('towerBlessingsBar'),
+      hudCompanionPill: $('hudCompanionPill'),
       btnRecenter: $('btnRecenter'),
       subBanner: $('subBanner'),
       toastMsg: $('toastMsg'),
@@ -562,9 +563,13 @@ class MobileApp {
       musicModal: $('musicModal'),
       tabSongs: $('tabSongs'),
       tabTimbres: $('tabTimbres'),
+      tabCompanion: $('tabCompanion'),
+      tabPavilion: $('tabPavilion'),
       musicAlbumHint: $('musicAlbumHint'),
       songList: $('songList'),
       timbreList: $('timbreList'),
+      companionPanel: $('companionPanel'),
+      pavilionPanel: $('pavilionPanel'),
 
       statsModal: $('statsModal'),
       tabStatsQuests: $('tabStatsQuests'),
@@ -705,6 +710,7 @@ class MobileApp {
       victoryTagText: $('victoryTagText'),
       btnVictoryNext: $('btnVictoryNext'),
       btnPlayRecital: $('btnPlayRecital'),
+      btnVictoryGiftCard: $('btnVictoryGiftCard'),
       btnKeepClearing: $('btnKeepClearing'),
       btnVictoryShare: $('btnVictoryShare'),
       victoryShareLabel: $('victoryShareLabel'),
@@ -1498,6 +1504,17 @@ class MobileApp {
       tBar.innerHTML = chips.join('');
     }
 
+    // 🐾 伴奏小音灵局内律动挂件
+    const activePet = snap.companion && snap.companion.active;
+    const showPetPill = Boolean(activePet && snap.status === 'playing' && !snap.isOnboarding);
+    this.dom.hudCompanionPill.classList.toggle('hidden', !showPetPill);
+    if (showPetPill) {
+      this.dom.hudCompanionPill.textContent = `${activePet.icon} Lv.${activePet.stage?.level || 1}`;
+      this.dom.hudCompanionPill.style.borderColor = snap.combo >= 3 ? '#F59E0B' : activePet.color || '#0D9488';
+      this.dom.hudCompanionPill.classList.toggle('is-combo', snap.combo >= 3);
+      this.dom.hudCompanionPill.title = `${activePet.name}(${activePet.stage?.name || '幼灵'})：${activePet.perkDesc}`;
+    }
+
     // 🎵 实时音律条、乐句进度与共鸣充能槽
     this.dom.beatDot.classList.toggle('hidden', snap.mode !== 'concert');
     if (snap.echo) {
@@ -1949,6 +1966,7 @@ class MobileApp {
       this.dom.victoryGiftTitle.textContent = `${data.giftMessage.label} · 专属赠曲《${data.giftSong?.shortName || data.songShortName}》`;
       this.dom.victoryGiftText.textContent = data.giftMessage.text;
     }
+    this.dom.btnVictoryGiftCard.classList.toggle('hidden', data.mode === 'tower' || Boolean(data.isMusicalGift));
     this.dom.btnExportVideo.classList.toggle('hidden', !this._recordedBlobUrl);
 
     // 清晰拆分 baseCoins 与百关 chestCoins（宝箱绝不混入双倍显示！）
@@ -2225,14 +2243,120 @@ class MobileApp {
 
   setMusicTab(tab) {
     this._activeMusicTab = tab;
-    const isSongs = tab === 'songs';
-    this.dom.tabSongs.classList.toggle('active', isSongs);
-    this.dom.tabTimbres.classList.toggle('active', !isSongs);
-    this.dom.songList.classList.toggle('hidden', !isSongs);
-    this.dom.timbreList.classList.toggle('hidden', isSongs);
-    this.dom.musicAlbumHint.textContent = isSongs
-      ? `⭐ 当前总星数 ${this.engine.getTotalStars()} · 🎵 音符币 ${this.engine.save.coins}（攒星自动解锁或用币珍藏，均可免费试听！）`
-      : `🎹 选择喜欢的乐器音色覆盖演奏（当前音符币 ${this.engine.save.coins}）`;
+    this.dom.tabSongs.classList.toggle('active', tab === 'songs');
+    this.dom.tabTimbres.classList.toggle('active', tab === 'timbres');
+    this.dom.tabCompanion.classList.toggle('active', tab === 'companion');
+    this.dom.tabPavilion.classList.toggle('active', tab === 'pavilion');
+    this.dom.songList.classList.toggle('hidden', tab !== 'songs');
+    this.dom.timbreList.classList.toggle('hidden', tab !== 'timbres');
+    this.dom.companionPanel.classList.toggle('hidden', tab !== 'companion');
+    this.dom.pavilionPanel.classList.toggle('hidden', tab !== 'pavilion');
+    if (tab === 'songs') {
+      this.dom.musicAlbumHint.textContent = `⭐ 当前总星数 ${this.engine.getTotalStars()} · 🎵 音符币 ${this.engine.save.coins}（攒星自动解锁或用币珍藏，均可免费试听！）`;
+    } else if (tab === 'timbres') {
+      this.dom.musicAlbumHint.textContent = `🎹 选择喜欢的乐器音色覆盖演奏（当前音符币 ${this.engine.save.coins}）`;
+    } else if (tab === 'companion') {
+      this.dom.musicAlbumHint.textContent = `🐾 培养伴奏小音灵解锁护心/加场/预充能被动（当前音符币 ${this.engine.save.coins}）`;
+    } else {
+      this.dom.musicAlbumHint.textContent = `🏯 收藏雅阁音律摆件提升雅致等级并解锁专属画纸（点已藏摆件可奏响清音！）`;
+    }
+  }
+
+  _renderCompanionAndPavilionPanels() {
+    const cs = this.engine.getCompanionState();
+    const act = cs.active;
+    const stg = act.stage;
+    const hasAd = hasWebRewardedAd();
+    this.dom.companionPanel.innerHTML = `
+      <div class="companion-hero-card" style="border-color:${act.color}">
+        <div class="companion-hero-top">
+          <div class="companion-avatar" style="background:${act.color}">${act.icon}</div>
+          <div>
+            <strong>${act.name} · Lv.${stg.level} ${stg.name}</strong>
+            <div style="font-size:11px;color:#64748b;">${act.perkDesc}</div>
+            <div style="font-size:11px;color:#0f766e;font-weight:700;">灵气 ${stg.xp}${stg.isMax ? ' (已满级)' : ` / ${stg.nextXp}`} · 今日余 ${cs.feedsLeft}/${cs.feedsMax} 次喂养</div>
+          </div>
+        </div>
+        <div class="companion-xp-track"><i style="width:${Math.round(stg.progress * 100)}%"></i></div>
+        <div class="companion-feed-row">
+          <button type="button" class="btn-primary btn-sm" data-comp-act="feed_ad">${hasAd ? `📺 看视频双倍(+${cs.feedXpAd})` : `🎵 投喂(+${cs.feedXpCoins})`}</button>
+          <button type="button" class="btn-secondary btn-sm" data-comp-act="feed_coin">🎵 ${cs.feedCoinCost}币喂养(+${cs.feedXpCoins})</button>
+        </div>
+      </div>
+      <div class="song-list">
+        ${cs.list
+          .map(
+            (pet) => `
+          <div class="song-item ${pet.active ? 'active' : ''}" data-pet-id="${pet.id}">
+            <div class="song-meta">
+              <span class="song-name">${pet.icon} ${pet.name} · Lv.${pet.stage.level} ${pet.stage.name}</span>
+              <small class="song-lock-meta">${pet.perkLabel}${pet.unlocked ? '' : ` · ${pet.unlockHint}`}</small>
+            </div>
+            <span class="song-preview-btn">${pet.active ? '陪伴中' : pet.unlocked ? '切换' : '领养'}</span>
+          </div>`
+          )
+          .join('')}
+      </div>
+    `;
+    this.dom.companionPanel.querySelector('[data-comp-act="feed_ad"]')?.addEventListener('click', async () => {
+      const bridge = getExternalAdBridge();
+      if (bridge && bridge.hasRewardedAd()) {
+        const res = await bridge.showRewardedVideo('feed_companion');
+        if (res && res.rewarded) this.engine.feedCompanion({ source: res.fallback ? 'fallback' : 'ad' });
+        else this.showToast('完整观看视频即可双倍喂养小音灵！');
+      } else {
+        this.engine.feedCompanion({ source: 'coins' });
+      }
+      this.openMusicModal('companion');
+    });
+    this.dom.companionPanel.querySelector('[data-comp-act="feed_coin"]')?.addEventListener('click', () => {
+      this.engine.feedCompanion({ source: 'coins' });
+      this.openMusicModal('companion');
+    });
+    this.dom.companionPanel.querySelectorAll('[data-pet-id]').forEach((row) => {
+      row.addEventListener('click', () => {
+        const id = row.dataset.petId;
+        const target = cs.list.find((x) => x.id === id);
+        if (!target) return;
+        if (!target.unlocked) this.engine.unlockCompanion(id);
+        else this.engine.selectCompanion(id);
+        this.openMusicModal('companion');
+      });
+    });
+
+    const pv = this.engine.getPavilionState();
+    const sum = pv.summary;
+    this.dom.pavilionPanel.innerHTML = `
+      <div class="pavilion-header">
+        <span>${sum.badge} ${sum.title} · 雅致值 ${sum.grace}</span>
+        <span>已藏 ${sum.ownedCount}/${sum.totalCount}</span>
+      </div>
+      <div class="pavilion-grid">
+        ${pv.items
+          .map(
+            (it) => `
+          <button type="button" class="pavilion-card ${it.owned ? 'owned' : it.freeClaimable ? 'free-ready' : ''}" data-pav-id="${it.id}">
+            <strong>${it.icon} ${it.name}</strong>
+            <small style="color:#64748b;font-size:10.5px;">${it.desc}</small>
+            <small style="color:${it.owned ? '#2563eb' : it.freeClaimable ? '#d97706' : '#64748b'};font-weight:700;">${
+              it.owned ? `♪ 点此试听 ${it.noteName}` : it.freeClaimable ? '🎁 达标免费收录!' : `🔒 ${it.unlockHint}`
+            }</small>
+          </button>`
+          )
+          .join('')}
+      </div>
+    `;
+    this.dom.pavilionPanel.querySelectorAll('[data-pav-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.audio.ensureContext();
+        const id = btn.dataset.pavId;
+        const item = pv.items.find((x) => x.id === id);
+        if (!item) return;
+        if (item.owned) this.engine.playPavilionChime(id);
+        else this.engine.unlockPavilionItem(id);
+        this.openMusicModal('pavilion');
+      });
+    });
   }
 
   openMusicModal(tab = this._activeMusicTab) {
@@ -2321,6 +2445,7 @@ class MobileApp {
       this.dom.timbreList.appendChild(btn);
     });
 
+    this._renderCompanionAndPavilionPanels();
     this.setMusicTab(tab);
     this.dom.musicModal.classList.remove('hidden');
     this.syncPauseState();
@@ -3339,6 +3464,16 @@ class MobileApp {
     this.dom.musicChip.addEventListener('click', () => this.openMusicModal('songs'));
     this.dom.tabSongs.addEventListener('click', () => this.setMusicTab('songs'));
     this.dom.tabTimbres.addEventListener('click', () => this.setMusicTab('timbres'));
+    this.dom.tabCompanion.addEventListener('click', () => this.setMusicTab('companion'));
+    this.dom.tabPavilion.addEventListener('click', () => this.setMusicTab('pavilion'));
+    this.dom.hudCompanionPill.addEventListener('click', () => {
+      if (this.engine.mode === 'season' || this.engine.mode === 'rush') {
+        const pet = this.engine.getCompanionState().active;
+        this.showToast(`${pet.icon} ${pet.name}(Lv.${pet.stage.level})：${pet.perkDesc}`, 2400);
+      } else {
+        this.openMusicModal('companion');
+      }
+    });
 
     this.dom.tabStatsQuests.addEventListener('click', () => this.setStatsTab('quests'));
     this.dom.tabStatsCalendar.addEventListener('click', () => this.setStatsTab('calendar'));
@@ -3775,6 +3910,12 @@ class MobileApp {
           this.dom.btnPlayRecital.innerHTML = '🎧<span>再听</span>';
         }
       );
+    });
+
+    this.dom.btnVictoryGiftCard.addEventListener('click', () => {
+      const gift = this.engine.buildRecitalGiftSpec(this._lastVictoryData);
+      this.shareCurrentLevel(this._lastVictoryData, { customSpec: gift.customSpec, isMusicalGift: true });
+      this.showToast(`🎁 已封装《${gift.songName}》演奏箭阵贺卡！`, 2200);
     });
 
     this.dom.btnVictoryShare.addEventListener('click', () => {

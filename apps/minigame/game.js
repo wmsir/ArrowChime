@@ -2135,6 +2135,40 @@ export class ArrowChimeMiniGame {
     return payload;
   }
 
+  _shareRecitalGiftCard(victoryData) {
+    const gift = this.engine.buildRecitalGiftSpec(victoryData);
+    const payload = this._buildDynamicSharePayload(victoryData, {
+      mode: 'custom',
+      customSpec: gift.customSpec,
+      isMusicalGift: true,
+      isHelpRequest: false,
+    });
+    payload.title = `🎁 送你我刚奏响的《${gift.songName}》（${gift.moves}步·${gift.maxCombo}连击），解开箭阵听祝福！`;
+    if (this.api && typeof this.api.shareAppMessage === 'function') {
+      this.api.shareAppMessage(payload);
+    }
+    this._showToast(`🎁 已封装《${gift.songName}》演奏箭阵贺卡！`, 2000);
+    return payload;
+  }
+
+  _onFeedCompanionByAd() {
+    if (!this.adManager.hasRewardedAd()) {
+      this.engine.feedCompanion({ source: 'coins' });
+      this._dirty = true;
+      return;
+    }
+    this.adManager.showRewardedVideo('feed_companion').then((r) => {
+      if (r.rewarded) {
+        this.engine.feedCompanion({ source: r.source });
+      } else if (r.error === 'fallback_limit') {
+        this.engine.feedCompanion({ source: 'coins' });
+      } else if (r.reason !== 'busy') {
+        this._showToast('完整观看视频即可双倍喂养小音灵！');
+      }
+      this._dirty = true;
+    });
+  }
+
   _shareRevengeChallenge(victoryData) {
     // 胜利反杀「回敬战书」：强制刷新我方本次步数并清 help=1！
     const payload = this._buildDynamicSharePayload(victoryData, { isHelpRequest: false });

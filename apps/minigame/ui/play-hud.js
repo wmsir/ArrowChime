@@ -711,6 +711,51 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
     app._addBtn(rcX, rcY, 62, 24, () => app.engine.resetCamera());
   }
 
+  // 🐾 伴奏小音灵局内律动挂件（坐落于棋盘左下安全角，随音乐脉冲轻盈律动，绝不遮挡箭头与操作栏）
+  const activePet = snap.companion && snap.companion.active;
+  if (activePet && snap.status === 'playing' && !snap.isOnboarding && app.boardHeight >= 250) {
+    const bob = Math.sin(nowSec * 3.4) * 2.2 - (snap.musicPulse || 0) * 3.8;
+    const petR = 17;
+    const pcx = 30;
+    const pcy = app.boardTop + app.boardHeight - 54 + bob;
+    ctx.save();
+    if (snap.combo >= 3) {
+      ctx.beginPath();
+      ctx.arc(pcx, pcy, petR + 4 + Math.sin(nowSec * 8) * 1.5, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.28)';
+      ctx.fill();
+    }
+    ctx.beginPath();
+    ctx.arc(pcx, pcy, petR, 0, Math.PI * 2);
+    ctx.fillStyle = theme.isDark ? 'rgba(30, 41, 59, 0.88)' : 'rgba(255, 255, 255, 0.92)';
+    ctx.fill();
+    ctx.strokeStyle = snap.combo >= 3 ? '#F59E0B' : activePet.color || '#0D9488';
+    ctx.lineWidth = snap.combo >= 3 ? 2 : 1.5;
+    ctx.stroke();
+
+    ctx.font = '15px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(activePet.icon || '🐱', pcx, pcy - 1);
+
+    // 底部等级小标签
+    ctx.fillStyle = activePet.color || '#0D9488';
+    rrect(ctx, pcx - 14, pcy + 10, 28, 12, 6);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 8px sans-serif';
+    ctx.fillText(`Lv.${activePet.stage?.level || 1}`, pcx, pcy + 16.5);
+    ctx.restore();
+
+    app._addBtn(pcx - petR - 4, app.boardTop + app.boardHeight - 74, petR * 2 + 8, petR * 2 + 12, () => {
+      if (snap.mode === 'season' || snap.mode === 'rush') {
+        app._showToast(`${activePet.icon} ${activePet.name}(Lv.${activePet.stage?.level || 1})：${activePet.perkDesc}`, 2400);
+      } else {
+        app._openAlbumModal('companion');
+      }
+    });
+  }
+
   // 棋盘底部轻盈引导条
   let subText = '';
   if (snap.toolMode === 'reverse') subText = '反转模式：点击任意箭头翻转首尾（自动防死锁）';
