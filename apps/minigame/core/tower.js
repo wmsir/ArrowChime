@@ -80,6 +80,61 @@ export const TOWER_BLESSINGS = [
 
 const TOWER_BLESSING_MAP = new Map(TOWER_BLESSINGS.map((b) => [b.id, b]));
 
+/** 🔥 试炼塔双卡流派觉醒羁绊（集齐任意一组 2 张祝福自动激活质变特效） */
+export const TOWER_SYNERGIES = [
+  {
+    id: 'sky_surge',
+    icon: '🌩',
+    name: '天籁狂潮',
+    requires: ['strum_wind', 'golden_score'],
+    color: '#F59E0B',
+    desc: '共鸣齐飞增至 5 箭并附带双连锁追击，过层基础积分额外 ×1.2',
+    shortDesc: '齐飞5箭+连锁 · 积分×1.2',
+  },
+  {
+    id: 'still_waters',
+    icon: '🌊',
+    name: '静水深流',
+    requires: ['spring_thaw', 'calm_fuse'],
+    color: '#06B6D4',
+    desc: '每层开局自动免费破除外围 2 支普通自由箭（不计步直加连击）',
+    shortDesc: '开局自动清外围2箭',
+  },
+  {
+    id: 'iron_aegis',
+    icon: '🔰',
+    name: '金钟铁壁',
+    requires: ['aegis_shield', 'eagle_eye'],
+    color: '#10B981',
+    desc: '护盾每 2 层即自动补充（原 3 层），每层开局额外获赠 +1 次反转机会',
+    shortDesc: '每2层补盾 · 开局+1反转',
+  },
+  {
+    id: 'frost_chime',
+    icon: '❄',
+    name: '破冰鸣弦',
+    requires: ['spring_thaw', 'strum_wind'],
+    color: '#38BDF8',
+    desc: '每融化破开 1 支冰封箭，立刻额外充能 +18% 共鸣能量',
+    shortDesc: '破冰+18%共鸣充能',
+  },
+];
+
+export function getActiveTowerSynergies(ownedIds = []) {
+  const owned = new Set(Array.isArray(ownedIds) ? ownedIds : []);
+  return TOWER_SYNERGIES.filter((syn) => syn.requires.every((id) => owned.has(id)));
+}
+
+export function getPotentialSynergyForChoice(choiceId, ownedIds = []) {
+  const owned = new Set(Array.isArray(ownedIds) ? ownedIds : []);
+  if (owned.has(choiceId)) return null;
+  return (
+    TOWER_SYNERGIES.find(
+      (syn) => syn.requires.includes(choiceId) && syn.requires.every((id) => id === choiceId || owned.has(id))
+    ) || null
+  );
+}
+
 export function getBlessingById(id) {
   return TOWER_BLESSING_MAP.get(id) || null;
 }
@@ -117,10 +172,13 @@ export function drawTowerBlessingChoices(weekKey, floor, rerollCount = 0, ownedI
   return pool.slice(0, 3).map((b) => b.id);
 }
 
-/** 根据已选祝福组合生成易传播的流派战报标签 */
+/** 根据已选祝福组合生成易传播的流派战报标签（优先展示觉醒羁绊名！） */
 export function getTowerBuildTitle(ownedIds = []) {
   const list = Array.isArray(ownedIds) ? ownedIds.filter((id) => TOWER_BLESSING_MAP.has(id)) : [];
   if (list.length === 0) return '纯技破塔流';
+  const syns = getActiveTowerSynergies(list);
+  if (syns.length >= 2) return `${syns[0].name}·双羁绊`;
+  if (syns.length === 1) return `觉醒·${syns[0].name}`;
   if (list.length >= 5) return '全祝福宗师流';
   const first = TOWER_BLESSING_MAP.get(list[0]);
   const second = list.length >= 2 ? TOWER_BLESSING_MAP.get(list[1]) : null;

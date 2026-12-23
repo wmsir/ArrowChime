@@ -842,7 +842,7 @@ export class ArrowChimeMiniGame {
       this.screen = 'play';
       return this._openLevelsModal('custom');
     }
-    if (id === 'daily' || id === 'rush' || id === 'weekly') return this._enterPlayMode(id, 0);
+    if (id === 'daily' || id === 'rush' || id === 'weekly' || id === 'endgame') return this._enterPlayMode(id, 0);
     return this._enterPlayMode(id, this.engine.getSavedLevelIdx(id));
   }
 
@@ -960,7 +960,34 @@ export class ArrowChimeMiniGame {
     if (res && res.ok && this.modal && this.modal.type === 'tower_boon') {
       this.modal.data.choices = res.choices;
       this.modal.data.rerollsLeft = res.rerollsLeft;
+      if (Array.isArray(res.synergies)) this.modal.data.synergies = res.synergies;
       this._dirty = true;
+    }
+  }
+
+  _retryEndgameWithHint() {
+    const run = (source) => {
+      this._clearVictorySongPreviewTimer();
+      this.audio.stopRecital();
+      this.screen = 'play';
+      this.engine.setPaused(false);
+      const ok = this.engine.retryEndgameWithOpeningHint({ source });
+      if (ok) {
+        this.modal = null;
+        this.hud = this.engine.getHudSnapshot();
+        this.engine.renderer.render(this.engine.state, 0.016, Date.now() / 1000);
+      }
+      this._dirty = true;
+    };
+    if (this.adManager.hasRewardedAd()) {
+      this.adManager.showRewardedVideo('endgame_hint_retry').then((r) => {
+        if (r.rewarded) run(r.source);
+        else if (r.error === 'fallback_limit') run('coins');
+        else if (r.reason !== 'busy') this._showToast('完整观看视频即可亮起残局首步破阵思路');
+        this._dirty = true;
+      });
+    } else {
+      run('coins');
     }
   }
 

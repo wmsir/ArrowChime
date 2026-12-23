@@ -53,7 +53,9 @@ import {
 } from './solver.js';
 import {
   drawTowerBlessingChoices,
+  getActiveTowerSynergies,
   getBlessingById,
+  getPotentialSynergyForChoice,
   getTowerBuildTitle,
   isValidBlessingId,
   MAX_DAILY_TOWER_COINS,
@@ -64,6 +66,7 @@ import {
   TOWER_MAX_REROLLS_PER_RUN,
   TOWER_REROLL_COST,
   TOWER_SHIELD_INTERVAL,
+  TOWER_SYNERGIES,
 } from './tower.js';
 import {
   buildSeasonGhost,
@@ -102,6 +105,9 @@ export {
   TOWER_MAX_REROLLS_PER_RUN,
   TOWER_REROLL_COST,
   TOWER_SHIELD_INTERVAL,
+  TOWER_SYNERGIES,
+  getActiveTowerSynergies,
+  getPotentialSynergyForChoice,
   DAILY_FREE_TICKETS,
   TICKET_REFILL_GRANT,
   MAX_DAILY_TICKET_AD_REFILLS,
@@ -335,6 +341,7 @@ export const ACHIEVEMENTS = [
   { id: 'relay_done', icon: '👥', name: '众志成城', desc: '参与一条破阵成功的群接龙' },
   { id: 'season_gold', icon: '🥇', name: '雅律新星', desc: '在清音赛季排位晋级「雅律」段位' },
   { id: 'season_king', icon: '👑', name: '清音王者', desc: '在清音赛季排位登顶「清音王者」段位' },
+  { id: 'endgame_1', icon: '🎯', name: '一箭定音', desc: '成功破解 1 道「每日极限残局」' },
 ];
 
 const VALID_SONG_IDS = new Set(SONGS.map((s) => s.id));
@@ -478,6 +485,8 @@ const DEFAULT_SAVE = {
     pitchCombos: 0,
     dailyCompletedDates: [],
     dailyStreak: 0,
+    endgameCompletedDates: [],
+    brilliantMoves: 0,
     weeklyCompletedKeys: [],
     songsPlayed: [],
     previewUsed: 0,
@@ -560,7 +569,7 @@ export function mergeSave(raw, nowTs = Date.now()) {
     for (const [k, rec] of Object.entries(base.completed)) {
       if (typeof k !== 'string' || !k.includes(':') || !rec || typeof rec !== 'object') continue;
       const modePrefix = k.split(':')[0];
-      if (!['classic', 'clear_all', 'twist', 'concert', 'echo', 'daily', 'weekly', 'custom'].includes(modePrefix)) continue;
+      if (!['classic', 'clear_all', 'twist', 'concert', 'echo', 'daily', 'weekly', 'custom', 'endgame'].includes(modePrefix)) continue;
       const stars = Math.max(1, Math.min(3, sanitizeNonNegInt(rec.stars, 1, 3)));
       const moves = sanitizeNonNegInt(rec.moves, 1, 99999);
       const timeNum = Number(rec.time);
@@ -905,6 +914,9 @@ export function mergeSave(raw, nowTs = Date.now()) {
   const dailyCompletedDates = Array.isArray(base.stats?.dailyCompletedDates)
     ? Array.from(new Set(base.stats.dailyCompletedDates.filter((d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d))))
     : [];
+  const endgameCompletedDates = Array.isArray(base.stats?.endgameCompletedDates)
+    ? Array.from(new Set(base.stats.endgameCompletedDates.filter((d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d))))
+    : [];
   const weeklyCompletedKeys = Array.isArray(base.stats?.weeklyCompletedKeys)
     ? Array.from(new Set(base.stats.weeklyCompletedKeys.filter((w) => typeof w === 'string' && /^\d{4}-W\d{2}$/.test(w))))
     : [];
@@ -1080,6 +1092,8 @@ export function mergeSave(raw, nowTs = Date.now()) {
       pitchCombos: sanitizeNonNegInt(base.stats?.pitchCombos, 0),
       dailyCompletedDates,
       dailyStreak: computeConsecutiveStreak(dailyCompletedDates, today),
+      endgameCompletedDates,
+      brilliantMoves: sanitizeNonNegInt(base.stats?.brilliantMoves, 0),
       weeklyCompletedKeys,
       songsPlayed,
       previewUsed: sanitizeNonNegInt(base.stats?.previewUsed, 0, 1),
@@ -1352,6 +1366,7 @@ export class ArrowChimeEngine {
       return Object.keys(sv.completed || {}).some((k) => k.startsWith(`${id}:`));
     }
     if (id === 'daily') return (sv.stats?.dailyCompletedDates || []).length > 0;
+    if (id === 'endgame') return (sv.stats?.endgameCompletedDates || []).length > 0;
     if (id === 'weekly') return (sv.stats?.weeklyCompletedKeys || []).length > 0;
     if (id === 'tower') return (sv.tower?.bestFloor || 0) > 0 || Boolean(sv.tower?.activeRun);
     if (id === 'season') return (sv.season?.matches || 0) > 0 || (sv.season?.totalStars || 0) > 0;
@@ -1379,6 +1394,7 @@ export class ArrowChimeEngine {
         classic: true,
         zen: true,
         season: reach('season'),
+        endgame: reach('endgame'),
         clear_all: reach('clear_all'),
         daily: reach('daily'),
         weekly: reach('weekly'),
@@ -1811,6 +1827,90 @@ export class ArrowChimeEngine {
     if (this.mode !== 'tower' || this.state?.isShareChallenge) return false;
     const run = this.save.tower?.activeRun;
     return Boolean(run && Array.isArray(run.blessings) && run.blessings.includes(id));
+  }
+
+  _hasTowerSynergy(synergyId) {
+    if (this.mode !== 'tower' || this.state?.isShareChallenge) return false;
+    const run = this.save.tower?.activeRun;
+    if (!run || !Array.isArray(run.blessings)) return false;
+    return getActiveTowerSynergies(run.blessings).some((syn) => syn.id === synergyId);
+  }
+
+  /** 🎯 每日极限残局：失败后看广告或用 15♪ 亮起首步最优思路重战 */
+  retryEndgameWithOpeningHint(options = {}) {
+    const source = options.source || 'ad';
+    if (source === 'coins') {
+      if ((this.save.coins || 0) < 15) {
+        this.ui.onToast?.(`♪ 音符币不足（首步思路需 15♪，当前 ${this.save.coins}♪）`, 2200);
+        return false;
+      }
+      this.save.coins -= 15;
+      this.analytics.track('coin_spend', { scene: 'endgame_hint_retry', cost: 15 }, this.save);
+    } else if (source === 'ad') {
+      this.analytics.track('ad_reward', { scene: 'endgame_hint_retry' }, this.save);
+    } else if (source === 'fallback') {
+      this.analytics.track('ad_fallback', { scene: 'endgame_hint_retry' }, this.save);
+    }
+    this.persistSave();
+    const ok = this.startLevel('endgame', this._getTodayKey(), {
+      skipAbandon: true,
+      openingHint: true,
+    });
+    if (ok) {
+      this.ui.onToast?.('🎯 已为你点亮残局首步破阵思路，一击定音！', 2400);
+    }
+    return ok;
+  }
+
+  /** 👑 关主战真 Boss：打断蓄力（放飞铃音箭 / 释放共鸣齐飞 / 妙手破局均可触发破防！） */
+  _interruptBoss(reasonLabel = '共鸣破防') {
+    const bs = this.state && this.state.bossState;
+    if (!bs) return false;
+    bs.counter = bs.interval;
+    bs.interruptedCount = (bs.interruptedCount || 0) + 1;
+    this.spawnRing(this.state.width * 0.5, this.state.height * 0.35, '#F59E0B', 2.8, 3.0);
+    this.spawnFloatText(this.state.width * 0.5, this.state.height * 0.22, `💥 ${reasonLabel}！打断关主蓄力`, '#D97706');
+    return true;
+  }
+
+  /** 👑 关主战真 Boss：每步推进蓄力，归零时施加 100% 可解的寒霜/催引干扰 */
+  _tickBossOnMove() {
+    const s = this.state;
+    const bs = s && s.bossState;
+    if (!bs || s.status !== 'playing') return;
+    bs.counter -= 1;
+    if (bs.counter > 0) return;
+
+    bs.counter = bs.interval;
+    bs.triggeredCount = (bs.triggeredCount || 0) + 1;
+    const active = this.getActiveArrows();
+
+    if (bs.ability === 'fuse') {
+      const bombTarget = active.find((a) => a.kind === 'bomb' && (a.bombFuse || 0) >= 4);
+      if (bombTarget) {
+        bombTarget.bombFuse = Math.max(3, bombTarget.bombFuse - 1);
+        bombTarget.flashTimer = 0.5;
+        bombTarget.flashColor = '#EF4444';
+        const mid = bombTarget.cells[Math.floor(bombTarget.cells.length / 2)];
+        this.spawnRing(mid[0], mid[1], '#EF4444', 1.6, 2.4);
+        this.spawnFloatText(mid[0], mid[1], '👑 关主催引 -1', '#DC2626');
+        return;
+      }
+    }
+
+    // 寒霜封印：仅选择 1 支非蓝箭的普通闲置箭套 2 层霜冻（2 步后自动破冰，绝不制造死锁！）
+    const normalCandidates = active.filter((a) => a.kind === 'normal' && a.state === 'idle');
+    if (normalCandidates.length > 1) {
+      const target = normalCandidates[bs.triggeredCount % normalCandidates.length];
+      target.kind = 'ice';
+      target.iceCount = 2;
+      target.flashTimer = 0.55;
+      target.flashColor = '#38BDF8';
+      const mid = target.cells[Math.floor(target.cells.length / 2)];
+      this.spawnRing(mid[0], mid[1], '#0284C7', 1.7, 2.5);
+      this.spawnFloatText(mid[0], mid[1], '👑 关主寒霜封印!', '#0284C7');
+      this.audio.playIceCrack?.(false);
+    }
   }
 
   // === 👑 清音赛季排位（月度 7 大段位 1v1 竞速 + 勇者积分 + BO3 晋级赛 + 软继承） ===
@@ -2538,7 +2638,14 @@ export class ArrowChimeEngine {
     if (started && run.pendingChoices && run.pendingChoices.length > 0) {
       this.state.status = 'victory';
       this.state.victorySettled = true;
-      const choiceObjs = run.pendingChoices.map((id) => getBlessingById(id)).filter(Boolean);
+      const choiceObjs = run.pendingChoices
+        .map((id) => {
+          const obj = getBlessingById(id);
+          if (!obj) return null;
+          const syn = getPotentialSynergyForChoice(id, run.blessings);
+          return syn ? { ...obj, awakensSynergy: syn } : obj;
+        })
+        .filter(Boolean);
       this.ui.onTowerBlessingChoice?.({
         isTowerFloorClear: true,
         isBoss: run.floor % TOWER_BOSS_INTERVAL === 0,
@@ -2556,6 +2663,7 @@ export class ArrowChimeEngine {
         choices: choiceObjs,
         buildTitle: getTowerBuildTitle(run.blessings),
         blessings: run.blessings.map((id) => getBlessingById(id)).filter(Boolean),
+        synergies: getActiveTowerSynergies(run.blessings),
         moves: this.state.moves,
         parMoves: this.state.parMoves,
         elapsedSec: 0,
@@ -2620,7 +2728,15 @@ export class ArrowChimeEngine {
       ok: true,
       rerollsLeft: run.rerollsLeft,
       coins: this.save.coins,
-      choices: run.pendingChoices.map((id) => getBlessingById(id)).filter(Boolean),
+      synergies: getActiveTowerSynergies(run.blessings),
+      choices: run.pendingChoices
+        .map((id) => {
+          const obj = getBlessingById(id);
+          if (!obj) return null;
+          const syn = getPotentialSynergyForChoice(id, run.blessings);
+          return syn ? { ...obj, awakensSynergy: syn } : obj;
+        })
+        .filter(Boolean),
     };
   }
 
@@ -3163,7 +3279,7 @@ export class ArrowChimeEngine {
       const nextStep = Math.min(this.getJourneyCleared(), this.journeyStepIdx + 1);
       return { mode: 'journey', arg: nextStep, options: {} };
     }
-    if (this.mode === 'daily' || this.mode === 'weekly') {
+    if (this.mode === 'daily' || this.mode === 'weekly' || this.mode === 'endgame') {
       return { mode: 'journey', arg: this.getJourneyCleared(), options: {} };
     }
     if (this.mode === 'tower') {
@@ -3229,6 +3345,9 @@ export class ArrowChimeEngine {
     }
     if (this.mode === 'zen') {
       return this.startLevel('zen', this.zenStage || 0, { skipAbandon: true });
+    }
+    if (this.mode === 'endgame') {
+      return this.startLevel('endgame', this.state.spec?.date || this._getTodayKey(), { skipAbandon: true });
     }
     if (this.mode === 'season') {
       return this.startSeasonMatch({ skipAbandon: true, force: true });
@@ -3340,7 +3459,7 @@ export class ArrowChimeEngine {
     }
 
     const arg =
-      mode === 'daily'
+      mode === 'daily' || mode === 'endgame'
         ? options.challengeMeta?.date || (typeof idxOrSpec === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(idxOrSpec) ? idxOrSpec : this._getTodayKey())
         : mode === 'weekly'
           ? options.challengeMeta?.week || (typeof idxOrSpec === 'string' && /^\d{4}-W\d{2}$/.test(idxOrSpec) ? idxOrSpec : this._getWeekKey())
@@ -3420,10 +3539,13 @@ export class ArrowChimeEngine {
     const relayOpt = options.relay && typeof options.relay === 'object' && mode === 'custom' ? options.relay : null;
 
     // 试炼塔开局祝福应用（零改 DAG，100% 保持可解性）
-    let initUndoCharges = mode === 'rush' || mode === 'season' ? 1 : 2;
+    let initUndoCharges = mode === 'rush' || mode === 'season' || mode === 'endgame' ? 1 : 2;
     let initSightlines = Boolean(this.state.showSightlines);
     let eagleEyePrevSightlines = initSightlines;
     let eagleEyeRemainingSec = 0;
+    const activeTowerSynergies = towerRun && Array.isArray(towerRun.blessings) ? getActiveTowerSynergies(towerRun.blessings) : [];
+    const hasIronAegis = activeTowerSynergies.some((syn) => syn.id === 'iron_aegis');
+    const hasStillWaters = activeTowerSynergies.some((syn) => syn.id === 'still_waters');
     if (towerRun && Array.isArray(towerRun.blessings)) {
       if (towerRun.blessings.includes('spring_thaw')) {
         for (const a of runtimeArrows) {
@@ -3465,11 +3587,29 @@ export class ArrowChimeEngine {
     const failAssistActive = consecutiveFails >= 2;
     const failAssistObjective =
       mode === 'custom' && built.spec?.objective ? built.spec.objective : MODE_INFO[mode]?.objective || 'free_blue';
-    const freeOpeningHint = failAssistActive
-      ? failAssistObjective === 'echo'
-        ? getEchoHint(runtimeArrows, built.width, built.height, 1)
-        : getOptimalHint(runtimeArrows, built.width, built.height, failAssistObjective)
+    const openingHintArrow =
+      options.openingHint || failAssistActive
+        ? failAssistObjective === 'echo'
+          ? getEchoHint(runtimeArrows, built.width, built.height, 1)
+          : getOptimalHint(runtimeArrows, built.width, built.height, failAssistObjective)
+        : null;
+    const journeyObj = this.journeyStepIdx != null ? getJourneyStep(this.journeyStepIdx) : null;
+    const isTrueBoss =
+      !isShareChallenge &&
+      ((journeyObj && journeyObj.isBoss) || (mode === 'tower' && Boolean(built.spec?.isTowerBoss)));
+    const bossAbility = (built.spec?.num || 1) % 2 === 0 ? 'frost' : 'fuse';
+    const bossState = isTrueBoss
+      ? {
+          name: mode === 'tower' ? `F${built.spec.floor || 5} 塔主` : `第${journeyObj.num}关 关主`,
+          interval: 4,
+          counter: 4,
+          ability: bossAbility,
+          abilityLabel: bossAbility === 'fuse' ? '催引/寒霜' : '寒霜封印',
+          interruptedCount: 0,
+          triggeredCount: 0,
+        }
       : null;
+    const isEndgame = mode === 'endgame';
     const relayLives = relayOpt ? Math.max(1, Math.min(3, Number(relayOpt.lives) || 3)) : 0;
 
     // 🎲 应用已装备的幸运奇遇锦囊（仅限竞技模式且非好友分享/续波）
@@ -3546,11 +3686,14 @@ export class ArrowChimeEngine {
       towerBlessings: towerRun ? towerRun.blessings.slice() : [],
       status: 'playing',
       bonusClearing: false,
-      lives: relayOpt ? relayLives : towerRun ? Math.max(1, Number(towerRun.lives) || TOWER_MAX_LIVES) : 3,
-      maxLives: 3,
+      lives: isEndgame ? 1 : relayOpt ? relayLives : towerRun ? Math.max(1, Number(towerRun.lives) || TOWER_MAX_LIVES) : 3,
+      maxLives: isEndgame ? 1 : 3,
+      moveLimit: isEndgame ? built.spec.moveLimit || built.parMoves + 1 : 0,
       moves: 0,
       parMoves: built.parMoves,
-      journey: this.journeyStepIdx != null ? getJourneyStep(this.journeyStepIdx) : null,
+      journey: journeyObj,
+      bossState,
+      towerSynergies: activeTowerSynergies,
       echo: echoMeta
         ? {
             phrase: echoMeta.phrase.slice(),
@@ -3592,10 +3735,14 @@ export class ArrowChimeEngine {
       idleNudge: false,
       idleNudged: false,
       hoveredId: null,
-      hintArrowId: freeOpeningHint ? freeOpeningHint.id : null,
+      hintArrowId: openingHintArrow ? openingHintArrow.id : null,
       showSightlines: initSightlines,
       toolMode: 'normal',
-      reverseCharges: relayOpt ? 0 : built.spec.reverseCharges != null ? built.spec.reverseCharges : mode === 'rush' ? 1 : 2,
+      reverseCharges:
+        isEndgame || relayOpt
+          ? 0
+          : (built.spec.reverseCharges != null ? built.spec.reverseCharges : mode === 'rush' ? 1 : 2) +
+            (hasIronAegis ? 1 : 0),
       spec: built.spec,
       shape: built.shape,
       musicTier: 0,
@@ -3613,6 +3760,22 @@ export class ArrowChimeEngine {
     this._refreshOnboardingGuide();
     this.renderer.resetCamera(built.width, built.height);
     this._syncAmbientAudio();
+
+    // 🌊 试炼塔【静水深流】羁绊：每层开局自动免费放飞外围 2 支普通自由箭！
+    if (mode === 'tower' && hasStillWaters && !isShareChallenge) {
+      let clearedAuto = 0;
+      for (let k = 0; k < 2; k++) {
+        const curActive = this.getActiveArrows();
+        const freeNormals = getFreeArrows(curActive, built.width, built.height).filter((a) => a.kind === 'normal');
+        if (freeNormals.length === 0) break;
+        const aMap = new Map(curActive.map((a) => [a.id, a]));
+        this.launchArrowEscape(freeNormals[0], aMap, { skipUndo: true, freeMove: true, isChordBurst: true });
+        clearedAuto++;
+      }
+      if (clearedAuto > 0) {
+        this.ui.onToast?.(`🌊 羁绊【静水深流】触发：开局自动破除外围 ${clearedAuto} 箭！`, 2000);
+      }
+    }
     this.analytics.track(
       'level_start',
       {
@@ -4141,6 +4304,7 @@ export class ArrowChimeEngine {
     const todayKey = this._getTodayKey();
     const weekKey = this._getWeekKey();
     const dailyRec = this.save.completed[`daily:daily-${todayKey}`] || null;
+    const endgameRec = this.save.completed[`endgame:endgame-${todayKey}`] || null;
     const weeklyRec = this.save.completed[`weekly:weekly-${weekKey}`] || null;
     const diffTier = s.spec?.diffTier || formatDifficultyTier(s.spec?.difficulty || 1.0);
     const phraseProgress = this.melody.getPhraseProgress();
@@ -4168,6 +4332,11 @@ export class ArrowChimeEngine {
       shouldAutoEnterFirstLevel: this.shouldAutoEnterFirstLevel(),
       dailyCompletedToday: Boolean(dailyRec),
       dailyTodayRecord: dailyRec,
+      endgameCompletedToday: Boolean(endgameRec),
+      moveLimit: Number(s.moveLimit) || 0,
+      maxLives: Number(s.maxLives) || 3,
+      bossState: s.bossState ? { ...s.bossState } : null,
+      towerSynergies: (s.towerSynergies || []).slice(),
       weeklyCompletedThisWeek: Boolean(weeklyRec),
       weeklyRecord: weeklyRec,
       canRepairStreak: this.canRepairYesterdayStreak(),
@@ -4625,6 +4794,7 @@ export class ArrowChimeEngine {
       return;
     }
     if (arrow.state !== 'idle') return;
+    const wasHintedArrow = this.state.hintArrowId != null && this.state.hintArrowId === arrow.id;
     const echo = this.state.echo;
     if (echo && !this.state.bonusClearing) {
       if (echo.demoActive) {
@@ -4651,7 +4821,7 @@ export class ArrowChimeEngine {
     const check = checkArrowEscape(arrow, activeMap, occ, this.state.width, this.state.height);
 
     if (check.ok) {
-      this.launchArrowEscape(arrow, activeMap);
+      this.launchArrowEscape(arrow, activeMap, { wasHintedArrow });
     } else if (check.reason === 'ice') {
       arrow.flashTimer = 0.25;
       arrow.flashColor = '#38BDF8';
@@ -4727,6 +4897,11 @@ export class ArrowChimeEngine {
   launchArrowEscape(arrow, activeMap, options = {}) {
     const s = this.state;
     const now = this.nowSec;
+    const activeBeforeList =
+      !options.isChordBurst && !options.freeMove && !s.bonusClearing ? this.getActiveArrows() : null;
+    const beforeFreeIds = activeBeforeList
+      ? new Set(getFreeArrows(activeBeforeList, s.width, s.height).map((a) => a.id))
+      : null;
 
     if (!options.skipUndo) {
       this._pushUndoSnapshot();
@@ -4957,6 +5132,7 @@ export class ArrowChimeEngine {
     let lowestBomb = Infinity;
     const iceDelta = firedChime ? 2 : 1;
 
+    const hasFrostChimeSynergy = this._hasTowerSynergy('frost_chime');
     for (const rem of remainingActive) {
       if (rem.kind === 'ice' && (rem.iceCount || 0) > 0) {
         rem.iceCount = Math.max(0, rem.iceCount - iceDelta);
@@ -4966,6 +5142,10 @@ export class ArrowChimeEngine {
           anyIceMelted = true;
           this.spawnRing(mid[0], mid[1], '#0EA5E9', 1.15);
           this.spawnFloatText(mid[0], mid[1], '❄ 破冰!', '#0284C7');
+          if (hasFrostChimeSynergy && !s.chordReady) {
+            s.harmonyCharge = Math.min(100, s.harmonyCharge + 18);
+            if (s.harmonyCharge >= 100) s.chordReady = true;
+          }
         } else {
           anyIceCracked = true;
         }
@@ -4990,6 +5170,41 @@ export class ArrowChimeEngine {
     else if (anyIceCracked) this.audio.playIceCrack?.(false);
     if (lowestBomb > 0 && lowestBomb <= 3 && !freedBlue) {
       this.audio.playBombTick?.(lowestBomb <= 2);
+    }
+
+    // ✨「妙手破局」检测：不靠提示一手解放 ≥3 支原本受阻的箭头 → 金光夸赞 + 额外充能 + 打断关主蓄力！
+    let scoredBrilliant = false;
+    if (
+      beforeFreeIds &&
+      !options.wasHintedArrow &&
+      !freedBlue &&
+      s.status === 'playing' &&
+      remainingActive.length > 0
+    ) {
+      const afterFree = getFreeArrows(remainingActive, s.width, s.height);
+      const newlyFreed = afterFree.filter((a) => !beforeFreeIds.has(a.id)).length;
+      if (newlyFreed >= 3) {
+        scoredBrilliant = true;
+        this.save.stats.brilliantMoves = (this.save.stats.brilliantMoves || 0) + 1;
+        const [bhx, bhy] = getHead(arrow);
+        this.spawnRing(bhx, bhy, '#F59E0B', 2.4, 2.8);
+        this.spawnFloatText(bhx, bhy - 0.7, `✨ 妙手破局! +${newlyFreed}路通`, '#D97706');
+        if (!s.relay && !(s.echo && !s.bonusClearing)) {
+          s.harmonyCharge = Math.min(100, s.harmonyCharge + 12);
+          if (s.harmonyCharge >= 100 && !s.chordReady) s.chordReady = true;
+        }
+      }
+    }
+
+    // 👑 关主战真 Boss 蓄力推进 / 铃音与妙手打断破防
+    if (s.bossState && s.status === 'playing' && !freedBlue && !options.freeMove) {
+      if (firedChime) {
+        this._interruptBoss('铃音破防');
+      } else if (scoredBrilliant) {
+        this._interruptBoss('妙手破防');
+      } else if (!options.isChordBurst) {
+        this._tickBossOnMove();
+      }
     }
 
     s.boardRevision = (s.boardRevision || 0) + 1;
@@ -5065,6 +5280,24 @@ export class ArrowChimeEngine {
       }
     } else if (remainingActive.length === 0) {
       this.handleVictory('all_cleared');
+    } else if (this.mode === 'endgame' && s.moveLimit > 0 && s.moves >= s.moveLimit && this.state.status === 'playing') {
+      s.status = 'gameover';
+      this.audio.playGameOver?.();
+      this.emitHud();
+      this._schedule(() => {
+        this.ui.onGameOver?.({
+          cause: 'move_limit',
+          mode: 'endgame',
+          canRevive: false,
+          moves: s.moves,
+          moveLimit: s.moveLimit,
+          parMoves: s.parMoves,
+          globalPassRate: s.spec?.globalPassRate || 22,
+          spec: s.spec,
+          fingerprint: s.fingerprint,
+          initialBoard: s.initialBoard,
+        });
+      }, 320);
     } else if (s.relay && s.relay.role === 'active' && s.relay.turnMoves >= RELAY_MOVES_PER_TURN && this.state.status === 'playing') {
       this._finishRelayTurn('turn_end');
     } else if (s.relay && s.relay.role === 'active' && RELAY_MOVES_PER_TURN - s.relay.turnMoves === 1) {
@@ -5102,19 +5335,27 @@ export class ArrowChimeEngine {
     this.audio.playChordBurst?.();
     this.haptic.success?.();
 
-    // U2 金色扩张声波冲击
+    // U2 金色扩张声波冲击 + 打断关主蓄力
     this.spawnRing(s.width * 0.5, s.height * 0.5, '#F59E0B', Math.max(s.width, s.height) * 0.42, 3.6);
+    if (s.bossState) this._interruptBoss('共鸣齐飞');
 
     let fired = 0;
-    const maxHits = this._hasTowerBlessing('strum_wind') ? 4 : 3;
+    const hasSkySurge = this._hasTowerSynergy('sky_surge');
+    const maxHits = hasSkySurge ? 5 : this._hasTowerBlessing('strum_wind') ? 4 : 3;
+    const maxDomino = hasSkySurge ? 2 : 1;
+    let dominoFired = 0;
     const objective = this.getCurrentObjective();
     let prevHead = null;
 
     const fireOne = () => {
-      if (this.state.status !== 'playing' || fired >= maxHits) return;
+      if (this.state.status !== 'playing') return;
+      const isDomino = fired >= maxHits;
+      if (isDomino && dominoFired >= maxDomino) return;
       const active = this.getActiveArrows();
       if (active.length === 0) return;
-      const best = this._bestHint(active, objective);
+      const best = isDomino
+        ? getFreeArrows(active, this.state.width, this.state.height).find((a) => a.kind === 'normal' && a.state === 'idle')
+        : this._bestHint(active, objective);
       if (!best || best.state !== 'idle') return;
       const activeMap = new Map(active.map((a) => [a.id, a]));
       const curHead = getHead(best);
@@ -5125,25 +5366,37 @@ export class ArrowChimeEngine {
           y1: prevHead[1],
           x2: curHead[0],
           y2: curHead[1],
-          color: '#F59E0B',
+          color: isDomino ? '#06B6D4' : '#F59E0B',
           age: 0,
           life: 0.42,
         });
       }
       prevHead = [curHead[0], curHead[1]];
-      fired++;
+      if (isDomino) {
+        dominoFired++;
+        this.spawnFloatText(curHead[0], curHead[1] - 0.5, `🌊 连锁追击 ×${dominoFired}!`, '#0284C7');
+      } else {
+        fired++;
+      }
       this.launchArrowEscape(best, activeMap, {
         skipUndo: true,
         isChordBurst: true,
-        freeMove: fired > 1,
+        freeMove: fired > 1 || isDomino,
       });
-      if (fired < maxHits && this.state.status === 'playing') {
+      if ((fired < maxHits || dominoFired < maxDomino) && this.state.status === 'playing') {
         this._schedule(fireOne, 75);
       }
     };
 
     fireOne();
-    this.ui.onToast?.(maxHits >= 4 ? '✨ 疾风共鸣齐飞！华彩四连破阵！' : '✨ 和弦共鸣齐飞！华彩三连破阵！', 1800);
+    this.ui.onToast?.(
+      hasSkySurge
+        ? '🌩 觉醒【天籁狂潮】！五连齐飞+双连锁追击！'
+        : maxHits >= 4
+          ? '✨ 疾风共鸣齐飞！四连破阵+连锁追击！'
+          : '✨ 和弦共鸣齐飞！华彩连破+追击！',
+      1800
+    );
     this.emitHud();
     return true;
   }
@@ -5449,7 +5702,11 @@ export class ArrowChimeEngine {
         this.ui.onGameOver?.({
           cause: 'hearts',
           mode: this.mode,
-          canRevive: !this.reviveUsed,
+          canRevive: !this.reviveUsed && this.mode !== 'endgame',
+          moves: s.moves,
+          moveLimit: s.moveLimit || 0,
+          parMoves: s.parMoves,
+          globalPassRate: s.spec?.globalPassRate || 22,
           consecutiveFails,
           failAssistNextRetry,
           winStreak: this.save.winStreak?.current || 0,
@@ -5537,9 +5794,14 @@ export class ArrowChimeEngine {
 
       const floor = run.floor;
       const hasGolden = run.blessings.includes('golden_score');
+      const activeSyns = getActiveTowerSynergies(run.blessings);
+      const hasSkySurge = activeSyns.some((syn) => syn.id === 'sky_surge');
+      const hasIronAegis = activeSyns.some((syn) => syn.id === 'iron_aegis');
       const isBoss = floor % TOWER_BOSS_INTERVAL === 0;
       const floorScore = Math.round(
-        (120 + floor * 25 + s.lives * 30 + Math.max(0, s.parMoves - s.moves) * 10) * (hasGolden ? 1.25 : 1)
+        (120 + floor * 25 + s.lives * 30 + Math.max(0, s.parMoves - s.moves) * 10) *
+          (hasGolden ? 1.25 : 1) *
+          (hasSkySurge ? 1.2 : 1)
       );
       run.score += floorScore;
       run.lives = Math.max(1, Math.min(TOWER_MAX_LIVES, s.lives));
@@ -5553,7 +5815,8 @@ export class ArrowChimeEngine {
 
       if (run.blessings.includes('aegis_shield')) {
         run.shieldFloorsSince = (run.shieldFloorsSince || 0) + 1;
-        if (run.shieldFloorsSince >= TOWER_SHIELD_INTERVAL) {
+        const shieldNeeded = hasIronAegis ? 2 : TOWER_SHIELD_INTERVAL;
+        if (run.shieldFloorsSince >= shieldNeeded) {
           run.shieldReady = true;
           run.shieldFloorsSince = 0;
         }
@@ -5607,8 +5870,16 @@ export class ArrowChimeEngine {
         canDoubleCoins: false,
         rerollsLeft: run.rerollsLeft,
         rerollCost: TOWER_REROLL_COST,
-        choices: run.pendingChoices.map((id) => getBlessingById(id)).filter(Boolean),
+        choices: run.pendingChoices
+          .map((id) => {
+            const b = getBlessingById(id);
+            if (!b) return null;
+            const syn = getPotentialSynergyForChoice(id, run.blessings);
+            return syn ? { ...b, awakensSynergy: syn } : b;
+          })
+          .filter(Boolean),
         blessings: run.blessings.map((id) => getBlessingById(id)).filter(Boolean),
+        synergies: activeSyns,
         buildTitle: getTowerBuildTitle(run.blessings),
         moves: s.moves,
         parMoves: s.parMoves,
@@ -5797,6 +6068,13 @@ export class ArrowChimeEngine {
         this.save.stats.dailyStreak = computeConsecutiveStreak(this.save.stats.dailyCompletedDates, today);
         if (this.save.stats.dailyCompletedDates.length >= 3) this._unlockAchievement('daily_3');
         this._recordDailyQuest('dailyClear', 1, 'sum');
+      } else if (this.mode === 'endgame') {
+        const today = this._getTodayKey();
+        if (!Array.isArray(this.save.stats.endgameCompletedDates)) this.save.stats.endgameCompletedDates = [];
+        if (!this.save.stats.endgameCompletedDates.includes(today)) {
+          this.save.stats.endgameCompletedDates.push(today);
+        }
+        this._unlockAchievement('endgame_1');
       } else if (this.mode === 'weekly') {
         const wk = this._getWeekKey();
         if (!this.save.stats.weeklyCompletedKeys.includes(wk)) {
@@ -5812,6 +6090,7 @@ export class ArrowChimeEngine {
       if (isFirstClear) {
         baseCoins = 8 + stars * 4 + 10;
         if (this.mode === 'weekly') baseCoins += 25;
+        if (this.mode === 'endgame') baseCoins += 15;
         if (concertGrade === 'SSS') baseCoins += 15;
         else if (concertGrade === 'SS') baseCoins += 10;
         else if (concertGrade === 'S') baseCoins += 5;
@@ -6051,7 +6330,7 @@ export class ArrowChimeEngine {
     const s = this.state;
     if (s.relay) return `回到我的主线第 ${this.getJourneyCleared() + 1} 关 →`;
     if (this.journeyStepIdx == null || !isCampaignMode(this.mode) || s.isShareChallenge) {
-      if (this.mode === 'daily' || this.mode === 'weekly') return `继续主线第 ${this.getJourneyCleared() + 1} 关 →`;
+      if (this.mode === 'daily' || this.mode === 'weekly' || this.mode === 'endgame') return `继续主线第 ${this.getJourneyCleared() + 1} 关 →`;
       return '';
     }
     const nextIdx = Math.min(this.getJourneyCleared(), this.journeyStepIdx + 1);
@@ -6084,6 +6363,10 @@ export class ArrowChimeEngine {
     if (this.mode === 'season') {
       this.ui.onToast?.('⚔ 排位赛禁用智能提示，凭实力冲击清音王者！', 2000);
       return { ok: false, reason: 'season_disabled' };
+    }
+    if (this.mode === 'endgame') {
+      this.ui.onToast?.('🎯 极限残局禁用局中提示，失手后可解锁首步思路重战！', 2200);
+      return { ok: false, reason: 'endgame_disabled' };
     }
     const isFreeOnboarding = this.mode === 'classic' && this.levelIdx < 5;
     if (!isFreeOnboarding) {
@@ -6152,6 +6435,7 @@ export class ArrowChimeEngine {
     const s = this.state;
     if (s.relay) return '👥 接龙棋盘需要每棒原样传下去，暂不开放该道具';
     if (tool === 'reverse' && s.echo) return '🎧 听音复刻中音符顺序固定，不开放反转';
+    if (tool === 'reverse' && this.mode === 'endgame') return '🎯 极限残局仅靠纯步法破局，不开放反转';
     if (this.mode === 'season' && (tool === 'buy_reverse' || tool === 'buy_undo')) {
       return '⚔ 排位赛每局固定 1 次撤回与 1 次反转，不可中途补买';
     }
@@ -6199,7 +6483,7 @@ export class ArrowChimeEngine {
   }
 
   reviveWithCoins() {
-    if (this.mode === 'season') return false;
+    if (this.mode === 'season' || this.mode === 'endgame') return false;
     if (this.reviveUsed || this.state.status !== 'gameover') return false;
     if (this.save.coins < COIN_REVIVE_COST) {
       this.ui.onToast?.(`🎵 音符币不足（续命需 ${COIN_REVIVE_COST}，当前 ${this.save.coins}）`);
@@ -6464,7 +6748,7 @@ export class ArrowChimeEngine {
   }
 
   continueBonusClearing() {
-    if (this.mode === 'tower' || this.mode === 'season') return false;
+    if (this.mode === 'tower' || this.mode === 'season' || this.mode === 'endgame') return false;
     this.state.status = 'playing';
     this.state.bonusClearing = true;
     this.emitHud();
@@ -6473,7 +6757,7 @@ export class ArrowChimeEngine {
   }
 
   revive(options = {}) {
-    if (this.reviveUsed || this.state.status !== 'gameover' || this.state.relay || this.mode === 'season') return false;
+    if (this.reviveUsed || this.state.status !== 'gameover' || this.state.relay || this.mode === 'season' || this.mode === 'endgame') return false;
     const source = options.source || 'ad';
     this.reviveUsed = true;
     this.state.lives = 1;

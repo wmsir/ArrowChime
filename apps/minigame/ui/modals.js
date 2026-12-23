@@ -635,11 +635,11 @@ function renderTowerBoonModal(app, ctx, W, mx, my, mw, mh, snap) {
     const cx = mx + 14;
     const cw = mw - 28;
 
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.09)';
+    ctx.fillStyle = b.awakensSynergy ? 'rgba(245, 158, 11, 0.18)' : 'rgba(255, 255, 255, 0.09)';
     rrect(ctx, cx, cy, cw, cardH, 14);
     ctx.fill();
-    ctx.strokeStyle = b.color || 'rgba(251, 191, 36, 0.48)';
-    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = b.awakensSynergy ? '#FDE047' : b.color || 'rgba(251, 191, 36, 0.48)';
+    ctx.lineWidth = b.awakensSynergy ? 2 : 1.4;
     ctx.stroke();
 
     // 左侧流派色圆标
@@ -658,7 +658,7 @@ function renderTowerBoonModal(app, ctx, W, mx, my, mw, mh, snap) {
     ctx.textAlign = 'center';
     ctx.fillText(cleanCanvasText(b.icon || '✦'), icx, icy + 1);
 
-    // 中部名称 + 流派标签 + 效果描述
+    // 中部名称 + 流派标签 / 羁绊觉醒徽章 + 效果描述
     const textX = icx + iconR + 10;
     const textW = cw - (textX - cx) - 56;
     ctx.textAlign = 'left';
@@ -668,7 +668,20 @@ function renderTowerBoonModal(app, ctx, W, mx, my, mw, mh, snap) {
     ctx.fillText(nameStr, textX, cy + cardH * 0.31);
     const nameW = ctx.measureText(nameStr).width;
 
-    if (b.tag && nameW + 48 < textW + 20) {
+    if (b.awakensSynergy) {
+      const synLbl = `⚡觉醒:${b.awakensSynergy.name}`;
+      const tx = textX + nameW + 5;
+      const maxBadgeW = Math.max(46, textW + 14 - nameW - 6);
+      ctx.font = 'bold 9px sans-serif';
+      const bw = Math.min(maxBadgeW, ctx.measureText(synLbl).width + 10);
+      ctx.fillStyle = '#F59E0B';
+      rrect(ctx, tx, cy + cardH * 0.31 - 9, bw, 17, 8);
+      ctx.fill();
+      ctx.fillStyle = '#1E1038';
+      ctx.textAlign = 'center';
+      ctx.fillText(fitCanvasText(ctx, synLbl, bw - 6), tx + bw * 0.5, cy + cardH * 0.31);
+      ctx.textAlign = 'left';
+    } else if (b.tag && nameW + 48 < textW + 20) {
       const tx = textX + nameW + 6;
       ctx.fillStyle = 'rgba(253, 224, 71, 0.2)';
       rrect(ctx, tx, cy + cardH * 0.31 - 9, 44, 17, 8);
@@ -680,9 +693,10 @@ function renderTowerBoonModal(app, ctx, W, mx, my, mw, mh, snap) {
       ctx.textAlign = 'left';
     }
 
-    ctx.fillStyle = '#E2E8F0';
+    ctx.fillStyle = b.awakensSynergy ? '#FEF08A' : '#E2E8F0';
     ctx.font = '10px sans-serif';
-    const descLines = wrapCanvasLines(ctx, cleanCanvasText, b.desc || b.shortDesc || '', textW, '10px sans-serif', 2);
+    const descText = b.awakensSynergy ? `${b.shortDesc} · 羁绊：${b.awakensSynergy.desc}` : b.desc || b.shortDesc || '';
+    const descLines = wrapCanvasLines(ctx, cleanCanvasText, descText, textW, '10px sans-serif', 2);
     if (descLines.length <= 1) {
       ctx.fillText(descLines[0] || '', textX, cy + cardH * 0.68);
     } else {
@@ -770,6 +784,7 @@ function renderGameOverModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
   const d = app.modal.data || {};
   const isTimeout = d.cause === 'timeout';
   const isTower = d.mode === 'tower';
+  const isEndgame = d.mode === 'endgame';
   const hasAd = app.adManager.hasRewardedAd();
   const compact = mh < 340;
 
@@ -795,7 +810,11 @@ function renderGameOverModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
     ? `⏰ 限时结束 · 连闯 ${d.rushStage || 0} 关`
     : isTower
       ? `🗼 止步试炼塔 F${d.towerFloor || 1}`
-      : '💔 红心耗尽';
+      : isEndgame
+        ? d.cause === 'move_limit'
+          ? '🎯 残局失手 · 步数耗尽'
+          : '🎯 残局失手 · 误触箭阵'
+        : '💔 红心耗尽';
   ctx.fillText(headText, W * 0.5, my + (compact ? 36 : 44));
 
   ctx.fillStyle = pal.muted;
@@ -804,9 +823,11 @@ function renderGameOverModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
     ? `本局总分 ${d.rushScore || 0}（最高 ${d.bestRush || 0} 关）`
     : isTower
       ? `流派【${d.towerBuild || '纯技破塔流'}】 · 本轮积分 ${d.towerScore || 0}`
-      : hasAd
-        ? '观看赞助短片即可续命 +1 心并保留当前棋盘'
-        : `可用 ${COIN_REVIVE_COST} 音符币续命 +1 心（当前余额 ${snap.coins}♪）`;
+      : isEndgame
+        ? `今日全网一次破局率约 ${d.globalPassRate || 22}% · 最优 ${d.parMoves || 5} 步`
+        : hasAd
+          ? '观看赞助短片即可续命 +1 心并保留当前棋盘'
+          : `可用 ${COIN_REVIVE_COST} 音符币续命 +1 心（当前余额 ${snap.coins}♪）`;
   ctx.fillText(fitCanvasText(ctx, subMsg, mw - 30), W * 0.5, my + (compact ? 66 : 78));
 
   // B4 琴心连胜 >= 2：续命键上方柔和提示续命可保连胜；或同关连败 >= 2 展示温和护航提示！
@@ -839,8 +860,21 @@ function renderGameOverModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
     cursorY += 36;
   }
 
-  // 主按钮 1：续命复活（严格保持 GameOver 主按钮为复活/重玩！）
-  if (d.canRevive) {
+  // 主按钮 1：极限残局亮首步思路重战 / 常规续命复活
+  if (isEndgame) {
+    ctx.fillStyle = pal.primaryBg;
+    rrect(ctx, mx + 20, cursorY, mw - 40, 44, 13);
+    ctx.fill();
+    ctx.fillStyle = pal.primaryFg;
+    ctx.font = 'bold 14px sans-serif';
+    ctx.fillText(
+      hasAd ? '📺 看视频亮首步思路重战' : '♪ 15币亮首步思路重战',
+      W * 0.5,
+      cursorY + 22
+    );
+    app._addBtn(mx + 20, cursorY, mw - 40, 44, () => app._retryEndgameWithHint());
+    cursorY += 54;
+  } else if (d.canRevive) {
     ctx.fillStyle = pal.primaryBg;
     rrect(ctx, mx + 20, cursorY, mw - 40, 44, 13);
     ctx.fill();
@@ -874,12 +908,16 @@ function renderGameOverModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
   }
 
   // 主按钮 2：重新挑战本关（塔模式明确标注从 F1 重新攀塔）
-  ctx.fillStyle = d.canRevive ? pal.surfaceAlt : pal.primaryBg;
+  ctx.fillStyle = d.canRevive || isEndgame ? pal.surfaceAlt : pal.primaryBg;
   rrect(ctx, mx + 20, cursorY, mw - 40, 42, 13);
   ctx.fill();
-  ctx.fillStyle = d.canRevive ? pal.text : pal.primaryFg;
+  ctx.fillStyle = d.canRevive || isEndgame ? pal.text : pal.primaryFg;
   ctx.font = 'bold 14px sans-serif';
-  ctx.fillText(isTower ? '↻ 放弃本轮 · 从 F1 重爬' : '↻ 重新挑战本关', W * 0.5, cursorY + 21);
+  ctx.fillText(
+    isTower ? '↻ 放弃本轮 · 从 F1 重爬' : isEndgame ? '↻ 直接重新推演残局' : '↻ 重新挑战本关',
+    W * 0.5,
+    cursorY + 21
+  );
   app._addBtn(mx + 20, cursorY, mw - 40, 42, () => app._restartCurrentLevel());
   cursorY += 52;
 

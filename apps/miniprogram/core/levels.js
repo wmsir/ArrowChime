@@ -115,6 +115,13 @@ export const MODE_INFO = {
     subtitle: '1v1 同段位限时竞速破阵，胜者加星晋级，冲击清音王者！',
     objective: 'free_blue',
   },
+  endgame: {
+    id: 'endgame',
+    banner: '每日极限残局',
+    title: '每日残局',
+    subtitle: '一箭定音！仅 1 颗红心 + 严格限步，一步算错满盘皆输！',
+    objective: 'free_blue',
+  },
 };
 
 /** 10 大百关主题章节（每 100 关独立主题剪影池、主打曲目、专属大关主与章节宝箱） */
@@ -823,6 +830,48 @@ export function buildLevel(mode, levelIndexOrSpec) {
     const tierIdx = isObj ? Math.max(0, Number(levelIndexOrSpec.tierIdx) || 0) : 0;
     const matchIdx = isObj ? Math.max(0, Number(levelIndexOrSpec.matchIdx) || 0) : Math.max(0, Number(levelIndexOrSpec) || 0);
     spec = buildSeasonMatchSpec(sk, tierIdx, matchIdx, formatDifficultyTier);
+  } else if (mode === 'endgame') {
+    const today =
+      typeof levelIndexOrSpec === 'string' && levelIndexOrSpec
+        ? levelIndexOrSpec
+        : levelIndexOrSpec && typeof levelIndexOrSpec === 'object' && levelIndexOrSpec.date
+          ? levelIndexOrSpec.date
+          : getTodayKey();
+    const h = hashString(`${GENERATOR_VERSION}:endgame:${today}`);
+    const endgameShapes = ['diamond', 'star', 'heart', 'shield', 'crown', 'note', 'hourglass', 'bell', 'moon', 'lantern'];
+    const shapeId = endgameShapes[h % endgameShapes.length];
+    const difficulty = 4.6;
+    const twistPool = [null, { ice: 1 }, { keys: 1 }, { ice: 1, chimes: 1 }];
+    const twistConfig = twistPool[(h >> 3) % twistPool.length];
+    const globalPassRate = 16 + (h % 19); // 16%~34% 拟真一次破局率
+    spec = {
+      id: `endgame-${today}`,
+      num: 1,
+      chapter: 1,
+      pos: 0,
+      realm: { name: '每日残局', short: '残局', badge: '🎯' },
+      tierName: `残局 · 一次破局率 ${globalPassRate}%`,
+      difficulty,
+      diffTier: formatDifficultyTier(difficulty),
+      wave: WAVE_PROFILE[9],
+      shapeId,
+      scale: 0.86,
+      name: `一箭定音 · ${today.slice(5)}`,
+      tag: '🎯 1心限步残局',
+      desc: '🎯 每日极限残局：仅 1 颗红心 + 严格限步，深思熟虑一击破阵！',
+      handcrafted: false,
+      seed: h,
+      minBlueMoves: 4,
+      maxBlueMoves: 7,
+      targetMaxLen: 12,
+      spiralRate: 0.24,
+      trapLayers: 4,
+      bombSlack: 4,
+      twistConfig,
+      reverseCharges: 0,
+      variant: h % 3,
+      globalPassRate,
+    };
   } else if (mode === 'daily') {
     const today =
       typeof levelIndexOrSpec === 'string' && levelIndexOrSpec
@@ -1019,6 +1068,9 @@ export function buildLevel(mode, levelIndexOrSpec) {
   const isClearAllObj = !hasBlue;
   const isEcho = mode === 'echo';
   let parMoves = isClearAllObj ? arrows.length : Math.max(1, base.report.minMovesToFreeBlue);
+  if (mode === 'endgame') {
+    spec = { ...spec, moveLimit: parMoves + 1 };
+  }
   let echo = null;
   if (isEcho) {
     const pitchCount = arrows.filter((a) => a.kind === 'pitch').length;

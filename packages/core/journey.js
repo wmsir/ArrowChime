@@ -35,6 +35,7 @@ export const JOURNEY_INTERLUDE_INFO = {
 export const JOURNEY_UNLOCKS = {
   season: 3,
   clear_all: 5,
+  endgame: 6,
   daily: 7,
   echo: 10,
   relay: 12,
@@ -49,6 +50,7 @@ export const JOURNEY_UNLOCKS = {
 export const JOURNEY_UNLOCK_LABELS = {
   season: '赛季排位',
   clear_all: '全图清空',
+  endgame: '每日残局',
   daily: '每日挑战',
   echo: '听音复刻',
   relay: '群接龙破阵',
@@ -64,6 +66,7 @@ export const JOURNEY_UNLOCK_LABELS = {
 export const JOURNEY_UNLOCK_INFO = {
   season: { icon: '👑', name: '清音赛季排位', pitch: '月度 7 大段位 1v1 竞速，升星晋级冲击王者' },
   clear_all: { icon: '✨', name: '全图清空', pitch: '把整盘箭头一支不剩全部放飞' },
+  endgame: { icon: '🎯', name: '每日极限残局', pitch: '1 颗红心 + 严格限步，30 秒一箭定音考智商' },
   daily: { icon: '📅', name: '每日挑战', pitch: '每天一道全球同题，连签拿奖励' },
   echo: { icon: '🎧', name: '听音复刻', pitch: '听一句名曲，按顺序把它奏回来' },
   relay: { icon: '👥', name: '群接龙破阵', pitch: '每人 4 支箭，和群友接力救蓝箭' },

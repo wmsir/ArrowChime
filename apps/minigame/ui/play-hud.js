@@ -29,6 +29,7 @@ export const MODE_HEADER_THEMES = {
   zen: { stops: ['#0F766E', '#115E59'], border: '#5EEAD4', accent: '#CCFBF1' },
   gift: { stops: ['#E11D48', '#881337'], border: '#FDE68A', accent: '#FEF3C7' },
   season: { stops: ['#B91C1C', '#78350F'], border: '#FDE047', accent: '#FEF08A' },
+  endgame: { stops: ['#991B1B', '#450A0A'], border: '#FDE047', accent: '#FEF08A' },
 };
 
 /** 绘制小型矢量护盾徽标（试炼塔清音护盾） */
@@ -162,7 +163,9 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
     : '';
   const rawTitle = snap.isMusicalGift
     ? `🎁 音乐礼盒 ·《${snap.songShortName || '神秘曲'}》`
-    : snap.mode === 'season' && snap.seasonMatch
+    : snap.mode === 'endgame'
+      ? `🎯 极限残局 · ${(snap.spec?.date || '').slice(5) || '今日'}`
+      : snap.mode === 'season' && snap.seasonMatch
       ? `${snap.seasonMatch.promoActive ? '⚔ 晋级赛' : `⚔ ${snap.season?.meta?.code || 'S1'}排位`} · ${snap.season?.rank?.badge || ''}${snap.season?.rank?.shortLabel || ''}`
       : snap.mode === 'zen'
       ? `🌿 禅韵第 ${snap.spec.num} 盘 · ${snap.shape?.name || ''}`
@@ -217,7 +220,7 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
 
-  const totalHearts = 3;
+  const totalHearts = Math.max(1, Math.min(3, Number(snap.maxLives) || 3));
   const heartGap = 21;
   const heartRightCx = W - 20;
   const heartsLeftEdge = heartRightCx - (totalHearts - 1) * heartGap - 12;
@@ -281,6 +284,12 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
     const promoPart = sm.promoActive ? `晋级 ${sm.promoWins}胜${sm.promoLosses}负 · ` : '';
     const seasonMeta = `${promoPart}⏰ ${Math.ceil(sm.timeLeft)}秒 · ${snap.moves}/${snap.parMoves}步`;
     ctx.fillText(fitCanvasText(ctx, seasonMeta, rightStatsLimit - 18), 14, row2Y);
+  } else if (snap.mode === 'endgame') {
+    const remSteps = Math.max(0, (snap.moveLimit || snap.parMoves + 1) - (snap.moves || 0));
+    ctx.fillStyle = remSteps <= 1 ? '#FEF08A' : 'rgba(255,255,255,0.95)';
+    ctx.font = 'bold 12px sans-serif';
+    const egMeta = `🎯 剩 ${remSteps} 步 · 限${snap.moveLimit || snap.parMoves + 1}步 · 破局率${snap.spec?.globalPassRate || 22}%`;
+    ctx.fillText(fitCanvasText(ctx, egMeta, rightStatsLimit - 18), 14, row2Y);
   } else if (snap.mode === 'rush') {
     ctx.fillStyle = 'rgba(255,255,255,0.95)';
     ctx.font = 'bold 12px sans-serif';
@@ -615,6 +624,16 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
     modeCapsule = snap.echo.demoActive
       ? { bg: '#0891B2', txt: '🎧 认真听：发光的音符箭就是演奏顺序' }
       : { bg: '#0F766E', txt: `🎧 下一个音：第 ${snap.echo.nextOrder}/${snap.echo.total} 个` };
+  } else if (snap.bossState && snap.status === 'playing') {
+    const bs = snap.bossState;
+    const urgent = bs.counter <= 1;
+    modeCapsule = {
+      bg: urgent ? '#B91C1C' : '#92400E',
+      txt: `👑 ${bs.name}蓄力：剩${bs.counter}步【${bs.abilityLabel}】· 铃音/共鸣/妙手可破防`,
+    };
+  } else if (snap.mode === 'tower' && Array.isArray(snap.towerSynergies) && snap.towerSynergies.length > 0 && snap.status === 'playing') {
+    const synNames = snap.towerSynergies.map((sy) => `${sy.icon}${sy.name}`).join(' · ');
+    modeCapsule = { bg: '#6D28D9', txt: `⚡ 流派觉醒：${synNames}` };
   }
   if (!hasPkCapsule && modeCapsule && !modeCapsule.customDrawn) {
     ctx.font = 'bold 11px sans-serif';
@@ -734,15 +753,17 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
     zoom: true,
   };
   const isSeasonMode = snap.mode === 'season';
+  const isEndgameMode = snap.mode === 'endgame';
+  const isHintBlocked = isSeasonMode || isEndgameMode;
   const allTools = [
     {
       key: 'hint',
       show: true,
-      val: isSeasonMode ? '禁' : snap.isFreeOnboardingHints ? '∞' : String(snap.remainingHints),
-      name: isSeasonMode ? '排位公平' : '提示',
-      color: isSeasonMode ? '#94A3B8' : '#2563EB',
-      active: !isSeasonMode && Boolean(snap.idleNudge),
-      disabled: isSeasonMode,
+      val: isHintBlocked ? '禁' : snap.isFreeOnboardingHints ? '∞' : String(snap.remainingHints),
+      name: isSeasonMode ? '排位公平' : isEndgameMode ? '残局禁示' : '提示',
+      color: isHintBlocked ? '#94A3B8' : '#2563EB',
+      active: !isHintBlocked && Boolean(snap.idleNudge),
+      disabled: isHintBlocked,
       fn: () => app._onHintTap(),
     },
     {
@@ -757,7 +778,7 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
     },
     {
       key: 'reverse',
-      show: Boolean(uTools.reverse) && !snap.relay && !snap.echo,
+      show: Boolean(uTools.reverse) && !snap.relay && !snap.echo && !isEndgameMode,
       val: String(snap.reverseCharges),
       name: '反转',
       color: '#7C3AED',

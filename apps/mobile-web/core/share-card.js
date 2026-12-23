@@ -82,6 +82,12 @@ export const SHARE_MODE_PALETTES = {
     sub: '#FEF3C7',
     badge: '#B45309',
   },
+  endgame: {
+    stops: ['#DC2626', '#7F1D1D', '#18181B'],
+    accent: '#FDE047',
+    sub: '#FEE2E2',
+    badge: '#B91C1C',
+  },
 };
 
 const ARROW_LINEART_PALETTE = ['#1E293B', '#334155', '#475569'];

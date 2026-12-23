@@ -384,7 +384,7 @@ console.log('[4/6] All 12 royalty-free songs, Tier 3 escalation, cadence & recit
   eng.save.unlockedLevelByMode.classic = 30;
   eng.startLevel('classic', 25);
   assert(eng.getSavedLevelIdx('classic') === 25, 'lastLevelByMode should persist level 26 (idx 25)');
-  assert(ACHIEVEMENTS.length === 25, `T15: Expected 25 achievement definitions, got ${ACHIEVEMENTS.length}`);
+  assert(ACHIEVEMENTS.length === 26, `T15: Expected 26 achievement definitions, got ${ACHIEVEMENTS.length}`);
 
   // Test pause freezes rush countdown & elapsed timer
   eng.startLevel('rush', 0);
@@ -2983,6 +2983,155 @@ for (const [W, H, mb, sb] of [
     globalThis.requestAnimationFrame = prevRaf27;
   }
   console.log('[T27] Daily competitive tickets, ad-refill lucky buffs, ladder rewards, emergency shield & Chinese check-in verified');
+
+  // === [T28] 阶段一：每日极限残局 + 妙手破局 + 多米诺连射 + 关主真Boss蓄力破防 + 试炼塔流派觉醒羁绊 ===
+  {
+    const {
+      TOWER_SYNERGIES,
+      getActiveTowerSynergies,
+      getPotentialSynergyForChoice,
+      getTowerBuildTitle,
+    } = await import('../packages/core/tower.js');
+
+    // [T28a] 试炼塔双卡觉醒羁绊判定
+    assert(TOWER_SYNERGIES.length === 4, `T28a: Expected 4 TOWER_SYNERGIES, got ${TOWER_SYNERGIES.length}`);
+    const synSky = getActiveTowerSynergies(['strum_wind', 'golden_score']);
+    assert(synSky.length === 1 && synSky[0].id === 'sky_surge', 'T28a: strum_wind + golden_score must awaken sky_surge');
+    const pot = getPotentialSynergyForChoice('eagle_eye', ['aegis_shield']);
+    assert(pot && pot.id === 'iron_aegis', 'T28a: eagle_eye with owned aegis_shield must return iron_aegis');
+    assert(getTowerBuildTitle(['strum_wind', 'golden_score']).includes('天籁狂潮'), 'T28a: Build title must prioritize awakened synergy');
+
+    // [T28b] 每日极限残局：确定性、可解、1心限步、步数耗尽失败、首步提示重战与首通奖励
+    let egOverPayload = null;
+    const e28 = new ArrowChimeEngine({
+      storage: { load: () => null, save: () => {} },
+      now: () => Date.UTC(2026, 4, 10, 4, 0, 0),
+      ui: {
+        onGameOver: (p) => { egOverPayload = p; },
+      },
+    });
+    e28.save.coins = 50;
+    const okEg = e28.startLevel('endgame', '2026-05-10');
+    assert(okEg && e28.mode === 'endgame', 'T28b: Endgame mode must start cleanly');
+    assert(e28.state.lives === 1 && e28.state.maxLives === 1, 'T28b: Endgame must have 1 heart');
+    assert(e28.state.moveLimit === e28.state.parMoves + 1 && e28.state.moveLimit >= 2, 'T28b: Endgame moveLimit must be parMoves + 1');
+    assert(e28.state.reverseCharges === 0, 'T28b: Endgame must disable reverse charges');
+    assert(e28.triggerHint().ok === false, 'T28b: Endgame must block mid-game hints');
+    assert(e28.reviveWithCoins() === false, 'T28b: Endgame must block reviveWithCoins');
+
+    // 验证确定性与首步思路重战
+    const fp1 = e28.state.fingerprint;
+    const okRetry = e28.retryEndgameWithOpeningHint({ source: 'coins' });
+    assert(okRetry && e28.state.fingerprint === fp1 && e28.state.hintArrowId != null && e28.save.coins === 35, 'T28b: Opening-hint retry must spend 15 coins, keep same board & highlight opening hint');
+
+    // 验证残局首通加币与解锁 endgame_1 成就
+    const coinsBeforeEg = e28.save.coins;
+    e28.handleVictory('blue_freed');
+    assert(e28.save.achievements.includes('endgame_1'), 'T28b: First endgame clear must unlock endgame_1');
+    assert(e28.save.coins >= coinsBeforeEg + 25, 'T28b: First endgame clear must grant bonus coins');
+    assert(e28.getHudSnapshot().endgameCompletedToday === true, 'T28b: endgameCompletedToday must become true');
+
+    // [T28c] 关主战真 Boss 蓄力与破防（主线第12关关主 + 试炼塔 F5 塔主）
+    e28.save.settings.unlockAllModes = true;
+    e28.save.journey.cleared = 11;
+    assert(e28.startLevel('journey', 11, { skipAbandon: true }) === true, 'T28c: Journey step 11 must start'); // stepIdx 11 = 第12关关主战
+    assert(Boolean(e28.state.bossState) && e28.state.bossState.counter === 4, 'T28c: Mainline Boss level must initialize bossState with counter=4');
+    e28._tickBossOnMove();
+    assert(e28.state.bossState.counter === 3, 'T28c: Boss counter must decrement on move');
+    assert(e28._interruptBoss('测试破防') === true && e28.state.bossState.counter === 4 && e28.state.bossState.interruptedCount === 1, 'T28c: _interruptBoss must reset counter to 4 and increment interruptedCount');
+    // 推进 4 步触发一次真实寒霜/催引干扰且不产生死锁
+    for (let k = 0; k < 4; k++) e28._tickBossOnMove();
+    assert(e28.state.bossState.triggeredCount >= 1, 'T28c: Boss must trigger interference when counter hits 0');
+
+    // [T28d] 试炼塔天音激流 + 共鸣齐飞多米诺追击连射 + Boss 破防
+    e28.save.tower.activeRun = {
+      weekKey: e28._getWeekKey(),
+      floor: 5,
+      lives: 3,
+      failed: false,
+      shieldReady: true,
+      shieldFloorsSince: 0,
+      score: 500,
+      blessings: ['strum_wind', 'golden_score', 'spring_thaw', 'calm_fuse'],
+      rerollsLeft: 2,
+      rerollCount: 0,
+      pendingChoices: null,
+    };
+    e28.startTowerRun({ resume: true, skipAbandon: true, skipTicket: true });
+    assert(Boolean(e28.state.bossState), 'T28d: Tower F5 boss must have bossState');
+    assert(e28.getHudSnapshot().towerSynergies.length === 3, 'T28d: Hud snapshot must expose 3 awakened synergies (sky_surge + still_waters + frost_chime)');
+    e28.state.bossState.counter = 2;
+    e28.state.harmonyCharge = 100;
+    e28.state.chordReady = true;
+    const burstOk = e28.triggerChordBurst();
+    assert(burstOk === true && e28.state.bossState.counter === 4, 'T28d: triggerChordBurst must interrupt boss & fire cascade');
+
+    // [T28e] 妙手破局检测（1步解放 >= 3 支被挡箭头 -> brilliantMoves++ & 共鸣充能）
+    e28.startLevel('classic', 0, { skipAbandon: true });
+    const prevBrilliant = e28.save.stats.brilliantMoves || 0;
+    // 构造一个 1 支横向自由箭挡住 3 支纵向箭头的微型局面验证妙手破局
+    e28.state.width = 7;
+    e28.state.height = 7;
+    e28.state.arrows = [
+      { id: 1, cells: [[1, 1], [2, 1], [3, 1], [4, 1]], dir: [1, 0], kind: 'normal', state: 'idle', iceCount: 0, keyUnlocked: true },
+      { id: 2, cells: [[1, 4], [1, 3], [1, 2]], dir: [0, -1], kind: 'normal', state: 'idle', iceCount: 0, keyUnlocked: true },
+      { id: 3, cells: [[2, 4], [2, 3], [2, 2]], dir: [0, -1], kind: 'normal', state: 'idle', iceCount: 0, keyUnlocked: true },
+      { id: 4, cells: [[3, 4], [3, 3], [3, 2]], dir: [0, -1], kind: 'normal', state: 'idle', iceCount: 0, keyUnlocked: true },
+      { id: 5, cells: [[5, 5], [5, 4]], dir: [0, 1], kind: 'blue', state: 'idle', iceCount: 0, keyUnlocked: true },
+    ];
+    e28.state.harmonyCharge = 0;
+    e28.state.hintArrowId = null;
+    e28.launchArrowEscape(e28.state.arrows[0], { x: 1, y: 0 });
+    assert((e28.save.stats.brilliantMoves || 0) === prevBrilliant + 1, 'T28e: Unlocking >=3 blocked arrows without hint must trigger Brilliant Move');
+    assert(e28.state.harmonyCharge >= 20, 'T28e: Brilliant Move must award extra harmonyCharge');
+
+    // [T28f] MiniGame 残局 HUD + Boss 胶囊 + 觉醒祝福卡渲染冒烟
+    const drawn28 = [];
+    const makeCtx28 = () => {
+      const grad = { addColorStop() {} };
+      return {
+        save() {}, restore() {}, translate() {}, rotate() {}, scale() {}, setTransform() {},
+        beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arc() {}, arcTo() {},
+        bezierCurveTo() {}, quadraticCurveTo() {}, fill() {}, stroke() {}, clip() {}, rect() {},
+        fillRect() {}, clearRect() {}, strokeRect() {}, drawImage() {}, setLineDash() {},
+        createLinearGradient() { return grad; },
+        createRadialGradient() { return grad; },
+        measureText(t) { return { width: String(t || '').length * 8 }; },
+        fillText(t) { drawn28.push(String(t)); },
+        strokeText() {},
+      };
+    };
+    const wx28 = {
+      getWindowInfo: () => ({ windowWidth: 390, windowHeight: 844, pixelRatio: 2, safeArea: { top: 44, bottom: 810 } }),
+      getMenuButtonBoundingClientRect: () => ({ top: 48, height: 32, bottom: 80, left: 290 }),
+      createCanvas: () => ({ width: 780, height: 1688, getContext: makeCtx28, toTempFilePathSync: () => '/tmp/t28.jpg' }),
+      getStorageSync: () => null,
+      setStorageSync: () => {},
+      getLaunchOptionsSync: () => ({}),
+      onShow: () => {}, onHide: () => {}, onTouchStart: () => {}, onTouchMove: () => {},
+      onTouchEnd: () => {}, onTouchCancel: () => {}, onWindowResize: () => {}, onAudioInterruptionEnd: () => {},
+      showShareMenu: () => {}, onShareAppMessage: () => {}, onShareTimeline: () => {}, vibrateShort: () => {},
+      getOpenDataContext: () => ({ canvas: { width: 600, height: 460 }, postMessage: () => {} }),
+    };
+    const prevRaf28 = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = () => 1;
+    const app28 = new ArrowChimeMiniGame(wx28);
+    app28._enterPlayMode('endgame', '2026-05-10');
+    drawn28.length = 0;
+    app28._render();
+    assert(drawn28.some((t) => t.includes('极限残局')) && drawn28.some((t) => t.includes('破局率')), 'T28f: MiniGame endgame HUD must render title & pass rate');
+    app28.engine.save.settings.unlockAllModes = true;
+    app28.engine.save.journey.cleared = 11;
+    app28._enterPlayMode('journey', 11);
+    drawn28.length = 0;
+    app28._render();
+    assert(drawn28.some((t) => t.includes('蓄力：剩')), 'T28f: MiniGame mainline Boss HUD must render Boss intent countdown pill');
+    app28.stop();
+    e28._clearTimers();
+    globalThis.requestAnimationFrame = prevRaf28;
+    void egOverPayload;
+  }
+  console.log('[T28] Daily Endgame, Brilliant Move, Domino Chain, Boss Intent & Tower Dual-Blessing Synergies verified');
 }
 
 const sourceListingJson = JSON.parse(

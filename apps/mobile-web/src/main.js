@@ -91,12 +91,14 @@ const BANNER_GRADIENTS = {
   zen: ['#14B8A6', '#0F766E'],
   gift: ['#F43F5E', '#BE123C'],
   season: ['#DC2626', '#92400E'],
+  endgame: ['#991B1B', '#450A0A'],
 };
 
 /** 首页底部更多玩法卡（含赛季排位与禅韵通栏卡 + 渐进解锁玩法） */
 const HOME_MODE_CARDS = [
   { id: 'season', icon: '👑', name: '清音赛季排位 · 1v1 冲王者', fullRow: true },
   { id: 'zen', icon: '🌿', name: '禅韵解压 · 轻音不扣心', fullRow: true },
+  { id: 'endgame', icon: '🎯', name: '每日残局' },
   { id: 'echo', icon: '🎧', name: '听音复刻' },
   { id: 'relay', icon: '👥', name: '群接龙' },
   { id: 'clear_all', icon: '✨', name: '全图清空' },
@@ -953,7 +955,7 @@ class MobileApp {
       this.engine.startRelay();
     } else if (id === 'tower') {
       this.engine.startTowerRun({ resume: Boolean(this.engine.getTowerState().activeRun) });
-    } else if (id === 'daily' || id === 'rush' || id === 'weekly' || id === 'zen') {
+    } else if (id === 'daily' || id === 'rush' || id === 'weekly' || id === 'zen' || id === 'endgame') {
       this.engine.startLevel(id, 0);
     } else {
       this.engine.startLevel(id, this.engine.getSavedLevelIdx(id));
@@ -1326,6 +1328,9 @@ class MobileApp {
     } else if (snap.mode === 'daily') {
       const doneTag = snap.dailyCompletedToday && !snap.isShareChallenge ? ' ✓今日已破' : '';
       this.dom.levelMeta.textContent = `📅 ${snap.spec.name}${doneTag} · ${tierLabel}`;
+    } else if (snap.mode === 'endgame') {
+      const doneTag = snap.endgameCompletedToday ? ' ✓今日已破' : '';
+      this.dom.levelMeta.textContent = `🎯 ${snap.spec.name}${doneTag} · 全网破局率${snap.spec?.globalPassRate || 22}%`;
     } else if (snap.mode === 'weekly') {
       const doneTag = snap.weeklyCompletedThisWeek && !snap.isShareChallenge ? ' ✓本周已破' : '';
       this.dom.levelMeta.textContent = `🏅 ${snap.spec.name}${doneTag} · ${tierLabel}`;
@@ -1358,6 +1363,9 @@ class MobileApp {
       this.dom.statsMeta.textContent = `剩余 ${snap.remainingArrows}/${snap.totalArrows} · 乐分 ${snap.concertScore}`;
     } else if (snap.mode === 'tower' && snap.tower?.activeRun) {
       this.dom.statsMeta.textContent = `步数 ${snap.moves} · 塔分 ${snap.tower.activeRun.score}`;
+    } else if (snap.mode === 'endgame') {
+      const remSteps = Math.max(0, (snap.moveLimit || snap.parMoves + 1) - (snap.moves || 0));
+      this.dom.statsMeta.textContent = `剩余 ${remSteps}/${snap.moveLimit || snap.parMoves + 1} 步 · 最优 ${snap.parMoves}`;
     } else if (snap.objective === 'clear_all') {
       this.dom.statsMeta.textContent = `剩余 ${snap.remainingArrows}/${snap.totalArrows} · 步数 ${snap.moves}`;
     } else {
@@ -1365,7 +1373,11 @@ class MobileApp {
     }
 
     this.dom.heartsBar.classList.toggle('hidden', snap.mode === 'zen');
-    this.dom.hearts.forEach((el, idx) => el.classList.toggle('lost', idx >= snap.lives));
+    const maxHearts = Math.max(1, Math.min(3, Number(snap.maxLives) || 3));
+    this.dom.hearts.forEach((el, idx) => {
+      el.classList.toggle('hidden', idx >= maxHearts);
+      el.classList.toggle('lost', idx >= snap.lives);
+    });
     if (!this.dom.hudShieldBadge.classList.contains('breaking')) {
       const hasTowerShield = snap.mode === 'tower' && Boolean(snap.towerShieldReady);
       const hasTicketShield = !hasTowerShield && Boolean(snap.ticketShieldReady);
@@ -1447,6 +1459,11 @@ class MobileApp {
       pkEl.textContent = `⚔ 好友 ${fm}步 · 当前 ${snap.moves}步`;
       pkEl.classList.add(snap.moves < fm ? 'is-ahead' : snap.moves === fm ? 'is-tied' : 'is-behind');
       pkEl.classList.remove('hidden');
+    } else if (snap.bossState && snap.status === 'playing') {
+      const bs = snap.bossState;
+      pkEl.textContent = `👑 ${bs.name}蓄力：剩 ${bs.counter} 步【${bs.abilityLabel}】· 铃音/共鸣/妙手可破防`;
+      pkEl.classList.add(bs.counter <= 1 ? 'is-behind' : 'is-tied');
+      pkEl.classList.remove('hidden');
     } else if (snap.isShareChallenge && snap.challengeMeta?.isPastPeriod) {
       pkEl.textContent = '📅 往期练习态（不发币 · 不上榜）';
       pkEl.classList.add('is-past');
@@ -1472,6 +1489,9 @@ class MobileApp {
         this._lastEagleText = String(secTxt);
         chips.push(`<span class="tower-hud-chip">🔦 透视 ${secTxt}s</span>`);
       }
+      (snap.towerSynergies || []).forEach((sy) => {
+        chips.push(`<span class="tower-hud-chip shield-on" title="${sy.name}：${sy.desc}">⚡ ${sy.name}</span>`);
+      });
       (snap.towerBlessings || []).slice(0, 5).forEach((b) => {
         chips.push(`<span class="tower-hud-chip" title="${b.name}：${b.shortDesc}">${b.icon} ${b.name.slice(0, 2)}</span>`);
       });
@@ -1547,12 +1567,17 @@ class MobileApp {
     }
 
     // 道具栏（含渐进解锁 + 提示免费余量展示）
-    this.dom.hintCount.textContent = snap.isFreeOnboardingHints ? '∞' : String(snap.remainingHints);
+    const isEndgameMode = snap.mode === 'endgame';
+    this.dom.hintCount.textContent =
+      snap.mode === 'season' || isEndgameMode ? '禁' : snap.isFreeOnboardingHints ? '∞' : String(snap.remainingHints);
     this.dom.btnSightlines.classList.toggle('hidden', !unlocks.tools.sightlines);
     this.dom.btnUndo.classList.toggle('hidden', !unlocks.tools.undo || Boolean(snap.relay));
     // 接龙棋盘要原样传给下一棒，不提供「重来」（分享入口在底栏）
     this.dom.btnRestart.classList.toggle('hidden', Boolean(snap.relay));
-    this.dom.btnReverse.classList.toggle('hidden', !unlocks.tools.reverse || Boolean(snap.relay) || Boolean(snap.echo));
+    this.dom.btnReverse.classList.toggle(
+      'hidden',
+      !unlocks.tools.reverse || Boolean(snap.relay) || Boolean(snap.echo) || isEndgameMode
+    );
     this.dom.btnZoom.classList.toggle('hidden', !unlocks.tools.zoom);
 
     this.dom.btnSightlines.classList.toggle('active', snap.showSightlines);
@@ -1623,10 +1648,12 @@ class MobileApp {
     this._renderTowerChoiceCards(payload.choices || []);
 
     const owned = payload.blessings || [];
-    this.dom.towerOwnedStrip.classList.toggle('hidden', owned.length === 0);
-    if (owned.length > 0) {
+    const syns = payload.synergies || [];
+    this.dom.towerOwnedStrip.classList.toggle('hidden', owned.length === 0 && syns.length === 0);
+    if (owned.length > 0 || syns.length > 0) {
       this.dom.towerOwnedStrip.innerHTML =
         `<span class="tower-owned-chip">✦ ${payload.buildTitle || '清音流'}</span>` +
+        syns.map((sy) => `<span class="tower-owned-chip">⚡ 觉醒·${sy.name}</span>`).join('') +
         owned.map((b) => `<span class="tower-owned-chip">${b.icon} ${b.name}</span>`).join('');
     }
 
@@ -1852,15 +1879,17 @@ class MobileApp {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'tower-choice-card';
-      btn.style.setProperty('--choice-color', b.color || '#2563EB');
+      btn.style.setProperty('--choice-color', b.awakensSynergy ? '#F59E0B' : b.color || '#2563EB');
+      const synTag = b.awakensSynergy ? `<span class="tc-tag">⚡ 觉醒·${b.awakensSynergy.name}</span>` : `<span class="tc-tag">${b.tag}</span>`;
+      const descTxt = b.awakensSynergy ? `${b.shortDesc} · 羁绊：${b.awakensSynergy.desc}` : b.desc;
       btn.innerHTML = `
         <span class="tc-icon">${b.icon}</span>
         <span class="tc-body">
           <span class="tc-top">
             <strong class="tc-name">${b.name}</strong>
-            <span class="tc-tag">${b.tag}</span>
+            ${synTag}
           </span>
-          <small class="tc-desc">${b.desc}</small>
+          <small class="tc-desc">${descTxt}</small>
         </span>
       `;
       btn.addEventListener('click', () => {
@@ -2025,17 +2054,24 @@ class MobileApp {
     this._lastGameOverData = data;
     const isTimeout = data.cause === 'timeout';
     const isTower = data.mode === 'tower';
-    this.dom.gameOverEmoji.textContent = isTimeout ? '⏰' : isTower ? '🗼' : '💔';
+    const isEndgame = data.mode === 'endgame';
+    this.dom.gameOverEmoji.textContent = isTimeout ? '⏰' : isTower ? '🗼' : isEndgame ? '🎯' : '💔';
     this.dom.gameOverTitle.textContent = isTimeout
       ? `限时结束 · 连闯 ${data.rushStage} 关！`
       : isTower
         ? `止步试炼塔 F${data.towerFloor || 1}`
-        : '红心耗尽';
+        : isEndgame
+          ? data.cause === 'move_limit'
+            ? '残局失手 · 步数耗尽'
+            : '残局失手 · 误触箭阵'
+          : '红心耗尽';
     this.dom.gameOverSub.textContent = isTimeout
       ? `本局总分 ${data.rushScore}（历史最高连闯 ${data.bestRush} 关），再来冲刺！`
-      : hasWebRewardedAd()
-        ? '观看赞助短片即可续命 +1 ❤️ 并保留当前棋盘，也可重新挑战本关！'
-        : `消耗 ${COIN_REVIVE_COST} 🎵 音符币即可续命 +1 ❤️ 并保留当前棋盘（当前余额 ${this.engine.save.coins}🎵）`;
+      : isEndgame
+        ? `今日全网一次破局率约 ${data.globalPassRate || 22}%（最优 ${data.parMoves || 5} 步）。可点亮首步最优思路再战！`
+        : hasWebRewardedAd()
+          ? '观看赞助短片即可续命 +1 ❤️ 并保留当前棋盘，也可重新挑战本关！'
+          : `消耗 ${COIN_REVIVE_COST} 🎵 音符币即可续命 +1 ❤️ 并保留当前棋盘（当前余额 ${this.engine.save.coins}🎵）`;
 
     // 连胜保连胜柔和提示 / 试炼塔流派战绩小结 / 同关连败保护提示
     if (isTower) {
@@ -2054,11 +2090,19 @@ class MobileApp {
       this.dom.gameOverAssistHint.textContent = `🛡 已挑战 ${data.consecutiveFails} 次 · 重来将免费送首步提示 + 首错免扣心！`;
     }
 
-    this.dom.btnRevive.textContent = hasWebRewardedAd()
-      ? '📺 看广告续命 (+1 ❤️)'
-      : `🎵 ${COIN_REVIVE_COST} 币续命复活 (+1 ❤️)`;
-    this.dom.btnRevive.classList.toggle('hidden', !data.canRevive);
-    this.dom.btnRetry.textContent = isTower ? '从 F1 重新爬塔' : '重新挑战本关';
+    if (isEndgame) {
+      this.dom.btnRevive.textContent = hasWebRewardedAd()
+        ? '📺 看视频亮首步思路重战'
+        : '🎵 15 币亮首步思路重战';
+      this.dom.btnRevive.classList.remove('hidden');
+      this.dom.btnRetry.textContent = '直接重新推演残局';
+    } else {
+      this.dom.btnRevive.textContent = hasWebRewardedAd()
+        ? '📺 看广告续命 (+1 ❤️)'
+        : `🎵 ${COIN_REVIVE_COST} 币续命复活 (+1 ❤️)`;
+      this.dom.btnRevive.classList.toggle('hidden', !data.canRevive);
+      this.dom.btnRetry.textContent = isTower ? '从 F1 重新爬塔' : '重新挑战本关';
+    }
     this.dom.btnTowerOverShare.classList.toggle('hidden', !isTower);
     // 🆘 发群考大家：纯自愿弱化次按钮，严禁任何金币/复活利诱
     this.dom.btnGameOverHelp.classList.toggle('hidden', isTimeout || isTower || data.mode === 'rush');
@@ -3285,7 +3329,7 @@ class MobileApp {
         this.openSeasonModal();
         return;
       }
-      const resumeIdx = targetMode === 'daily' || targetMode === 'weekly' || targetMode === 'rush' || targetMode === 'zen' ? 0 : this.engine.getSavedLevelIdx(targetMode);
+      const resumeIdx = targetMode === 'daily' || targetMode === 'weekly' || targetMode === 'rush' || targetMode === 'zen' || targetMode === 'endgame' ? 0 : this.engine.getSavedLevelIdx(targetMode);
       this.engine.startLevel(targetMode, resumeIdx);
     });
 
@@ -3776,6 +3820,24 @@ class MobileApp {
     // 失败弹窗按钮
     this.dom.btnRevive.addEventListener('click', async () => {
       const bridge = getExternalAdBridge();
+      if (this._lastGameOverData && this._lastGameOverData.mode === 'endgame') {
+        if (bridge && bridge.hasRewardedAd()) {
+          const res = await bridge.showRewardedVideo('endgame_hint_retry');
+          if (res && res.rewarded) {
+            this.dom.gameOverModal.classList.add('hidden');
+            this.syncPauseState();
+            this.engine.retryEndgameWithOpeningHint({ source: res.fallback ? 'fallback' : 'ad' });
+          } else {
+            this.showToast('完整观看广告后即可点亮残局首步思路');
+          }
+          return;
+        }
+        if (this.engine.retryEndgameWithOpeningHint({ source: 'coins' })) {
+          this.dom.gameOverModal.classList.add('hidden');
+          this.syncPauseState();
+        }
+        return;
+      }
       if (bridge && bridge.hasRewardedAd()) {
         const res = await bridge.showRewardedVideo('revive');
         if (res && res.rewarded) {

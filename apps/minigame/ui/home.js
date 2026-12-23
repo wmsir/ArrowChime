@@ -515,10 +515,11 @@ export function renderHomeScreen(app, ctx, W, H, snap) {
     app._addBtn(cx, cy, cw, lay.cardH, c.fn);
   });
 
-  // 4. 紧凑 7 玩法胶囊条：禅韵 | 复刻 | 全清 | 机关 | 乐章 | 冲刺 | 周试（随主线闯关之路逐步开放）
+  // 4. 紧凑 8 玩法胶囊条：残局 | 禅韵 | 复刻 | 全清 | 机关 | 乐章 | 冲刺 | 周试（随主线闯关之路逐步开放）
   const weekKeyStr = getWeekKey();
   const weekNumLabel = `W${String(Number(weekKeyStr.slice(6)) || 1)}`;
   const modePills = [
+    { id: 'endgame', icon: '🎯', lbl: snap.endgameCompletedToday ? '残✓' : '残局' },
     { id: 'zen', icon: '🌿', lbl: '禅韵' },
     { id: 'echo', icon: '🎧', lbl: '复刻' },
     { id: 'clear_all', icon: '✨', lbl: '全清' },
@@ -568,7 +569,9 @@ export function renderHomeScreen(app, ctx, W, H, snap) {
         return;
       }
       const targetIdx =
-        mp.id === 'weekly' || mp.id === 'rush' || mp.id === 'zen' ? 0 : app.engine.getSavedLevelIdx(mp.id);
+        mp.id === 'weekly' || mp.id === 'rush' || mp.id === 'zen' || mp.id === 'endgame'
+          ? 0
+          : app.engine.getSavedLevelIdx(mp.id);
       app._enterPlayMode(mp.id, targetIdx);
     });
   });
