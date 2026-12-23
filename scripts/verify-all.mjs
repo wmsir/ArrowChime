@@ -34,6 +34,14 @@ import {
   THEME_ORDER,
   TOWER_BLESSINGS,
   TOWER_REROLL_COST,
+  SEASON_TIERS,
+  SEASON_MILESTONES,
+  getRankFromTotalStars,
+  getSeasonKey,
+  getSeasonMeta,
+  computeInheritedStars,
+  settleSeasonMatch,
+  mergeSave,
 } from '../packages/core/engine.js';
 import { ALL_SHAPE_IDS, buildLevel, getLevelSpec, getTodayKey, getWeekKey } from '../packages/core/levels.js';
 import { generateShapePuzzle } from '../packages/core/generator.js';
@@ -373,7 +381,7 @@ console.log('[4/6] All 12 royalty-free songs, Tier 3 escalation, cadence & recit
   eng.save.unlockedLevelByMode.classic = 30;
   eng.startLevel('classic', 25);
   assert(eng.getSavedLevelIdx('classic') === 25, 'lastLevelByMode should persist level 26 (idx 25)');
-  assert(ACHIEVEMENTS.length === 23, `T15: Expected 23 achievement definitions, got ${ACHIEVEMENTS.length}`);
+  assert(ACHIEVEMENTS.length === 25, `T15: Expected 25 achievement definitions, got ${ACHIEVEMENTS.length}`);
 
   // Test pause freezes rush countdown & elapsed timer
   eng.startLevel('rush', 0);
@@ -2632,6 +2640,223 @@ for (const [W, H, mb, sb] of [
   }
   eng._clearTimers();
   console.log('[T25] Zen mode, Ambient audio, Collection Codex, Musical Gift Cards & FWPT device-ping telemetry verified');
+}
+
+// [T26] Phase 1: 清音赛季排位（7 大段位 + 1v1 Ghost 竞速 + BO3 晋级赛 + 勇者积分保星/加星 + 跨月软继承 + 5 榜开放数据域）
+{
+  // [T26a] 7 大段位映射、荣耀/传奇王者、赛季元信息与段位软继承
+  assert(SEASON_TIERS.length === 7, 'T26a: Must define 7 ranked tiers');
+  assert(getRankFromTotalStars(0).tierId === 'bronze' && getRankFromTotalStars(0).subLabel === 'III' && getRankFromTotalStars(0).noDrop === true, 'T26a: 0★ must be Bronze III with noDrop');
+  assert(getRankFromTotalStars(9).tierId === 'silver' && getRankFromTotalStars(9).noDrop === true, 'T26a: 9★ must be Silver III with noDrop');
+  assert(getRankFromTotalStars(17).atMajorPromotionEdge === true, 'T26a: 17★ (Silver I 2★) must be at major promotion edge');
+  assert(getRankFromTotalStars(18).tierId === 'gold' && getRankFromTotalStars(18).noDrop === false, 'T26a: 18★ must be Gold IV without noDrop');
+  assert(getRankFromTotalStars(100).isKing === true && getRankFromTotalStars(100).kingStars === 0, 'T26a: 100★ must be King 0★');
+  assert(getRankFromTotalStars(150).isGloryKing === true && getRankFromTotalStars(200).isLegendKing === true, 'T26a: 150★ Glory King, 200★ Legend King');
+  assert(getSeasonMeta('2026-12').code === 'S1' && getSeasonMeta('2027-01').code === 'S2', 'T26a: Season numbering must anchor 2026-12 as S1');
+  assert(computeInheritedStars(155) === 75 && computeInheritedStars(100) === 55 && computeInheritedStars(12) === 12, 'T26a: Soft inheritance curve check');
+
+  // [T26b] 全 7 段位赛季排位棋盘 100% 可解且确定性一致
+  for (let tierIdx = 0; tierIdx < 7; tierIdx++) {
+    const b1 = buildLevel('season', { seasonKey: '2026-12', tierIdx, matchIdx: 2 });
+    const b2 = buildLevel('season', { seasonKey: '2026-12', tierIdx, matchIdx: 2 });
+    const rep = verifyPuzzle(b1.arrows, b1.width, b1.height);
+    assert(rep.allClearable && rep.blueClearable, `T26b: Season tier ${tierIdx} board must be solvable`);
+    assert(b1.fingerprint === b2.fingerprint, `T26b: Season tier ${tierIdx} board must be deterministic`);
+  }
+
+  // [T26c] 勇者积分保星、保星卡护航、BO3 晋级赛与跨大段晋级纯逻辑验证
+  {
+    const baseSt = { totalStars: 17, peakStars: 17, bravery: 0, shieldCards: 1, streak: 0, bestStreak: 0, wins: 0, matches: 0, promo: null };
+    const rEnter = settleSeasonMatch(baseSt, { won: true, lives: 3, moves: 6, parMoves: 6, leadSec: 10, maxCombo: 6 });
+    assert(rEnter.summary.promoEvent === 'entered' && rEnter.nextState.promo && rEnter.nextState.promo.targetTierIdx === 2, 'T26c: Winning at 17★ must enter Gold BO3 promo');
+    const rWin1 = settleSeasonMatch(rEnter.nextState, { won: true, lives: 3, moves: 7, parMoves: 6, leadSec: 5, maxCombo: 4 });
+    assert(rWin1.summary.promoEvent === 'win' && rWin1.nextState.promo.wins === 1, 'T26c: 1st promo win must record 1W');
+    // 败局触发勇者或保星卡保护晋级赛
+    const rProt = settleSeasonMatch(rWin1.nextState, { won: false, lives: 0, progressRatio: 0.6 });
+    assert(rProt.summary.promoEvent === 'protected' && (rProt.summary.braveryShieldUsed || rProt.summary.shieldCardUsed), 'T26c: Bravery/shield card must protect promo loss');
+    const rPromoted = settleSeasonMatch(rProt.nextState, { won: true, lives: 3, moves: 6, parMoves: 6, leadSec: 9, maxCombo: 6 });
+    assert(rPromoted.summary.promoEvent === 'succeeded' && rPromoted.nextState.totalStars === 18 && rPromoted.nextState.promo === null, 'T26c: 2nd promo win must promote to Gold 18★');
+    // 黄金段位掉星测试（无保星卡且勇者不足）
+    const rDrop = settleSeasonMatch({ ...rPromoted.nextState, bravery: 0, shieldCards: 0 }, { won: false, lives: 0, progressRatio: 0.2 });
+    assert(rDrop.summary.starDelta === -1 && rDrop.nextState.totalStars === 17, 'T26c: Gold loss without shield must deduct 1 star');
+    // 勇者满槽额外 +1★ 测试
+    const rBonus = settleSeasonMatch({ totalStars: 20, peakStars: 20, bravery: 145, shieldCards: 0, streak: 3, bestStreak: 3, wins: 5, matches: 5, promo: null }, { won: true, lives: 3, moves: 6, parMoves: 6, leadSec: 10, maxCombo: 6 });
+    assert(rBonus.summary.braveryBonusStar === true && rBonus.summary.starDelta === 2 && rBonus.nextState.totalStars === 22, 'T26c: Full bravery on win must grant extra +1 star');
+  }
+
+  // [T26d] 引擎完整排位闭环：禁提示/禁续命、Ghost 胜负判定、弃权防 SL、里程碑领奖与跨月结算继承
+  {
+    let blob = null;
+    const ended = [];
+    const sEng = new ArrowChimeEngine({
+      storage: { load: () => blob, save: (d) => { blob = JSON.parse(JSON.stringify(d)); } },
+      ui: { onSeasonMatchEnd: (p) => ended.push(p) },
+    });
+    assert(sEng.getUnlockState().modes.season === false, 'T26d: Fresh save must keep season locked until L3');
+    sEng.save.journey.cleared = 3;
+    assert(sEng.getUnlockState().modes.season === true, 'T26d: Season must unlock at L3');
+    assert(sEng.startSeasonMatch() === true && sEng.mode === 'season' && Boolean(sEng.state.seasonMatch), 'T26d: startSeasonMatch must launch ranked match with ghost');
+    assert(sEng.triggerHint().reason === 'season_disabled', 'T26d: Ranked mode must disable hints');
+    assert(sEng.continueBonusClearing() === false, 'T26d: Ranked mode must disallow bonus clearing');
+    // 模拟通关获胜
+    let t = 0;
+    let guard = 0;
+    while (sEng.state.status === 'playing' && guard++ < 400) {
+      const h = sEng._bestHint(sEng.getActiveArrows(), 'free_blue');
+      if (!h) break;
+      sEng.handleArrowTap(h);
+      for (let k = 0; k < 25; k++) sEng.step(0.02, (t += 0.02));
+    }
+    assert(sEng.state.status === 'victory' && sEng.save.season.wins === 1 && sEng.save.season.totalStars >= 1, 'T26d: Winning ranked match must grant star & win count');
+
+    // 模拟对手 Ghost 率先完成 → rival_win 判负且不可续命
+    sEng.startSeasonMatch({ skipAbandon: true });
+    const finishT = sEng.state.seasonMatch.ghost.finishSec + 1;
+    sEng.step(finishT, finishT + 10);
+    assert(sEng.state.status === 'gameover' && sEng.revive() === false && sEng.reviveWithCoins() === false, 'T26d: Ghost finishing first must end match as defeat with revive disabled');
+
+    // 模拟强杀防 SL（inMatch=true 冷启动重启判负）
+    sEng.save.season.totalStars = 20;
+    sEng.save.season.peakStars = 20;
+    sEng.save.season.bravery = 0;
+    sEng.save.season.shieldCards = 0;
+    sEng.save.season.inMatch = true;
+    const reloaded = mergeSave(sEng.save);
+    assert(reloaded.season.inMatch === false && reloaded.season.totalStars === 19, 'T26d: Force-quitting during ranked match (inMatch=true) must deduct 1 star on reload');
+
+    // 里程碑领奖 + 跨月自动换季结算软继承
+    sEng.save.season.peakStars = 20;
+    const mRes = sEng.claimSeasonMilestone('gold');
+    assert(mRes.ok && mRes.coins === 40 && sEng.save.season.shieldCards >= 1, 'T26d: Claiming Gold milestone must grant 40 coins + 1 shield card');
+
+    const prevMonthSave = JSON.parse(JSON.stringify(sEng.save));
+    prevMonthSave.season.seasonKey = '2026-11';
+    prevMonthSave.season.totalStars = 100;
+    prevMonthSave.season.peakStars = 105;
+    prevMonthSave.season.wins = 30;
+    prevMonthSave.season.matches = 40;
+    prevMonthSave.season.inMatch = false;
+    prevMonthSave.clockGuard = { maxTs: 0, maxDateKey: '2026-11-30' };
+    const rolled = mergeSave(prevMonthSave, Date.UTC(2026, 11, 23, 6, 0, 0));
+    assert(
+      rolled.season.seasonKey === '2026-12' &&
+        rolled.season.totalStars === 55 &&
+        Boolean(rolled.season.pendingSettlement) &&
+        rolled.season.pendingSettlement.rewardCoins === 260 &&
+        rolled.season.history.length === 1,
+      'T26d: Month rollover must create pendingSettlement, archive history, and soft-inherit King -> 55★'
+    );
+    sEng._clearTimers();
+  }
+
+  // [T26e] OpenDataContext 纯 ES5 运行期测试：season（赛季段位榜）+ rush（冲刺手速榜）+ campaign 段位徽标
+  {
+    const vm26 = await import('vm');
+    const texts26 = [];
+    const makeCtx26 = () => {
+      const grad = { addColorStop() {} };
+      return {
+        save() {}, restore() {}, translate() {}, rotate() {}, scale() {}, setTransform() {},
+        beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arc() {}, arcTo() {},
+        bezierCurveTo() {}, quadraticCurveTo() {}, fill() {}, stroke() {}, clip() {}, rect() {},
+        fillRect() {}, clearRect() {}, strokeRect() {}, drawImage() {}, setLineDash() {},
+        createLinearGradient() { return grad; },
+        createRadialGradient() { return grad; },
+        measureText(t) { return { width: String(t || '').length * 8 }; },
+        fillText(t) { texts26.push(String(t)); },
+        strokeText() {},
+      };
+    };
+    let onMsg26 = null;
+    const sk26 = getSeasonKey();
+    const mockFriends26 = [
+      {
+        openid: 'f_king',
+        nickname: '琴圣甲',
+        avatarUrl: '',
+        KVDataList: [
+          { key: 'arrowchime_score', value: JSON.stringify({ cleared: 80, stars: 220, bestRush: 12, bestRushScore: 2400, seasonKey: sk26, seasonBadge: '👑', seasonShort: '王者5★' }) },
+          { key: 'arrowchime_season', value: JSON.stringify({ season: sk26, totalStars: 105, peakStars: 105, tierIdx: 6, badge: '👑', rankLabel: '清音王者 5★', shortLabel: '王者5★', wins: 35, matches: 42, bestStreak: 9 }) },
+        ],
+      },
+      {
+        openid: 'f_self',
+        nickname: '本机棋手',
+        avatarUrl: '',
+        KVDataList: [
+          { key: 'arrowchime_score', value: JSON.stringify({ cleared: 20, stars: 55, bestRush: 6, bestRushScore: 980 }) },
+          { key: 'arrowchime_season', value: JSON.stringify({ season: sk26, totalStars: 22, peakStars: 22, tierIdx: 2, badge: '🥇', rankLabel: '雅律 III · 0★', shortLabel: '雅律III 0★', wins: 10, matches: 14, bestStreak: 4 }) },
+        ],
+      },
+    ];
+    const sb26 = {
+      Math, Date, JSON, Number, String, Boolean, Array, Object, Error, parseInt, parseFloat, isNaN,
+      requestAnimationFrame: () => 1,
+      cancelAnimationFrame: () => {},
+      wx: {
+        getSharedCanvas: () => ({ width: 600, height: 460, getContext: makeCtx26 }),
+        onMessage: (cb) => { onMsg26 = cb; },
+        getUserInfo: ({ success }) => success && success({ data: [{ openId: 'f_self', nickName: '本机棋手', avatarUrl: '' }] }),
+        getFriendCloudStorage: ({ keyList, success }) => {
+          assert(keyList.includes('arrowchime_season'), 'T26e: OpenDataContext must fetch arrowchime_season KV');
+          success && success({ data: mockFriends26 });
+        },
+        getGroupCloudStorage: ({ success }) => success && success({ data: [] }),
+      },
+    };
+    vm26.runInNewContext(odcSrc, sb26);
+    onMsg26({ type: 'show_friend_rank', tab: 'season', scope: 'friend', seasonKey: sk26, authState: 'granted', self: { seasonKey: sk26, seasonStars: 22, seasonWins: 10, seasonMatches: 14, seasonBadge: '🥇', seasonShortLabel: '雅律III 0★' } });
+    assert(texts26.some((t) => t.includes('王者5★')) && texts26.some((t) => t.includes('琴圣甲')), 'T26e: Season leaderboard tab must render King tier & rank order');
+    texts26.length = 0;
+    onMsg26({ type: 'show_friend_rank', tab: 'rush', scope: 'friend', seasonKey: sk26, authState: 'granted', self: { bestRush: 6, bestRushScore: 980 } });
+    assert(texts26.some((t) => t.includes('连闯 12 关')) && texts26.some((t) => t.includes('连闯 6 关')), 'T26e: Rush leaderboard tab must render bestRush records');
+  }
+
+  // [T26f] MiniGame 赛季大厅 / 结算 / 5 榜弹窗渲染冒烟
+  {
+    const drawn26 = [];
+    const makeCtx26m = () => {
+      const grad = { addColorStop() {} };
+      return {
+        save() {}, restore() {}, translate() {}, rotate() {}, scale() {}, setTransform() {},
+        beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arc() {}, arcTo() {},
+        bezierCurveTo() {}, quadraticCurveTo() {}, fill() {}, stroke() {}, clip() {}, rect() {},
+        fillRect() {}, clearRect() {}, strokeRect() {}, drawImage() {}, setLineDash() {},
+        createLinearGradient() { return grad; },
+        createRadialGradient() { return grad; },
+        measureText(t) { return { width: String(t || '').length * 8 }; },
+        fillText(t) { drawn26.push(String(t)); },
+        strokeText() {},
+      };
+    };
+    const wx26 = {
+      getWindowInfo: () => ({ windowWidth: 390, windowHeight: 844, pixelRatio: 2, safeArea: { top: 44, bottom: 810 } }),
+      getMenuButtonBoundingClientRect: () => ({ top: 48, height: 32, bottom: 80, left: 290 }),
+      createCanvas: () => ({ width: 780, height: 1688, getContext: makeCtx26m, toTempFilePathSync: () => '/tmp/s.jpg' }),
+      getStorageSync: () => null,
+      setStorageSync: () => {},
+      getLaunchOptionsSync: () => ({}),
+      onShow: () => {}, onHide: () => {}, onTouchStart: () => {}, onTouchMove: () => {},
+      onTouchEnd: () => {}, onTouchCancel: () => {}, onWindowResize: () => {}, onAudioInterruptionEnd: () => {},
+      showShareMenu: () => {}, onShareAppMessage: () => {}, onShareTimeline: () => {}, vibrateShort: () => {},
+      getOpenDataContext: () => ({ canvas: { width: 600, height: 460 }, postMessage: () => {} }),
+    };
+    const prevRaf26 = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = () => 1;
+    const app26 = new ArrowChimeMiniGame(wx26);
+    app26.engine.save.journey.cleared = 5;
+    app26._openSeasonModal();
+    drawn26.length = 0;
+    app26._render();
+    assert(drawn26.some((t) => t.includes('开始 1v1 排位匹配')), 'T26f: Season Hub modal must render match button');
+    app26._openFriendRank('season');
+    drawn26.length = 0;
+    app26._render();
+    assert(drawn26.some((t) => t.includes('👑赛季')) && drawn26.some((t) => t.includes('⚡冲刺')), 'T26f: Rank modal must render 5 leaderboard tabs including season & rush');
+    app26.stop();
+    globalThis.requestAnimationFrame = prevRaf26;
+  }
+  console.log('[T26] Season Ranked Mode (7 tiers, BO3 promo, bravery shield/bonus, Ghost 1v1, rollover & 5-tab rank) verified');
 }
 
 const sourceListingJson = JSON.parse(

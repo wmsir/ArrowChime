@@ -65,6 +65,21 @@ import {
   TOWER_REROLL_COST,
   TOWER_SHIELD_INTERVAL,
 } from './tower.js';
+import {
+  buildSeasonGhost,
+  computeInheritedStars,
+  computeSeasonSettlementCoins,
+  evaluateSeasonGhost,
+  getRankFromTotalStars,
+  getSeasonDaysLeft,
+  getSeasonKey,
+  getSeasonMeta,
+  MAX_DAILY_SEASON_COINS,
+  SEASON_MILESTONES,
+  SEASON_TIERS,
+  settleSeasonMatch,
+  VALID_SEASON_MILESTONE_IDS,
+} from './season.js';
 
 export {
   MAX_DAILY_TOWER_COINS,
@@ -75,6 +90,16 @@ export {
   TOWER_MAX_REROLLS_PER_RUN,
   TOWER_REROLL_COST,
   TOWER_SHIELD_INTERVAL,
+  MAX_DAILY_SEASON_COINS,
+  SEASON_MILESTONES,
+  SEASON_TIERS,
+  getRankFromTotalStars,
+  getSeasonDaysLeft,
+  getSeasonKey,
+  getSeasonMeta,
+  computeInheritedStars,
+  computeSeasonSettlementCoins,
+  settleSeasonMatch,
 };
 
 export const THEME_ORDER = ['classic', 'paper', 'jade', 'sakura', 'blueprint', 'amber', 'bamboo', 'starry'];
@@ -285,6 +310,8 @@ export const ACHIEVEMENTS = [
   { id: 'echo_perfect', icon: '🎧', name: '绝对音感', desc: '在「听音复刻」一音不差完成一关' },
   { id: 'echo_10', icon: '🎶', name: '复刻名家', desc: '累计通关 10 个听音复刻关卡' },
   { id: 'relay_done', icon: '👥', name: '众志成城', desc: '参与一条破阵成功的群接龙' },
+  { id: 'season_gold', icon: '🥇', name: '雅律新星', desc: '在清音赛季排位晋级「雅律」段位' },
+  { id: 'season_king', icon: '👑', name: '清音王者', desc: '在清音赛季排位登顶「清音王者」段位' },
 ];
 
 const VALID_SONG_IDS = new Set(SONGS.map((s) => s.id));
@@ -298,6 +325,7 @@ const DEFAULT_SAVE = {
   theme: 'classic',
   arrowSkin: 'classic',
   bestRush: 0,
+  bestRushScore: 0,
   songMode: 'auto',
   muted: false,
   coins: 30,
@@ -327,6 +355,25 @@ const DEFAULT_SAVE = {
     dailyCoinsDate: '',
     dailyCoinsEarned: 0,
     activeRun: null,
+  },
+  season: {
+    seasonKey: '',
+    totalStars: 0,
+    peakStars: 0,
+    bravery: 0,
+    shieldCards: 0,
+    streak: 0,
+    bestStreak: 0,
+    wins: 0,
+    matches: 0,
+    matchIndex: 0,
+    promo: null,
+    claimedMilestones: [],
+    dailyCoinsDate: '',
+    dailyCoinsEarned: 0,
+    inMatch: false,
+    pendingSettlement: null,
+    history: [],
   },
   checkin: {
     streak: 0,
@@ -603,6 +650,134 @@ export function mergeSave(raw, nowTs = Date.now()) {
     activeRun: sanitizeTowerRun(rawTower.activeRun),
   };
 
+  // 👑 清音赛季排位存档清洗 + 跨月自动结算继承 + 强杀防 SL 弃权判负
+  const curSeasonKey = getSeasonKey(new Date(nowTs));
+  const rawSeason = base.season && typeof base.season === 'object' ? base.season : {};
+  const savedSeasonKey =
+    typeof rawSeason.seasonKey === 'string' && /^\d{4}-\d{2}$/.test(rawSeason.seasonKey) ? rawSeason.seasonKey : curSeasonKey;
+  const seasonDailyDate =
+    typeof rawSeason.dailyCoinsDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rawSeason.dailyCoinsDate)
+      ? rawSeason.dailyCoinsDate
+      : today;
+  const resetSeasonDaily = !rolledBack && today > seasonDailyDate;
+  const sanitizePromo = (rawP) => {
+    if (!rawP || typeof rawP !== 'object') return null;
+    const tIdx = sanitizeNonNegInt(rawP.targetTierIdx, 0, SEASON_TIERS.length - 1);
+    if (tIdx < 2) return null;
+    const pw = sanitizeNonNegInt(rawP.wins, 0, 2);
+    const pl = sanitizeNonNegInt(rawP.losses, 0, 2);
+    if (pw >= 2 || pl >= 2) return null;
+    return { targetTierIdx: tIdx, wins: pw, losses: pl };
+  };
+  const sanitizeSettlement = (rawS) => {
+    if (!rawS || typeof rawS !== 'object') return null;
+    if (typeof rawS.prevSeasonKey !== 'string' || !/^\d{4}-\d{2}$/.test(rawS.prevSeasonKey)) return null;
+    return {
+      prevSeasonKey: rawS.prevSeasonKey,
+      prevSeasonName: typeof rawS.prevSeasonName === 'string' ? rawS.prevSeasonName.slice(0, 32) : getSeasonMeta(rawS.prevSeasonKey).fullName,
+      peakStars: sanitizeNonNegInt(rawS.peakStars, 0, 9999),
+      finalStars: sanitizeNonNegInt(rawS.finalStars, 0, 9999),
+      wins: sanitizeNonNegInt(rawS.wins, 0, 99999),
+      matches: sanitizeNonNegInt(rawS.matches, 0, 99999),
+      bestStreak: sanitizeNonNegInt(rawS.bestStreak, 0, 9999),
+      inheritedStars: sanitizeNonNegInt(rawS.inheritedStars, 0, 9999),
+      rewardCoins: sanitizeNonNegInt(rawS.rewardCoins, 0, 1000),
+    };
+  };
+  const seasonHistory = Array.isArray(rawSeason.history)
+    ? rawSeason.history
+        .filter((h) => h && typeof h === 'object' && /^\d{4}-\d{2}$/.test(String(h.seasonKey || '')))
+        .slice(-12)
+        .map((h) => ({
+          seasonKey: String(h.seasonKey),
+          seasonName: typeof h.seasonName === 'string' ? h.seasonName.slice(0, 32) : getSeasonMeta(h.seasonKey).fullName,
+          peakStars: sanitizeNonNegInt(h.peakStars, 0, 9999),
+          finalStars: sanitizeNonNegInt(h.finalStars, 0, 9999),
+          wins: sanitizeNonNegInt(h.wins, 0, 99999),
+          matches: sanitizeNonNegInt(h.matches, 0, 99999),
+          bestStreak: sanitizeNonNegInt(h.bestStreak, 0, 9999),
+        }))
+    : [];
+
+  let season = {
+    seasonKey: savedSeasonKey,
+    totalStars: sanitizeNonNegInt(rawSeason.totalStars, 0, 9999),
+    peakStars: sanitizeNonNegInt(rawSeason.peakStars, 0, 9999),
+    bravery: sanitizeNonNegInt(rawSeason.bravery, 0, 2000),
+    shieldCards: sanitizeNonNegInt(rawSeason.shieldCards, 0, 10),
+    streak: sanitizeNonNegInt(rawSeason.streak, 0, 9999),
+    bestStreak: sanitizeNonNegInt(rawSeason.bestStreak, 0, 9999),
+    wins: sanitizeNonNegInt(rawSeason.wins, 0, 99999),
+    matches: sanitizeNonNegInt(rawSeason.matches, 0, 99999),
+    matchIndex: sanitizeNonNegInt(rawSeason.matchIndex, 0, 999999),
+    promo: sanitizePromo(rawSeason.promo),
+    claimedMilestones: Array.isArray(rawSeason.claimedMilestones)
+      ? Array.from(new Set(rawSeason.claimedMilestones.filter((id) => VALID_SEASON_MILESTONE_IDS.has(id))))
+      : [],
+    dailyCoinsDate: resetSeasonDaily ? today : seasonDailyDate,
+    dailyCoinsEarned: resetSeasonDaily ? 0 : sanitizeNonNegInt(rawSeason.dailyCoinsEarned, 0, MAX_DAILY_SEASON_COINS),
+    inMatch: false,
+    pendingSettlement: sanitizeSettlement(rawSeason.pendingSettlement),
+    history: seasonHistory,
+  };
+  if (season.peakStars < season.totalStars) season.peakStars = season.totalStars;
+  if (season.wins > season.matches) season.matches = season.wins;
+  if (season.bestStreak < season.streak) season.bestStreak = season.streak;
+
+  // 若上次排位对局中强杀/断退（inMatch=true），冷启动按弃权判负，彻底杜绝 SL 刷星！
+  if (Boolean(rawSeason.inMatch)) {
+    const settled = settleSeasonMatch(season, { won: false, abandoned: true });
+    season = { ...season, ...settled.nextState, inMatch: false };
+  }
+
+  // 跨自然月自动换季：结算上季荣誉 + 段位软继承（时钟回退时不触发换季）
+  if (!rolledBack && curSeasonKey > season.seasonKey) {
+    const prevKey = season.seasonKey;
+    const prevMeta = getSeasonMeta(prevKey);
+    const inheritedStars = computeInheritedStars(season.totalStars);
+    if (season.matches > 0 || season.peakStars > 0) {
+      season.pendingSettlement = {
+        prevSeasonKey: prevKey,
+        prevSeasonName: prevMeta.fullName,
+        peakStars: season.peakStars,
+        finalStars: season.totalStars,
+        wins: season.wins,
+        matches: season.matches,
+        bestStreak: season.bestStreak,
+        inheritedStars,
+        rewardCoins: computeSeasonSettlementCoins(season.peakStars),
+      };
+      if (!season.history.some((h) => h.seasonKey === prevKey)) {
+        season.history = [
+          ...season.history,
+          {
+            seasonKey: prevKey,
+            seasonName: prevMeta.fullName,
+            peakStars: season.peakStars,
+            finalStars: season.totalStars,
+            wins: season.wins,
+            matches: season.matches,
+            bestStreak: season.bestStreak,
+          },
+        ].slice(-12);
+      }
+    }
+    season.seasonKey = curSeasonKey;
+    season.totalStars = inheritedStars;
+    season.peakStars = inheritedStars;
+    season.bravery = 0;
+    season.streak = 0;
+    season.bestStreak = 0;
+    season.wins = 0;
+    season.matches = 0;
+    season.matchIndex = 0;
+    season.promo = null;
+    season.claimedMilestones = [];
+    season.shieldCards = Math.min(5, season.shieldCards);
+  } else if (season.seasonKey > curSeasonKey) {
+    season.seasonKey = season.seasonKey;
+  }
+
   // 解锁集合与当前装扮严格校验（兼顾 v1.0.2 旧存档未含 unlockedThemes 的兼容迁移）
   const unlockedSongs = Array.from(
     new Set([
@@ -756,6 +931,7 @@ export function mergeSave(raw, nowTs = Date.now()) {
     theme,
     arrowSkin,
     bestRush: sanitizeNonNegInt(base.bestRush, 0, 9999),
+    bestRushScore: sanitizeNonNegInt(base.bestRushScore, 0, 9999999),
     songMode,
     muted: Boolean(base.muted),
     coins: sanitizeNonNegInt(base.coins, DEFAULT_SAVE.coins, 9999999),
@@ -778,6 +954,7 @@ export function mergeSave(raw, nowTs = Date.now()) {
     winStreak,
     dailyQuests,
     tower,
+    season,
     checkin: {
       streak: sanitizeNonNegInt(base.checkin?.streak, 0, 7),
       lastDate: checkinLastDate,
@@ -1096,6 +1273,7 @@ export class ArrowChimeEngine {
     if (id === 'daily') return (sv.stats?.dailyCompletedDates || []).length > 0;
     if (id === 'weekly') return (sv.stats?.weeklyCompletedKeys || []).length > 0;
     if (id === 'tower') return (sv.tower?.bestFloor || 0) > 0 || Boolean(sv.tower?.activeRun);
+    if (id === 'season') return (sv.season?.matches || 0) > 0 || (sv.season?.totalStars || 0) > 0;
     if (id === 'rush') return (sv.bestRush || 0) > 0;
     if (id === 'relay') return Object.keys(sv.relay?.chains || {}).length > 0;
     if (id === 'custom') return Object.keys(sv.completed || {}).some((k) => k.startsWith('custom:'));
@@ -1119,6 +1297,7 @@ export class ArrowChimeEngine {
       modes: {
         classic: true,
         zen: true,
+        season: reach('season'),
         clear_all: reach('clear_all'),
         daily: reach('daily'),
         weekly: reach('weekly'),
@@ -1551,6 +1730,326 @@ export class ArrowChimeEngine {
     if (this.mode !== 'tower' || this.state?.isShareChallenge) return false;
     const run = this.save.tower?.activeRun;
     return Boolean(run && Array.isArray(run.blessings) && run.blessings.includes(id));
+  }
+
+  // === 👑 清音赛季排位（月度 7 大段位 1v1 竞速 + 勇者积分 + BO3 晋级赛 + 软继承） ===
+  _getSeasonKey() {
+    return getSeasonKey(new Date(this._getNowTs()));
+  }
+
+  _ensureSeasonState() {
+    const today = this._getTodayKey();
+    const curKey = this._getSeasonKey();
+    if (!this.save.season || typeof this.save.season !== 'object') {
+      this.save.season = {
+        seasonKey: curKey,
+        totalStars: 0,
+        peakStars: 0,
+        bravery: 0,
+        shieldCards: 0,
+        streak: 0,
+        bestStreak: 0,
+        wins: 0,
+        matches: 0,
+        matchIndex: 0,
+        promo: null,
+        claimedMilestones: [],
+        dailyCoinsDate: today,
+        dailyCoinsEarned: 0,
+        inMatch: false,
+        pendingSettlement: null,
+        history: [],
+      };
+    }
+    const sv = this.save.season;
+    if (!this.isClockRolledBack() && sv.seasonKey && curKey > sv.seasonKey) {
+      const prevKey = sv.seasonKey;
+      const prevMeta = getSeasonMeta(prevKey);
+      const inheritedStars = computeInheritedStars(sv.totalStars);
+      if ((sv.matches || 0) > 0 || (sv.peakStars || 0) > 0) {
+        sv.pendingSettlement = {
+          prevSeasonKey: prevKey,
+          prevSeasonName: prevMeta.fullName,
+          peakStars: sv.peakStars || sv.totalStars || 0,
+          finalStars: sv.totalStars || 0,
+          wins: sv.wins || 0,
+          matches: sv.matches || 0,
+          bestStreak: sv.bestStreak || 0,
+          inheritedStars,
+          rewardCoins: computeSeasonSettlementCoins(sv.peakStars || sv.totalStars || 0),
+        };
+        if (!Array.isArray(sv.history)) sv.history = [];
+        if (!sv.history.some((h) => h.seasonKey === prevKey)) {
+          sv.history.push({
+            seasonKey: prevKey,
+            seasonName: prevMeta.fullName,
+            peakStars: sv.peakStars || sv.totalStars || 0,
+            finalStars: sv.totalStars || 0,
+            wins: sv.wins || 0,
+            matches: sv.matches || 0,
+            bestStreak: sv.bestStreak || 0,
+          });
+          if (sv.history.length > 12) sv.history = sv.history.slice(-12);
+        }
+      }
+      sv.seasonKey = curKey;
+      sv.totalStars = inheritedStars;
+      sv.peakStars = inheritedStars;
+      sv.bravery = 0;
+      sv.streak = 0;
+      sv.bestStreak = 0;
+      sv.wins = 0;
+      sv.matches = 0;
+      sv.matchIndex = 0;
+      sv.promo = null;
+      sv.claimedMilestones = [];
+      sv.inMatch = false;
+      this.persistSave();
+    } else if (!sv.seasonKey) {
+      sv.seasonKey = curKey;
+    }
+    if (!this.isClockRolledBack() && (!sv.dailyCoinsDate || today > sv.dailyCoinsDate)) {
+      sv.dailyCoinsDate = today;
+      sv.dailyCoinsEarned = 0;
+    }
+    return sv;
+  }
+
+  getSeasonState() {
+    const sv = this._ensureSeasonState();
+    const meta = getSeasonMeta(sv.seasonKey);
+    const rank = getRankFromTotalStars(sv.totalStars);
+    const peakRank = getRankFromTotalStars(sv.peakStars);
+    const claimedSet = new Set(sv.claimedMilestones || []);
+    const milestones = SEASON_MILESTONES.map((m) => {
+      const reached = (sv.peakStars || 0) >= m.minStars;
+      const claimed = claimedSet.has(m.id);
+      return {
+        ...m,
+        reached,
+        claimed,
+        claimable: reached && !claimed,
+      };
+    });
+    const claimableMilestoneCount = milestones.filter((m) => m.claimable).length;
+    const promo = sv.promo
+      ? {
+          ...sv.promo,
+          targetTier: SEASON_TIERS[Math.min(SEASON_TIERS.length - 1, sv.promo.targetTierIdx)] || SEASON_TIERS[2],
+        }
+      : null;
+    const pendingSettlement = sv.pendingSettlement
+      ? {
+          ...sv.pendingSettlement,
+          peakRank: getRankFromTotalStars(sv.pendingSettlement.peakStars),
+          finalRank: getRankFromTotalStars(sv.pendingSettlement.finalStars),
+          inheritedRank: getRankFromTotalStars(sv.pendingSettlement.inheritedStars),
+          winRate:
+            sv.pendingSettlement.matches > 0
+              ? Math.round((sv.pendingSettlement.wins / sv.pendingSettlement.matches) * 100)
+              : 0,
+        }
+      : null;
+    return {
+      seasonKey: sv.seasonKey,
+      meta,
+      daysLeft: getSeasonDaysLeft(this._getNowTs()),
+      rank,
+      peakRank,
+      totalStars: sv.totalStars || 0,
+      peakStars: sv.peakStars || 0,
+      bravery: sv.bravery || 0,
+      braveryCap: rank.braveryCap,
+      shieldCards: sv.shieldCards || 0,
+      streak: sv.streak || 0,
+      bestStreak: sv.bestStreak || 0,
+      wins: sv.wins || 0,
+      matches: sv.matches || 0,
+      winRate: sv.matches > 0 ? Math.round((sv.wins / sv.matches) * 100) : 0,
+      promo,
+      milestones,
+      claimableMilestoneCount,
+      dailyCoinsEarned: sv.dailyCoinsEarned || 0,
+      dailyCoinsCap: MAX_DAILY_SEASON_COINS,
+      pendingSettlement,
+      history: (sv.history || []).map((h) => ({
+        ...h,
+        peakRank: getRankFromTotalStars(h.peakStars),
+        winRate: h.matches > 0 ? Math.round((h.wins / h.matches) * 100) : 0,
+      })),
+    };
+  }
+
+  claimSeasonMilestone(milestoneId) {
+    const sv = this._ensureSeasonState();
+    const m = SEASON_MILESTONES.find((item) => item.id === milestoneId);
+    if (!m) return { ok: false, reason: 'invalid' };
+    if ((sv.peakStars || 0) < m.minStars) {
+      this.ui.onToast?.(`🔒 达到【${m.tierName}】段位后即可领取该赛季奖励`);
+      return { ok: false, reason: 'not_reached' };
+    }
+    if ((sv.claimedMilestones || []).includes(m.id)) {
+      return { ok: false, reason: 'already_claimed' };
+    }
+    sv.claimedMilestones.push(m.id);
+    this.save.coins += m.coins;
+    sv.shieldCards = Math.min(10, (sv.shieldCards || 0) + m.shieldCards);
+    this.analytics.track('season_milestone_claim', { seasonKey: sv.seasonKey, id: m.id, coins: m.coins }, this.save);
+    this.persistSave();
+    this.emitHud();
+    this.ui.onToast?.(`${m.badge} 已领取【${m.tierName}】赛季赏：+${m.coins}♪ · 🛡保星卡×${m.shieldCards}！`, 2600);
+    return { ok: true, coins: m.coins, shieldCards: m.shieldCards };
+  }
+
+  acknowledgeSeasonSettlement() {
+    const sv = this._ensureSeasonState();
+    const ps = sv.pendingSettlement;
+    if (!ps) return { ok: false, coins: 0 };
+    const coins = this.isClockRolledBack() ? 0 : ps.rewardCoins || 0;
+    if (coins > 0) this.save.coins += coins;
+    sv.pendingSettlement = null;
+    this.persistSave();
+    this.emitHud();
+    const meta = getSeasonMeta(sv.seasonKey);
+    const curRank = getRankFromTotalStars(sv.totalStars);
+    this.ui.onToast?.(
+      coins > 0
+        ? `👑 欢迎进入 ${meta.fullName}！已领取 +${coins}♪，新季继承【${curRank.shortLabel}】`
+        : `👑 欢迎进入 ${meta.fullName}！新季继承【${curRank.shortLabel}】`,
+      2800
+    );
+    return { ok: true, coins };
+  }
+
+  startSeasonMatch(options = {}) {
+    if (!options.force && !this.getUnlockState().modes.season) {
+      this.ui.onToast?.(`🔒 赛季排位：主线通关第 ${JOURNEY_UNLOCKS.season} 关即可开启！`, 2200);
+      return false;
+    }
+    const sv = this._ensureSeasonState();
+    const rank = getRankFromTotalStars(sv.totalStars);
+    return this.startLevel(
+      'season',
+      {
+        seasonKey: sv.seasonKey,
+        tierIdx: rank.tierIdx,
+        matchIdx: sv.matchIndex || 0,
+      },
+      options
+    );
+  }
+
+  _settleSeasonResult(won, cause = 'victory', options = {}) {
+    const s = this.state;
+    const sm = s && s.seasonMatch;
+    if (!sm || sm.settled) return null;
+    sm.settled = true;
+
+    const sv = this._ensureSeasonState();
+    sv.inMatch = false;
+    const totalArrows = Math.max(1, s.arrows.length);
+    const clearedArrows = Math.max(0, totalArrows - this.getActiveArrows().length);
+    const progressRatio = won ? 1 : Math.min(0.99, clearedArrows / totalArrows);
+    const leadSec = won ? Math.max(0, Number((sm.ghost.finishSec - s.elapsedSec).toFixed(1))) : 0;
+
+    const { nextState, summary } = settleSeasonMatch(sv, {
+      won: Boolean(won),
+      abandoned: cause === 'abandoned',
+      lives: s.lives,
+      moves: s.moves,
+      parMoves: s.parMoves,
+      leadSec,
+      maxCombo: s.maxCombo,
+      progressRatio,
+    });
+    Object.assign(sv, nextState);
+
+    let coinsEarned = 0;
+    if (won && !this.isClockRolledBack()) {
+      const rawCoins = summary.prevRank.winCoins || 10;
+      const remainCap = Math.max(0, MAX_DAILY_SEASON_COINS - (sv.dailyCoinsEarned || 0));
+      coinsEarned = Math.min(rawCoins, remainCap);
+      sv.dailyCoinsEarned = (sv.dailyCoinsEarned || 0) + coinsEarned;
+      this.save.coins += coinsEarned;
+    }
+
+    if (won) {
+      this.save.stats.totalLevelsCleared++;
+      this._recordDailyQuest('clears', 1, 'sum');
+    }
+    if ((sv.peakStars || 0) >= 18) this._unlockAchievement('season_gold');
+    if ((sv.peakStars || 0) >= 100) this._unlockAchievement('season_king');
+
+    this.analytics.track(
+      'season_match',
+      {
+        seasonKey: sv.seasonKey,
+        won: Boolean(won),
+        cause,
+        tierIdx: summary.nextRank.tierIdx,
+        totalStars: sv.totalStars,
+        starDelta: summary.starDelta,
+        braveryDelta: summary.braveryDelta,
+        elapsedSec: Number((s.elapsedSec || 0).toFixed(1)),
+      },
+      this.save
+    );
+    this.persistSave();
+    this.emitHud();
+
+    // 异步预热下一局排位棋盘
+    this._schedule(
+      () => prewarmLevel('season', { seasonKey: sv.seasonKey, tierIdx: summary.nextRank.tierIdx, matchIdx: sv.matchIndex }),
+      140
+    );
+
+    const payload = {
+      mode: 'season',
+      won: Boolean(won),
+      cause,
+      seasonKey: sv.seasonKey,
+      seasonMeta: getSeasonMeta(sv.seasonKey),
+      rival: {
+        name: sm.ghost.name,
+        badge: sm.ghost.badge,
+        rankLabel: sm.ghost.rankLabel,
+        finishSec: sm.ghost.finishSec,
+        progress: Math.round((sm.rivalProgress || 0) * 100),
+      },
+      leadSec,
+      moves: s.moves,
+      parMoves: s.parMoves,
+      lives: s.lives,
+      elapsedSec: Number((s.elapsedSec || 0).toFixed(1)),
+      maxCombo: Math.max(1, s.maxCombo || 1),
+      coinsEarned,
+      ...summary,
+      spec: s.spec,
+      fingerprint: s.fingerprint,
+      songName: this.melody.getCurrentSong().name,
+      initialBoard: s.initialBoard,
+    };
+
+    if (!options.silent) {
+      this._schedule(() => {
+        if (typeof this.ui.onSeasonMatchEnd === 'function') {
+          this.ui.onSeasonMatchEnd(payload);
+        } else if (won) {
+          this.ui.onVictory?.({
+            ...payload,
+            stars: s.lives >= 3 ? 3 : s.lives === 2 ? 2 : 1,
+            starHint: `⚔ 击败 ${sm.ghost.name} · ${summary.nextRank.fullLabel}`,
+            nextLabel: '⚔ 再来一局排位 →',
+          });
+        } else {
+          this.ui.onGameOver?.({
+            ...payload,
+            canRevive: false,
+          });
+        }
+      }, won ? 420 : 320);
+    }
+    return payload;
   }
 
   startTowerRun(options = {}) {
@@ -2041,6 +2540,11 @@ export class ArrowChimeEngine {
       this.persistSave();
       this.emitHud();
     }
+    // 👑 赛季排位防 SL：对局已开始且未结算时主动退出/切关/重开一律按弃权判负！
+    if (this.mode === 'season' && s && s.seasonMatch && !s.seasonMatch.settled && s.status === 'playing') {
+      this._settleSeasonResult(false, 'abandoned', { silent: true });
+      return true;
+    }
     if (!s || !s.spec || s.status !== 'playing' || s.victorySettled) return false;
     if ((s.moves || 0) <= 0 && (s.elapsedSec || 0) < 3) return false;
     this.analytics.track(
@@ -2220,6 +2724,9 @@ export class ArrowChimeEngine {
     if (this.mode === 'zen') {
       return { mode: 'zen', arg: (this.zenStage || 0) + 1, options: {} };
     }
+    if (this.mode === 'season') {
+      return { mode: 'season', arg: 0, options: {} };
+    }
     return { mode: this.mode, arg: this.levelIdx + 1, options: {} };
   }
 
@@ -2267,6 +2774,9 @@ export class ArrowChimeEngine {
     }
     if (this.mode === 'zen') {
       return this.startLevel('zen', this.zenStage || 0, { skipAbandon: true });
+    }
+    if (this.mode === 'season') {
+      return this.startSeasonMatch({ skipAbandon: true, force: true });
     }
     return this.startLevel(this.mode, this.mode === 'rush' ? 0 : this.levelIdx, {
       skipAbandon: true,
@@ -2354,6 +2864,22 @@ export class ArrowChimeEngine {
       this.customSpec = idxOrSpec && typeof idxOrSpec === 'object' ? idxOrSpec : this.customSpec || {};
     }
 
+    let seasonRunSpec = null;
+    if (mode === 'season' && !isShareChallenge) {
+      const sv = this._ensureSeasonState();
+      const curRank = getRankFromTotalStars(sv.totalStars);
+      const tIdx = idxOrSpec && typeof idxOrSpec === 'object' && Number.isFinite(Number(idxOrSpec.tierIdx))
+        ? Number(idxOrSpec.tierIdx)
+        : curRank.tierIdx;
+      const mIdx = idxOrSpec && typeof idxOrSpec === 'object' && Number.isFinite(Number(idxOrSpec.matchIdx))
+        ? Number(idxOrSpec.matchIdx)
+        : sv.matchIndex || 0;
+      seasonRunSpec = { seasonKey: sv.seasonKey, tierIdx: tIdx, matchIdx: mIdx };
+      sv.matchIndex = mIdx + 1;
+      sv.inMatch = true;
+      this.persistSave();
+    }
+
     const arg =
       mode === 'daily'
         ? options.challengeMeta?.date || (typeof idxOrSpec === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(idxOrSpec) ? idxOrSpec : this._getTodayKey())
@@ -2372,13 +2898,15 @@ export class ArrowChimeEngine {
                     options.challengeMeta?.floor ||
                     Math.max(1, targetIdx + 1),
                 }
-            : mode === 'rush'
-              ? this.rushStage
-              : mode === 'zen'
-                ? this.zenStage
-                : mode === 'custom'
-                  ? this.customSpec
-                  : this.levelIdx;
+            : mode === 'season'
+              ? seasonRunSpec || { seasonKey: this._getSeasonKey(), tierIdx: 0, matchIdx: targetIdx }
+              : mode === 'rush'
+                ? this.rushStage
+                : mode === 'zen'
+                  ? this.zenStage
+                  : mode === 'custom'
+                    ? this.customSpec
+                    : this.levelIdx;
 
     const built = buildLevel(mode, arg);
     if (built.spec?.shapeId) {
@@ -2433,7 +2961,7 @@ export class ArrowChimeEngine {
     const relayOpt = options.relay && typeof options.relay === 'object' && mode === 'custom' ? options.relay : null;
 
     // 试炼塔开局祝福应用（零改 DAG，100% 保持可解性）
-    let initUndoCharges = mode === 'rush' ? 1 : 2;
+    let initUndoCharges = mode === 'rush' || mode === 'season' ? 1 : 2;
     let initSightlines = Boolean(this.state.showSightlines);
     let eagleEyePrevSightlines = initSightlines;
     let eagleEyeRemainingSec = 0;
@@ -2553,6 +3081,28 @@ export class ArrowChimeEngine {
           }
         : null,
       relay: null,
+      seasonMatch:
+        mode === 'season' && !isShareChallenge
+          ? {
+              seasonKey: built.spec.seasonKey || this._getSeasonKey(),
+              tierIdx: built.spec.tierIdx || 0,
+              matchIdx: (built.spec.num || 1) - 1,
+              timeLimitSec: built.spec.timeLimitSec || 85,
+              timeLeft: built.spec.timeLimitSec || 85,
+              ghost: buildSeasonGhost(
+                built.spec.seed,
+                built.spec.tierIdx || 0,
+                built.parMoves,
+                built.arrows.length,
+                built.spec.timeLimitSec || 85
+              ),
+              rivalProgress: 0,
+              rivalFinished: false,
+              settled: false,
+              lastHudSyncSec: 0,
+              promoBefore: this.save.season?.promo ? { ...this.save.season.promo } : null,
+            }
+          : null,
       combo: 0,
       maxCombo: 0,
       lastEscapeTime: -99,
@@ -3116,6 +3666,10 @@ export class ArrowChimeEngine {
     const dq = this.getDailyQuestStatuses();
     const claimableQuests = dq.items.filter((it) => it.done && !it.claimed).length + (dq.canClaimBonus ? 1 : 0);
     const towerInfo = this.getTowerState();
+    const seasonInfo = this.getSeasonState();
+    const sm = s.seasonMatch;
+    const totalArrowsAll = Math.max(1, s.arrows.length);
+    const clearedRatio = Math.max(0, Math.min(1, (totalArrowsAll - remaining) / totalArrowsAll));
 
     return {
       mode: this.mode,
@@ -3147,6 +3701,23 @@ export class ArrowChimeEngine {
       totalParCrowns: this.getTotalParCrowns(),
       dailyQuestClaimable: claimableQuests,
       tower: towerInfo,
+      season: seasonInfo,
+      seasonMatch: sm
+        ? {
+            rivalName: sm.ghost.name,
+            rivalBadge: sm.ghost.badge,
+            rivalRankLabel: sm.ghost.rankLabel,
+            rivalProgress: Math.max(0, Math.min(1, sm.rivalProgress || 0)),
+            playerProgress: clearedRatio,
+            timeLeft: Math.max(0, Number(sm.timeLeft) || 0),
+            timeLimitSec: Number(sm.timeLimitSec) || 85,
+            promoActive: Boolean(sm.promoBefore),
+            promoWins: sm.promoBefore ? sm.promoBefore.wins : 0,
+            promoLosses: sm.promoBefore ? sm.promoBefore.losses : 0,
+          }
+        : null,
+      bestRush: this.save.bestRush || 0,
+      bestRushScore: this.save.bestRushScore || 0,
       towerFloor: s.towerFloor || 0,
       towerShieldReady: Boolean(s.towerShieldReady),
       towerBlessings: (s.towerBlessings || []).map((id) => getBlessingById(id)).filter(Boolean),
@@ -3967,12 +4538,33 @@ export class ArrowChimeEngine {
     }
 
     if (objective === 'free_blue' && freedBlue) {
+      if (this.mode === 'season' && s.seasonMatch && !s.seasonMatch.settled) {
+        const sm = s.seasonMatch;
+        sm.timeLeft = Math.max(0, sm.timeLimitSec - s.elapsedSec);
+        const gs = evaluateSeasonGhost(sm.ghost, s.elapsedSec);
+        sm.rivalProgress = gs.ratio;
+        sm.rivalFinished = gs.finished;
+        if (gs.finished) {
+          s.status = 'gameover';
+          this.audio.playGameOver?.();
+          this._settleSeasonResult(false, 'rival_win');
+        } else if (sm.timeLeft <= 0) {
+          s.status = 'gameover';
+          this.audio.playGameOver?.();
+          this._settleSeasonResult(false, 'timeout');
+        } else if (s.elapsedSec - (sm.lastHudSyncSec || 0) >= 0.25) {
+          sm.lastHudSyncSec = s.elapsedSec;
+          this.emitHud();
+        }
+      }
+
       if (this.mode === 'rush') {
         this.rushStage++;
         this.rushScore += 100 + s.combo * 15;
         this.rushTimeLeft = Math.min(99, this.rushTimeLeft + 15);
-        if (this.rushStage > this.save.bestRush) {
-          this.save.bestRush = this.rushStage;
+        if (this.rushStage > this.save.bestRush || this.rushScore > (this.save.bestRushScore || 0)) {
+          if (this.rushStage > this.save.bestRush) this.save.bestRush = this.rushStage;
+          if (this.rushScore > (this.save.bestRushScore || 0)) this.save.bestRushScore = this.rushScore;
           this.persistSave();
         }
         this.spawnConfetti(45);
@@ -4324,6 +4916,13 @@ export class ArrowChimeEngine {
       return;
     }
 
+    if (s.lives <= 0 && this.mode === 'season' && s.seasonMatch) {
+      s.status = 'gameover';
+      this.audio.playGameOver?.();
+      this._settleSeasonResult(false, 'hearts');
+      return;
+    }
+
     if (s.lives <= 0) {
       s.status = 'gameover';
       const failKey = `${this.mode}:${s.spec?.id}`;
@@ -4413,6 +5012,13 @@ export class ArrowChimeEngine {
     if (s.relay && s.relay.role === 'active') {
       s.victorySettled = true;
       this._finishRelayTurn('done');
+      return;
+    }
+
+    // 👑 赛季排位：击败对手率先解救蓝箭 → 走排位专属结算（不写主线 completed、不启继续清场）
+    if (this.mode === 'season' && !s.isShareChallenge && s.seasonMatch) {
+      s.victorySettled = true;
+      this._settleSeasonResult(true, 'victory');
       return;
     }
 
@@ -4980,6 +5586,10 @@ export class ArrowChimeEngine {
   // === 道具与控制 API ===
   triggerHint() {
     if (this.state.status !== 'playing') return { ok: false, reason: 'not_playing' };
+    if (this.mode === 'season') {
+      this.ui.onToast?.('⚔ 排位赛禁用智能提示，凭实力冲击清音王者！', 2000);
+      return { ok: false, reason: 'season_disabled' };
+    }
     const isFreeOnboarding = this.mode === 'classic' && this.levelIdx < 5;
     if (!isFreeOnboarding) {
       const rem = this._refreshDailyHints();
@@ -5047,12 +5657,15 @@ export class ArrowChimeEngine {
     const s = this.state;
     if (s.relay) return '👥 接龙棋盘需要每棒原样传下去，暂不开放该道具';
     if (tool === 'reverse' && s.echo) return '🎧 听音复刻中音符顺序固定，不开放反转';
+    if (this.mode === 'season' && (tool === 'buy_reverse' || tool === 'buy_undo')) {
+      return '⚔ 排位赛每局固定 1 次撤回与 1 次反转，不可中途补买';
+    }
     return '';
   }
 
   buyReverseWithCoins(count = 1) {
     if (this.state.status !== 'playing') return false;
-    const blocked = this._toolBlockedReason('reverse');
+    const blocked = this._toolBlockedReason('reverse') || this._toolBlockedReason('buy_reverse');
     if (blocked) {
       this.ui.onToast?.(blocked, 1800);
       return false;
@@ -5072,7 +5685,7 @@ export class ArrowChimeEngine {
 
   buyUndoWithCoins(count = 1) {
     if (this.state.status !== 'playing') return false;
-    const blockedUndo = this._toolBlockedReason('undo');
+    const blockedUndo = this._toolBlockedReason('undo') || this._toolBlockedReason('buy_undo');
     if (blockedUndo) {
       this.ui.onToast?.(blockedUndo, 1800);
       return false;
@@ -5091,6 +5704,7 @@ export class ArrowChimeEngine {
   }
 
   reviveWithCoins() {
+    if (this.mode === 'season') return false;
     if (this.reviveUsed || this.state.status !== 'gameover') return false;
     if (this.save.coins < COIN_REVIVE_COST) {
       this.ui.onToast?.(`🎵 音符币不足（续命需 ${COIN_REVIVE_COST}，当前 ${this.save.coins}）`);
@@ -5355,7 +5969,7 @@ export class ArrowChimeEngine {
   }
 
   continueBonusClearing() {
-    if (this.mode === 'tower') return false;
+    if (this.mode === 'tower' || this.mode === 'season') return false;
     this.state.status = 'playing';
     this.state.bonusClearing = true;
     this.emitHud();
@@ -5364,7 +5978,7 @@ export class ArrowChimeEngine {
   }
 
   revive(options = {}) {
-    if (this.reviveUsed || this.state.status !== 'gameover' || this.state.relay) return false;
+    if (this.reviveUsed || this.state.status !== 'gameover' || this.state.relay || this.mode === 'season') return false;
     const source = options.source || 'ad';
     this.reviveUsed = true;
     this.state.lives = 1;
@@ -5496,6 +6110,7 @@ export class ArrowChimeEngine {
         !s.idleNudged &&
         s.elapsedSec - (s.lastMoveElapsed || 0) > 28 &&
         this.mode !== 'rush' &&
+        this.mode !== 'season' &&
         this.mode !== 'concert' &&
         !s.bonusClearing &&
         !s.onboardingGuide &&
@@ -5518,6 +6133,26 @@ export class ArrowChimeEngine {
         s.eagleEyeRemainingSec = Math.max(0, s.eagleEyeRemainingSec - dt);
         if (s.eagleEyeRemainingSec === 0) {
           s.showSightlines = Boolean(s.eagleEyePrevSightlines);
+          this.emitHud();
+        }
+      }
+
+      if (this.mode === 'season' && s.seasonMatch && !s.seasonMatch.settled) {
+        const sm = s.seasonMatch;
+        sm.timeLeft = Math.max(0, sm.timeLimitSec - s.elapsedSec);
+        const gs = evaluateSeasonGhost(sm.ghost, s.elapsedSec);
+        sm.rivalProgress = gs.ratio;
+        sm.rivalFinished = gs.finished;
+        if (gs.finished) {
+          s.status = 'gameover';
+          this.audio.playGameOver?.();
+          this._settleSeasonResult(false, 'rival_win');
+        } else if (sm.timeLeft <= 0) {
+          s.status = 'gameover';
+          this.audio.playGameOver?.();
+          this._settleSeasonResult(false, 'timeout');
+        } else if (s.elapsedSec - (sm.lastHudSyncSec || 0) >= 0.25) {
+          sm.lastHudSyncSec = s.elapsedSec;
           this.emitHud();
         }
       }

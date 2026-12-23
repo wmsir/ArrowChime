@@ -21,7 +21,7 @@
   var ctx = sharedCanvas ? sharedCanvas.getContext('2d') : null;
   if (!sharedCanvas || !ctx) return;
 
-  var ALL_CLOUD_KEYS = ['arrowchime_score', 'arrowchime_daily', 'arrowchime_tower'];
+  var ALL_CLOUD_KEYS = ['arrowchime_score', 'arrowchime_daily', 'arrowchime_tower', 'arrowchime_season'];
   var VALID_MONTH_TITLES = {
     '清音雅士': '🌿清音雅士',
     '听弦知音': '🎋听弦知音',
@@ -38,6 +38,7 @@
     shareTicket: '',
     todayKey: '',
     weekKey: '',
+    seasonKey: '',
     authState: 'checking',
     mainErrMsg: '',
     themeDark: false,
@@ -53,6 +54,7 @@
       parCrowns: 0,
       bestStreak: 0,
       bestRush: 0,
+      bestRushScore: 0,
       monthTitle: '',
       dailyDate: '',
       dailyMoves: 0,
@@ -62,6 +64,16 @@
       towerFloor: 0,
       towerScore: 0,
       towerBuild: '',
+      seasonKey: '',
+      seasonStars: 0,
+      seasonPeakStars: 0,
+      seasonTierIdx: 0,
+      seasonRankLabel: '',
+      seasonShortLabel: '',
+      seasonBadge: '',
+      seasonWins: 0,
+      seasonMatches: 0,
+      seasonBestStreak: 0,
     },
     rawFriends: null,
     lastFetchTs: 0,
@@ -193,6 +205,13 @@
     return d.getUTCFullYear() + '-W' + (weekNo < 10 ? '0' + weekNo : String(weekNo));
   }
 
+  function getGlobalSeasonKey() {
+    var d = new Date(Date.now() + 8 * 3600000);
+    var y = d.getUTCFullYear();
+    var m = d.getUTCMonth() + 1;
+    return y + '-' + (m < 10 ? '0' + m : String(m));
+  }
+
   function fetchSelfProfile(force, cb) {
     if ((!force && state.selfProfile.fetched) || typeof api.getUserInfo !== 'function') {
       if (cb) cb();
@@ -280,14 +299,16 @@
     return null;
   }
 
-  function parseCampaignEntry(u, targetWeek) {
+  function parseCampaignEntry(u, targetWeek, targetSeason) {
     var kv = findKv(u, 'arrowchime_score');
     var cleared = 0;
     var stars = 0;
     var parCrowns = 0;
     var bestRush = 0;
+    var bestRushScore = 0;
     var towerFloor = 0;
     var monthTitle = '';
+    var seasonTag = '';
     if (kv && kv.value != null) {
       var obj = safeParseObj(kv.value);
       if (obj) {
@@ -296,9 +317,13 @@
         stars = Number(obj.stars || 0) || 0;
         parCrowns = Number(obj.parCrowns || 0) || 0;
         bestRush = Number(obj.bestRush || 0) || 0;
+        bestRushScore = Number(obj.bestRushScore || 0) || 0;
         monthTitle = sanitizeMonthTitle(obj.monthTitle || '');
         if (!obj.towerWeek || obj.towerWeek === targetWeek) {
           towerFloor = Number(obj.towerFloor || 0) || 0;
+        }
+        if (obj.seasonKey && obj.seasonKey === targetSeason && obj.seasonShort) {
+          seasonTag = cleanText((obj.seasonBadge ? obj.seasonBadge + '' : '') + obj.seasonShort);
         }
       } else {
         cleared = Number(kv.value) || 0;
@@ -311,6 +336,13 @@
         towerFloor = Number(tobj.floor || 0) || 0;
       }
     }
+    if (!seasonTag) {
+      var skv0 = findKv(u, 'arrowchime_season');
+      var sobj0 = skv0 ? safeParseObj(skv0.value) : null;
+      if (sobj0 && sobj0.season === targetSeason && (Number(sobj0.matches || 0) > 0 || Number(sobj0.totalStars || 0) > 0)) {
+        seasonTag = cleanText((sobj0.badge || '') + (sobj0.shortLabel || sobj0.rankLabel || ''));
+      }
+    }
     return {
       openid: String((u && (u.openid || u.openId)) || ''),
       name: cleanText((u && (u.nickname || u.nickName)) || '清音旅人'),
@@ -319,8 +351,56 @@
       stars: stars,
       parCrowns: parCrowns,
       bestRush: bestRush,
+      bestRushScore: bestRushScore,
       monthTitle: monthTitle,
       towerFloor: towerFloor,
+      seasonTag: seasonTag,
+      isSelf: checkIsSelfEntry(u),
+    };
+  }
+
+  function parseSeasonEntry(u, targetSeason) {
+    var kv = findKv(u, 'arrowchime_season');
+    var obj = kv ? safeParseObj(kv.value) : null;
+    if (!obj || obj.season !== targetSeason) return null;
+    var totalStars = Number(obj.totalStars || 0) || 0;
+    var matches = Number(obj.matches || 0) || 0;
+    if (matches <= 0 && totalStars <= 0) return null;
+    var wins = Number(obj.wins || 0) || 0;
+    var bestStreak = Number(obj.bestStreak || 0) || 0;
+    var winRate = matches > 0 ? Math.round((wins / matches) * 100) : 0;
+    return {
+      openid: String((u && (u.openid || u.openId)) || ''),
+      name: cleanText((u && (u.nickname || u.nickName)) || '清音旅人'),
+      avatarUrl: (u && u.avatarUrl) || '',
+      totalStars: totalStars,
+      peakStars: Number(obj.peakStars || totalStars) || totalStars,
+      tierIdx: Number(obj.tierIdx || 0) || 0,
+      badge: cleanText(obj.badge || '🥉'),
+      rankLabel: cleanText(obj.rankLabel || '初弦 III · 0★'),
+      shortLabel: cleanText(obj.shortLabel || obj.rankLabel || '初弦III 0★'),
+      wins: wins,
+      matches: matches,
+      winRate: winRate,
+      bestStreak: bestStreak,
+      isSelf: checkIsSelfEntry(u),
+    };
+  }
+
+  function parseRushEntry(u) {
+    var kv = findKv(u, 'arrowchime_score');
+    var obj = kv ? safeParseObj(kv.value) : null;
+    if (!obj) return null;
+    var bestRush = Number(obj.bestRush || 0) || 0;
+    var bestRushScore = Number(obj.bestRushScore || 0) || 0;
+    if (bestRush <= 0 && bestRushScore <= 0) return null;
+    return {
+      openid: String((u && (u.openid || u.openId)) || ''),
+      name: cleanText((u && (u.nickname || u.nickName)) || '清音旅人'),
+      avatarUrl: (u && u.avatarUrl) || '',
+      bestRush: bestRush,
+      bestRushScore: bestRushScore,
+      cleared: Number(obj.cleared || 0) || 0,
       isSelf: checkIsSelfEntry(u),
     };
   }
@@ -392,6 +472,7 @@
     var tab = state.tab;
     var targetDate = state.todayKey || getGlobalTodayKey();
     var targetWeek = state.weekKey || getGlobalWeekKey();
+    var targetSeason = state.seasonKey || getGlobalSeasonKey();
     var parsed = [];
     var i;
 
@@ -402,8 +483,14 @@
       } else if (tab === 'tower') {
         var te = parseTowerEntry(raw[i], targetWeek);
         if (te) parsed.push(te);
+      } else if (tab === 'season') {
+        var se = parseSeasonEntry(raw[i], targetSeason);
+        if (se) parsed.push(se);
+      } else if (tab === 'rush') {
+        var re = parseRushEntry(raw[i]);
+        if (re) parsed.push(re);
       } else {
-        parsed.push(parseCampaignEntry(raw[i], targetWeek));
+        parsed.push(parseCampaignEntry(raw[i], targetWeek, targetSeason));
       }
     }
 
@@ -430,6 +517,16 @@
             state.selfInfo.towerFloor > 0 &&
             p.floor === state.selfInfo.towerFloor &&
             p.score === state.selfInfo.towerScore;
+        } else if (tab === 'season') {
+          matchVal =
+            (state.selfInfo.seasonMatches > 0 || state.selfInfo.seasonStars > 0) &&
+            p.totalStars === state.selfInfo.seasonStars &&
+            p.wins === state.selfInfo.seasonWins;
+        } else if (tab === 'rush') {
+          matchVal =
+            state.selfInfo.bestRush > 0 &&
+            p.bestRush === state.selfInfo.bestRush &&
+            p.bestRushScore === state.selfInfo.bestRushScore;
         } else {
           matchVal =
             state.selfInfo.cleared > 0 &&
@@ -499,7 +596,66 @@
           });
         }
       }
+    } else if (tab === 'season') {
+      if ((si.seasonMatches > 0 || si.seasonStars > 0) && (!si.seasonKey || si.seasonKey === targetSeason)) {
+        var selfWr = si.seasonMatches > 0 ? Math.round((si.seasonWins / si.seasonMatches) * 100) : 0;
+        if (selfIdx >= 0) {
+          var ss = parsed[selfIdx];
+          if (si.seasonMatches >= ss.matches || si.seasonStars > ss.totalStars) {
+            ss.totalStars = si.seasonStars;
+            ss.peakStars = Math.max(ss.peakStars, si.seasonPeakStars);
+            ss.tierIdx = si.seasonTierIdx;
+            if (si.seasonBadge) ss.badge = si.seasonBadge;
+            if (si.seasonRankLabel) ss.rankLabel = si.seasonRankLabel;
+            if (si.seasonShortLabel) ss.shortLabel = si.seasonShortLabel;
+            ss.wins = si.seasonWins;
+            ss.matches = si.seasonMatches;
+            ss.winRate = selfWr;
+            ss.bestStreak = Math.max(ss.bestStreak, si.seasonBestStreak);
+          }
+        } else {
+          parsed.push({
+            openid: state.selfProfile.openId || '__self__',
+            name: selfName,
+            avatarUrl: selfAvatar,
+            totalStars: si.seasonStars,
+            peakStars: si.seasonPeakStars || si.seasonStars,
+            tierIdx: si.seasonTierIdx || 0,
+            badge: si.seasonBadge || '🥉',
+            rankLabel: si.seasonRankLabel || '初弦 III · 0★',
+            shortLabel: si.seasonShortLabel || '初弦III 0★',
+            wins: si.seasonWins || 0,
+            matches: si.seasonMatches || 0,
+            winRate: selfWr,
+            bestStreak: si.seasonBestStreak || 0,
+            isSelf: true,
+          });
+        }
+      }
+    } else if (tab === 'rush') {
+      if (si.bestRush > 0 || si.bestRushScore > 0) {
+        if (selfIdx >= 0) {
+          var sr = parsed[selfIdx];
+          if (si.bestRush > sr.bestRush) sr.bestRush = si.bestRush;
+          if (si.bestRushScore > sr.bestRushScore) sr.bestRushScore = si.bestRushScore;
+          if (si.cleared > sr.cleared) sr.cleared = si.cleared;
+        } else {
+          parsed.push({
+            openid: state.selfProfile.openId || '__self__',
+            name: selfName,
+            avatarUrl: selfAvatar,
+            bestRush: si.bestRush,
+            bestRushScore: si.bestRushScore || 0,
+            cleared: si.cleared || 0,
+            isSelf: true,
+          });
+        }
+      }
     } else {
+      var selfSeasonTag =
+        (si.seasonMatches > 0 || si.seasonStars > 0) && (!si.seasonKey || si.seasonKey === targetSeason) && si.seasonShortLabel
+          ? cleanText((si.seasonBadge || '') + si.seasonShortLabel)
+          : '';
       if (selfIdx >= 0) {
         var sc = parsed[selfIdx];
         if (si.cleared > sc.cleared) sc.cleared = si.cleared;
@@ -507,6 +663,7 @@
         if (si.parCrowns > sc.parCrowns) sc.parCrowns = si.parCrowns;
         if (si.bestRush > sc.bestRush) sc.bestRush = si.bestRush;
         if (si.monthTitle) sc.monthTitle = si.monthTitle;
+        if (selfSeasonTag) sc.seasonTag = selfSeasonTag;
         if (si.towerFloor > sc.towerFloor && (!si.towerWeek || si.towerWeek === targetWeek)) {
           sc.towerFloor = si.towerFloor;
         }
@@ -519,7 +676,9 @@
           stars: si.stars,
           parCrowns: si.parCrowns,
           bestRush: si.bestRush,
+          bestRushScore: si.bestRushScore || 0,
           monthTitle: si.monthTitle || '',
+          seasonTag: selfSeasonTag,
           towerFloor: !si.towerWeek || si.towerWeek === targetWeek ? si.towerFloor : 0,
           isSelf: true,
         });
@@ -537,6 +696,19 @@
       parsed.sort(function (a, b) {
         if (b.floor !== a.floor) return b.floor - a.floor;
         return b.score - a.score;
+      });
+    } else if (tab === 'season') {
+      parsed.sort(function (a, b) {
+        if (b.totalStars !== a.totalStars) return b.totalStars - a.totalStars;
+        if (b.wins !== a.wins) return b.wins - a.wins;
+        if (b.winRate !== a.winRate) return b.winRate - a.winRate;
+        return b.bestStreak - a.bestStreak;
+      });
+    } else if (tab === 'rush') {
+      parsed.sort(function (a, b) {
+        if (b.bestRush !== a.bestRush) return b.bestRush - a.bestRush;
+        if (b.bestRushScore !== a.bestRushScore) return b.bestRushScore - a.bestRushScore;
+        return b.cleared - a.cleared;
       });
     } else {
       parsed.sort(function (a, b) {
@@ -581,6 +753,16 @@
         parsed.length === 0
           ? scopePrefix + '本周 ' + targetWeek + (isGroup ? ' 尚无群友登塔' : ' 尚无好友登塔')
           : scopePrefix + '本周试炼塔 (' + targetWeek + ') · 共 ' + parsed.length + ' 人上榜' + scrollTip;
+    } else if (tab === 'season') {
+      state.statusHint =
+        parsed.length === 0
+          ? scopePrefix + '本季 (' + targetSeason + ') ' + (isGroup ? '尚无群友定级' : '尚无好友定级')
+          : scopePrefix + '赛季排位 (' + targetSeason + ') · 共 ' + parsed.length + ' 人上榜' + scrollTip;
+    } else if (tab === 'rush') {
+      state.statusHint =
+        parsed.length === 0
+          ? scopePrefix + (isGroup ? '本群尚无冲刺纪录' : '尚无好友冲刺纪录')
+          : scopePrefix + '60秒极限冲刺 · 共 ' + parsed.length + ' 人上榜' + scrollTip;
     } else if (isGroup) {
       state.statusHint =
         parsed.length <= 1
@@ -689,7 +871,16 @@
     if (tab === 'tower') {
       return item.build ? '积分 ' + item.score + ' · ' + item.build : '本周积分 ' + item.score;
     }
+    if (tab === 'season') {
+      var sp = ['胜率 ' + item.winRate + '%', item.wins + '胜/' + item.matches + '场'];
+      if (item.bestStreak >= 2) sp.push(item.bestStreak + '连胜');
+      return sp.join(' · ');
+    }
+    if (tab === 'rush') {
+      return (item.bestRushScore > 0 ? '最高分 ' + item.bestRushScore + ' · ' : '') + '主线 ' + item.cleared + ' 关';
+    }
     var parts = [];
+    if (item.seasonTag) parts.push(item.seasonTag);
     var titleTag = formatMonthTitleTag(item.monthTitle);
     if (titleTag) parts.push(titleTag);
     parts.push('★ ' + item.stars + ' 星');
@@ -702,6 +893,8 @@
   function formatRowRight(item, tab) {
     if (tab === 'daily') return item.moves + ' 步';
     if (tab === 'tower') return '第 ' + item.floor + ' 层';
+    if (tab === 'season') return (item.badge ? item.badge + ' ' : '') + item.shortLabel;
+    if (tab === 'rush') return '连闯 ' + item.bestRush + ' 关';
     return '已通 ' + item.cleared + ' 关';
   }
 
@@ -749,6 +942,20 @@
       var tScore = state.selfEntry ? state.selfEntry.score : state.selfInfo.towerScore;
       subTxt = tFloor > 0 ? '本周最高积分 ' + tScore : '本周尚未挑战清音试炼塔';
       rightTxt = tFloor > 0 ? '第 ' + tFloor + ' 层' : '未登塔';
+    } else if (tab === 'season') {
+      var sMatches = state.selfEntry ? state.selfEntry.matches : state.selfInfo.seasonMatches;
+      var sWins = state.selfEntry ? state.selfEntry.wins : state.selfInfo.seasonWins;
+      var sStars = state.selfEntry ? state.selfEntry.totalStars : state.selfInfo.seasonStars;
+      var sShort = state.selfEntry ? state.selfEntry.shortLabel : state.selfInfo.seasonShortLabel;
+      var sBadge = state.selfEntry ? state.selfEntry.badge : state.selfInfo.seasonBadge;
+      var sWr = sMatches > 0 ? Math.round((sWins / sMatches) * 100) : 0;
+      subTxt = sMatches > 0 || sStars > 0 ? '胜率 ' + sWr + '% · ' + sWins + '胜/' + sMatches + '场' : '本季尚未参与赛季排位';
+      rightTxt = sMatches > 0 || sStars > 0 ? (sBadge ? sBadge + ' ' : '') + (sShort || '初弦III') : '未定级';
+    } else if (tab === 'rush') {
+      var rStage = state.selfEntry ? state.selfEntry.bestRush : state.selfInfo.bestRush;
+      var rScore = state.selfEntry ? state.selfEntry.bestRushScore : state.selfInfo.bestRushScore;
+      subTxt = rStage > 0 ? (rScore > 0 ? '最高积分 ' + rScore : '60秒极限冲刺最佳纪录') : '尚未体验 60 秒限时冲刺';
+      rightTxt = rStage > 0 ? '连闯 ' + rStage + ' 关' : '未冲刺';
     } else {
       var cCleared = state.selfEntry ? state.selfEntry.cleared : state.selfInfo.cleared;
       var cStars = state.selfEntry ? state.selfEntry.stars : state.selfInfo.stars;
@@ -791,9 +998,17 @@
             ? isGroupLoad
               ? '正在同步本周试炼塔群友成绩...'
               : '正在同步本周试炼塔好友成绩...'
-            : isGroupLoad
-              ? '正在同步本微信群闯关成绩...'
-              : '正在同步微信好友闯关成绩...';
+            : tab === 'season'
+              ? isGroupLoad
+                ? '正在同步本群赛季段位排名...'
+                : '正在同步好友赛季段位排名...'
+              : tab === 'rush'
+                ? isGroupLoad
+                  ? '正在同步本群冲刺手速榜...'
+                  : '正在同步好友冲刺手速榜...'
+                : isGroupLoad
+                  ? '正在同步本微信群闯关成绩...'
+                  : '正在同步微信好友闯关成绩...';
       ctx.fillText(loadTxt, W * 0.5, H * 0.43);
       ctx.fillStyle = pal.muted;
       ctx.font = '17px sans-serif';
@@ -806,7 +1021,15 @@
             ? state.selfInfo.towerFloor > 0
               ? '我本周试炼塔：第 ' + state.selfInfo.towerFloor + ' 层 · 积分 ' + state.selfInfo.towerScore
               : '本周清音试炼塔尚未挑战'
-            : '我的战绩：已通 ' + state.selfInfo.cleared + ' 关 · ★ ' + state.selfInfo.stars;
+            : tab === 'season'
+              ? state.selfInfo.seasonMatches > 0 || state.selfInfo.seasonStars > 0
+                ? '我本季段位：' + (state.selfInfo.seasonBadge || '') + ' ' + (state.selfInfo.seasonRankLabel || '初弦')
+                : '本季清音排位尚未定级'
+              : tab === 'rush'
+                ? state.selfInfo.bestRush > 0
+                  ? '我冲刺纪录：连闯 ' + state.selfInfo.bestRush + ' 关'
+                  : '60 秒限时冲刺尚未挑战'
+                : '我的战绩：已通 ' + state.selfInfo.cleared + ' 关 · ★ ' + state.selfInfo.stars;
       ctx.fillText(fitText(ctx, selfPreview, W - 60), W * 0.5, H * 0.55);
       return;
     }
@@ -830,7 +1053,11 @@
           ? '我（今日同题）'
           : tab === 'tower'
             ? '我（本周试炼塔）'
-            : '我（闯关战绩）';
+            : tab === 'season'
+              ? '我（赛季排位）'
+              : tab === 'rush'
+                ? '我（冲刺手速）'
+                : '我（闯关战绩）';
       ctx.fillText(selfTitle, 148, 48);
       ctx.fillStyle = pal.sub;
       ctx.font = '16px sans-serif';
@@ -848,6 +1075,22 @@
             ? '本周积分 ' + state.selfInfo.towerScore
             : '快去挑战清音试炼塔争当本周榜首';
         emptyRight = state.selfInfo.towerFloor > 0 ? '第 ' + state.selfInfo.towerFloor + ' 层' : '未登塔';
+      } else if (tab === 'season') {
+        var eWr = state.selfInfo.seasonMatches > 0 ? Math.round((state.selfInfo.seasonWins / state.selfInfo.seasonMatches) * 100) : 0;
+        emptySub =
+          state.selfInfo.seasonMatches > 0 || state.selfInfo.seasonStars > 0
+            ? '胜率 ' + eWr + '% · ' + state.selfInfo.seasonWins + '胜/' + state.selfInfo.seasonMatches + '场'
+            : '打一局 1v1 赛季排位即可定级上榜';
+        emptyRight =
+          state.selfInfo.seasonMatches > 0 || state.selfInfo.seasonStars > 0
+            ? (state.selfInfo.seasonBadge || '') + ' ' + (state.selfInfo.seasonShortLabel || '初弦')
+            : '未定级';
+      } else if (tab === 'rush') {
+        emptySub =
+          state.selfInfo.bestRush > 0
+            ? '最高分 ' + (state.selfInfo.bestRushScore || 0)
+            : '快去挑战 60 秒限时冲刺刷新手速纪录';
+        emptyRight = state.selfInfo.bestRush > 0 ? '连闯 ' + state.selfInfo.bestRush + ' 关' : '未冲刺';
       } else {
         emptySub =
           '累计 ★ ' +
@@ -882,9 +1125,17 @@
                 ? isGroupEmpty
                   ? '本周还没有群友挑战试炼塔'
                   : '本周还没有好友挑战试炼塔'
-                : isGroupEmpty
-                  ? '本群还没有群友加入《箭弦清音》'
-                  : '还没有好友加入《箭弦清音》'),
+                : tab === 'season'
+                  ? isGroupEmpty
+                    ? '本季还没有群友参与赛季排位'
+                    : '本季还没有好友参与赛季排位'
+                  : tab === 'rush'
+                    ? isGroupEmpty
+                      ? '本群还没有冲刺手速纪录'
+                      : '还没有好友刷新冲刺纪录'
+                    : isGroupEmpty
+                      ? '本群还没有群友加入《箭弦清音》'
+                      : '还没有好友加入《箭弦清音》'),
           W - 76
         ),
         W * 0.5,
@@ -899,9 +1150,13 @@
           ? '每天全球同一套箭阵题，比拼最少步数与用时'
           : tab === 'tower'
             ? '每周全球同种子肉鸽爬塔，比拼层数与积分'
-            : isGroupEmpty
-              ? '点击下方「邀请」转发到本微信群'
-              : '点击下方「邀请」转发给微信好友');
+            : tab === 'season'
+              ? '每月 7 大段位 1v1 竞速排位，升星冲击清音王者'
+              : tab === 'rush'
+                ? '60 秒极速逃脱连闯，每救 1 支蓝箭 +15 秒'
+                : isGroupEmpty
+                  ? '点击下方「邀请」转发到本微信群'
+                  : '点击下方「邀请」转发给微信好友');
       var line2 =
         state.detailLine2 ||
         (tab === 'daily'
@@ -912,9 +1167,13 @@
             ? isGroupEmpty
               ? '通关即可自动同步记录并冲击本群周榜！'
               : '通关即可自动同步记录并冲击好友周榜！'
-            : isGroupEmpty
-              ? '群友通关后即可在此实时同榜 PK！'
-              : '好友通关后即可在此实时同榜 PK！');
+            : tab === 'season'
+              ? '完成首局排位即可同步段位徽章与好友同榜争锋！'
+              : tab === 'rush'
+                ? '刷新你的限时冲刺最高波次即可登上手速榜！'
+                : isGroupEmpty
+                  ? '群友通关后即可在此实时同榜 PK！'
+                  : '好友通关后即可在此实时同榜 PK！');
       ctx.fillText(fitText(ctx, line1, W - 76), W * 0.5, 256);
       ctx.fillText(fitText(ctx, line2, W - 76), W * 0.5, 290);
 
@@ -1249,7 +1508,14 @@
       if (!msg || typeof msg !== 'object') return;
       if (msg.todayKey) state.todayKey = String(msg.todayKey);
       if (msg.weekKey) state.weekKey = String(msg.weekKey);
-      if (msg.tab === 'daily' || msg.tab === 'campaign' || msg.tab === 'tower') {
+      if (msg.seasonKey) state.seasonKey = String(msg.seasonKey);
+      if (
+        msg.tab === 'daily' ||
+        msg.tab === 'campaign' ||
+        msg.tab === 'tower' ||
+        msg.tab === 'season' ||
+        msg.tab === 'rush'
+      ) {
         if (state.tab !== msg.tab) {
           state.tab = msg.tab;
           state.scrollY = 0;
@@ -1279,6 +1545,7 @@
           parCrowns: Number(msg.self.parCrowns || 0) || 0,
           bestStreak: Number(msg.self.bestStreak || 0) || 0,
           bestRush: Number(msg.self.bestRush || 0) || 0,
+          bestRushScore: Number(msg.self.bestRushScore || 0) || 0,
           monthTitle: sanitizeMonthTitle(msg.self.monthTitle || ''),
           dailyDate: String(msg.self.dailyDate || ''),
           dailyMoves: Number(msg.self.dailyMoves || 0) || 0,
@@ -1288,6 +1555,16 @@
           towerFloor: Number(msg.self.towerFloor || 0) || 0,
           towerScore: Number(msg.self.towerScore || 0) || 0,
           towerBuild: cleanText(msg.self.towerBuild || ''),
+          seasonKey: String(msg.self.seasonKey || ''),
+          seasonStars: Number(msg.self.seasonStars || 0) || 0,
+          seasonPeakStars: Number(msg.self.seasonPeakStars || 0) || 0,
+          seasonTierIdx: Number(msg.self.seasonTierIdx || 0) || 0,
+          seasonRankLabel: cleanText(msg.self.seasonRankLabel || ''),
+          seasonShortLabel: cleanText(msg.self.seasonShortLabel || ''),
+          seasonBadge: cleanText(msg.self.seasonBadge || ''),
+          seasonWins: Number(msg.self.seasonWins || 0) || 0,
+          seasonMatches: Number(msg.self.seasonMatches || 0) || 0,
+          seasonBestStreak: Number(msg.self.seasonBestStreak || 0) || 0,
         };
       }
 

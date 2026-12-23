@@ -18,6 +18,7 @@ import {
 } from './core/engine.js';
 import {
   ALL_SHAPE_IDS,
+  getSeasonKey,
   getTodayKey,
   getWeekKey,
   prewarmLevel,
@@ -401,6 +402,12 @@ export class ArrowChimeMiniGame {
           this._dirty = true;
           this._uploadCloudScoreIfAuthorized(null, { mode: 'tower', ...payload });
         },
+        onSeasonMatchEnd: (payload) => {
+          this.social.stopRecording();
+          this.modal = { type: 'season_result', data: payload };
+          this._dirty = true;
+          this._uploadCloudScoreIfAuthorized(null, payload);
+        },
         onVictory: (data) => {
           this.social.stopRecording();
           this._victoryDoubleClaimed = false;
@@ -483,7 +490,14 @@ export class ArrowChimeMiniGame {
     this._initOpenDataContext();
     this._initOfficialSocialAbilities();
     const selfInit = this._getSelfRankPayload();
-    if (selfInit.cleared > 0 || selfInit.dailyMoves > 0 || selfInit.towerFloor > 0) {
+    if (
+      selfInit.cleared > 0 ||
+      selfInit.dailyMoves > 0 ||
+      selfInit.towerFloor > 0 ||
+      selfInit.seasonMatches > 0 ||
+      selfInit.seasonStars > 0 ||
+      selfInit.bestRush > 0
+    ) {
       this._uploadCloudScoreIfAuthorized();
     }
     this._bindTouch();
@@ -770,10 +784,15 @@ export class ArrowChimeMiniGame {
     this.engine.setPaused(true);
     this._scheduleIdlePrewarm();
     if (wasPlaying) {
-      const preview = this.engine.getTomorrowPreview();
-      if (preview && preview.shouldShowOnHome) {
-        this.engine.markTomorrowPreviewSeen();
-        this.modal = { type: 'tomorrow_preview', data: preview };
+      const seasonSt = this.engine.getSeasonState();
+      if (seasonSt && seasonSt.pendingSettlement) {
+        this.modal = { type: 'season_settlement', data: { settlement: seasonSt.pendingSettlement } };
+      } else {
+        const preview = this.engine.getTomorrowPreview();
+        if (preview && preview.shouldShowOnHome) {
+          this.engine.markTomorrowPreviewSeen();
+          this.modal = { type: 'tomorrow_preview', data: preview };
+        }
       }
     }
     this._dirty = true;
@@ -806,6 +825,7 @@ export class ArrowChimeMiniGame {
   /** 统一的「进入某玩法」入口（结算页解锁卡 / 首页共用） */
   _launchModeById(id) {
     this.modal = null;
+    if (id === 'season') return this._openSeasonModal();
     if (id === 'relay') return this._enterRelay(() => this.engine.startRelay());
     if (id === 'tower') return this._enterTowerMode();
     if (id === 'custom') {
@@ -927,6 +947,65 @@ export class ArrowChimeMiniGame {
     }
   }
 
+  _openSeasonModal(defaultTab = 'lobby') {
+    this.engine.setPaused(true);
+    const st = this.engine.getSeasonState();
+    if (st && st.pendingSettlement) {
+      this.modal = { type: 'season_settlement', data: { settlement: st.pendingSettlement } };
+    } else {
+      this.modal = { type: 'season', data: { tab: defaultTab } };
+    }
+    this._dirty = true;
+  }
+
+  _startSeasonMatch() {
+    this._clearVictorySongPreviewTimer();
+    this.audio.stopRecital();
+    this.screen = 'play';
+    this.modal = null;
+    this._heartBreakAnim = null;
+    this._shieldBreakAnim = null;
+    this.engine.setPaused(false);
+    const ok = this.engine.startSeasonMatch();
+    if (!ok) {
+      this.screen = 'home';
+      this._dirty = true;
+      return false;
+    }
+    this.hud = this.engine.getHudSnapshot();
+    if (Boolean(this.hud.showL1HealthNotice) !== this._l1NoticeReserved) {
+      this._recalcPlayMetrics(Boolean(this.hud.showL1HealthNotice));
+      this.engine.resize(this.screenW, this.boardHeight, this.dpr);
+    }
+    this.engine.renderer.render(this.engine.state, 0.016, Date.now() / 1000);
+    this._dirty = true;
+    return true;
+  }
+
+  _onClaimSeasonMilestone(milestoneId) {
+    this.engine.claimSeasonMilestone(milestoneId);
+    this.hud = this.engine.getHudSnapshot();
+    this._dirty = true;
+  }
+
+  _onAckSeasonSettlement() {
+    this.engine.acknowledgeSeasonSettlement();
+    this.hud = this.engine.getHudSnapshot();
+    this.modal = { type: 'season', data: { tab: 'lobby' } };
+    this._uploadCloudScoreIfAuthorized();
+    this._dirty = true;
+  }
+
+  _shareSeasonPoster(seasonResultData = null) {
+    const st = this.engine.getSeasonState();
+    const rk = (seasonResultData && seasonResultData.nextRank) || st.rank;
+    return this._shareVictoryPoster(seasonResultData, {
+      mode: 'season',
+      seasonLabel: `${st.meta.code} · ${rk.badge}${rk.shortLabel}`,
+      isHelpRequest: false,
+    });
+  }
+
   _restartCurrentLevel() {
     this._clearVictorySongPreviewTimer();
     this.audio.stopRecital();
@@ -1010,6 +1089,10 @@ export class ArrowChimeMiniGame {
       this.engine.startLevel('journey', this.engine.getJourneyCleared(), { suppressMechanicIntro: true });
       this.engine.setPaused(true);
       this.screen = 'home';
+      const stInit = this.engine.getSeasonState();
+      if (stInit && stInit.pendingSettlement) {
+        this.modal = { type: 'season_settlement', data: { settlement: stInit.pendingSettlement } };
+      }
       this._scheduleIdlePrewarm();
       this._dirty = true;
     }
@@ -1019,12 +1102,14 @@ export class ArrowChimeMiniGame {
     const snap = this.engine.getHudSnapshot();
     const dailyRec = snap.dailyTodayRecord;
     const towerInfo = snap.tower || this.engine.getTowerState();
+    const seasonInfo = snap.season || this.engine.getSeasonState();
     return {
       cleared: this.engine.getClearedCampaignCount(),
       stars: snap.totalStars || 0,
       parCrowns: snap.totalParCrowns || 0,
       bestStreak: (snap.winStreak && snap.winStreak.best) || 0,
       bestRush: this.engine.save.bestRush || 0,
+      bestRushScore: this.engine.save.bestRushScore || 0,
       monthTitle: cleanCanvasText(snap.monthTitle || ''),
       dailyDate: getTodayKey(),
       dailyMoves: dailyRec ? Number(dailyRec.moves) || 0 : 0,
@@ -1035,6 +1120,16 @@ export class ArrowChimeMiniGame {
       towerScore: (towerInfo && Number(towerInfo.bestScore)) || 0,
       towerBuild:
         (towerInfo && towerInfo.activeRun && towerInfo.activeRun.buildTitle) || '',
+      seasonKey: (seasonInfo && seasonInfo.seasonKey) || getSeasonKey(),
+      seasonStars: (seasonInfo && Number(seasonInfo.totalStars)) || 0,
+      seasonPeakStars: (seasonInfo && Number(seasonInfo.peakStars)) || 0,
+      seasonTierIdx: (seasonInfo && seasonInfo.rank && Number(seasonInfo.rank.tierIdx)) || 0,
+      seasonRankLabel: cleanCanvasText((seasonInfo && seasonInfo.rank && seasonInfo.rank.fullLabel) || ''),
+      seasonShortLabel: cleanCanvasText((seasonInfo && seasonInfo.rank && seasonInfo.rank.shortLabel) || ''),
+      seasonBadge: cleanCanvasText((seasonInfo && seasonInfo.rank && seasonInfo.rank.badge) || ''),
+      seasonWins: (seasonInfo && Number(seasonInfo.wins)) || 0,
+      seasonMatches: (seasonInfo && Number(seasonInfo.matches)) || 0,
+      seasonBestStreak: (seasonInfo && Number(seasonInfo.bestStreak)) || 0,
     };
   }
 
@@ -1095,6 +1190,7 @@ export class ArrowChimeMiniGame {
               shareTicket: this._activeShareTicket,
               todayKey: getTodayKey(),
               weekKey: getWeekKey(),
+              seasonKey: getSeasonKey(),
               authState: this._rankAuth.status,
               themeDark: Boolean(curTheme && curTheme.isDark),
               themeStarry: Boolean(curTheme && curTheme.id === 'starry'),
@@ -1150,6 +1246,7 @@ export class ArrowChimeMiniGame {
     const info = this._getSelfRankPayload();
     const todayKey = getTodayKey();
     const weekKey = info.towerWeek || getWeekKey();
+    const seasonKey = info.seasonKey || getSeasonKey();
     const nowSec = Math.floor(Date.now() / 1000);
     const kvList = [
       {
@@ -1161,13 +1258,36 @@ export class ArrowChimeMiniGame {
           parCrowns: info.parCrowns,
           bestStreak: info.bestStreak,
           bestRush: info.bestRush,
+          bestRushScore: info.bestRushScore,
           monthTitle: cleanCanvasText(info.monthTitle || ''),
           towerFloor: info.towerFloor,
           towerScore: info.towerScore,
           towerWeek: weekKey,
+          seasonKey: info.seasonMatches > 0 || info.seasonStars > 0 ? seasonKey : '',
+          seasonBadge: info.seasonMatches > 0 || info.seasonStars > 0 ? info.seasonBadge : '',
+          seasonShort: info.seasonMatches > 0 || info.seasonStars > 0 ? info.seasonShortLabel : '',
         }),
       },
     ];
+    if (info.seasonMatches > 0 || info.seasonStars > 0) {
+      const wr = info.seasonMatches > 0 ? Math.round((info.seasonWins / info.seasonMatches) * 100) : 0;
+      kvList.push({
+        key: 'arrowchime_season',
+        value: JSON.stringify({
+          season: seasonKey,
+          totalStars: info.seasonStars,
+          peakStars: info.seasonPeakStars,
+          tierIdx: info.seasonTierIdx,
+          badge: info.seasonBadge,
+          rankLabel: info.seasonRankLabel,
+          shortLabel: info.seasonShortLabel,
+          wins: info.seasonWins,
+          matches: info.seasonMatches,
+          bestStreak: info.seasonBestStreak,
+          wxgame: { score: info.seasonStars * 10000 + wr * 100 + Math.min(99, info.seasonWins), update_time: nowSec },
+        }),
+      });
+    }
     if (info.dailyMoves > 0 || (victoryData && victoryData.mode === 'daily')) {
       const dm = info.dailyMoves || (victoryData ? Number(victoryData.moves) || 0 : 0);
       const dt = info.dailyTime || (victoryData ? Number((victoryData.elapsedSec || 0).toFixed(1)) : 0);
@@ -1276,6 +1396,7 @@ export class ArrowChimeMiniGame {
       shareTicket: this._activeShareTicket,
       todayKey: getTodayKey(),
       weekKey: getWeekKey(),
+      seasonKey: getSeasonKey(),
       authState: this._rankAuth.status,
       errMsg: this._rankAuth.errMsg,
       themeDark: Boolean(curTheme && curTheme.isDark),
@@ -1514,7 +1635,7 @@ export class ArrowChimeMiniGame {
   }
 
   _openFriendRank(initialTab = 'campaign', initialScope = null) {
-    const validTabs = ['campaign', 'daily', 'tower'];
+    const validTabs = ['season', 'campaign', 'daily', 'tower', 'rush'];
     this._rankTab = validTabs.includes(initialTab) ? initialTab : 'campaign';
     if (initialScope === 'group' && this._activeShareTicket) {
       this._rankScope = 'group';
@@ -1771,8 +1892,10 @@ export class ArrowChimeMiniGame {
       shape: snap.shape,
       spec,
       initialBoard: (victoryData && victoryData.initialBoard) || snap.initialBoard || null,
-      modeTitle: snap.modeInfo?.title || '解救蓝箭',
-      levelLabel: formatShareLevelLabel({ mode, spec, towerFloor, rushStage: victoryData?.rushStage }),
+      modeTitle: extra.mode === 'season' ? '清音赛季排位' : snap.modeInfo?.title || '解救蓝箭',
+      levelLabel:
+        extra.seasonLabel ||
+        formatShareLevelLabel({ mode, spec, towerFloor, rushStage: victoryData?.rushStage }),
       stars: victoryData ? victoryData.stars || 3 : 3,
       moves: victoryData ? victoryData.moves : snap.moves,
       parMoves: victoryData ? victoryData.parMoves : snap.parMoves,
@@ -2235,6 +2358,10 @@ export class ArrowChimeMiniGame {
 
   _onReverseTap() {
     if (this.engine.state.reverseCharges <= 0 && this.engine.state.toolMode !== 'reverse') {
+      if (this.engine.mode === 'season') {
+        this._showToast('⚔ 排位赛每局仅限 1 次安全反转，不可中途补买', 2000);
+        return;
+      }
       if (this.adManager.hasRewardedAd()) {
         this.adManager.showRewardedVideo('refill_reverse').then((r) => {
           if (r.rewarded) {
@@ -2256,6 +2383,10 @@ export class ArrowChimeMiniGame {
 
   _onUndoTap() {
     if (this.engine.state.undoCharges <= 0 && this.engine.state.undoStack.length > 0) {
+      if (this.engine.mode === 'season') {
+        this._showToast('⚔ 排位赛每局仅限 1 次战术撤回，不可中途补买', 2000);
+        return;
+      }
       if (this.adManager.hasRewardedAd()) {
         this.adManager.showRewardedVideo('refill_undo').then((r) => {
           if (r.rewarded) {

@@ -33,6 +33,7 @@ import {
 import { SONG_UNLOCK_RULES, SONGS, TIMBRE_CATALOG } from '../core/melodies.js';
 import { SHAPES } from '../core/shapes.js';
 import { SAFE_CHALLENGE_TAGS, SAFE_GIFT_MESSAGES } from '../core/share-codec.js';
+import { SEASON_TIERS } from '../core/season.js';
 import { TOWER_REROLL_COST } from '../core/tower.js';
 import { drawJourneyPathCanvas, getUtc8CountdownText } from './home.js';
 
@@ -119,6 +120,9 @@ export function renderModalOverlay(app, ctx, W, H, snap, theme) {
   const maxAvailH = H - Math.max(32, app.safeTop + app.safeBottom + 20);
   let desiredH = 360;
   if (['rank', 'album', 'stats', 'levels'].includes(type)) desiredH = 492;
+  else if (type === 'season') desiredH = 486;
+  else if (type === 'season_result') desiredH = 412;
+  else if (type === 'season_settlement') desiredH = 390;
   else if (type === 'tower_boon') desiredH = 468;
   else if (type === 'settings') desiredH = 492;
   else if (type === 'victory') {
@@ -151,6 +155,25 @@ export function renderModalOverlay(app, ctx, W, H, snap, theme) {
     return;
   }
 
+  if (type === 'season' || type === 'season_settlement') {
+    const sBg = ctx.createLinearGradient(mx, my, mx, my + mh);
+    sBg.addColorStop(0, '#3B111C');
+    sBg.addColorStop(0.55, '#1E1636');
+    sBg.addColorStop(1, '#111827');
+    ctx.fillStyle = sBg;
+    rrect(ctx, mx, my, mw, mh, 22);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.68)';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    if (type === 'season_settlement') {
+      renderSeasonSettlementModal(app, ctx, W, mx, my, mw, mh, snap);
+    } else {
+      renderSeasonHubModal(app, ctx, W, mx, my, mw, mh, snap);
+    }
+    return;
+  }
+
   ctx.fillStyle = pal.cardBg;
   rrect(ctx, mx, my, mw, mh, 22);
   ctx.fill();
@@ -180,6 +203,8 @@ export function renderModalOverlay(app, ctx, W, H, snap, theme) {
     renderTomorrowPreviewModal(app, ctx, W, mx, my, mw, mh, pal);
   } else if (type === 'confirm_buy') {
     renderConfirmBuyModal(app, ctx, W, mx, my, mw, mh, snap, pal);
+  } else if (type === 'season_result') {
+    renderSeasonResultModal(app, ctx, W, mx, my, mw, mh, snap, pal);
   }
 }
 
@@ -2072,7 +2097,15 @@ function renderRankModal(app, ctx, W, mx, my, mw, mh, pal) {
         ? selfInfo.towerFloor > 0
           ? `我: 第${selfInfo.towerFloor}层`
           : '本周未登塔'
-        : `我: ${selfInfo.cleared}关 · ★${selfInfo.stars}`;
+        : app._rankTab === 'season'
+          ? selfInfo.seasonMatches > 0 || selfInfo.seasonStars > 0
+            ? `${selfInfo.seasonBadge || ''}${selfInfo.seasonShortLabel || '初弦'}`
+            : '本季未定级'
+          : app._rankTab === 'rush'
+            ? selfInfo.bestRush > 0
+              ? `我: ${selfInfo.bestRush}关`
+              : '未冲刺'
+            : `我: ${selfInfo.cleared}关 · ★${selfInfo.stars}`;
   ctx.fillText(fitCanvasText(ctx, badgeTxt, badgeW - 10), badgeX + badgeW * 0.5, my + 22.5);
 
   ctx.fillStyle = pal.surfaceAlt;
@@ -2084,22 +2117,24 @@ function renderRankModal(app, ctx, W, mx, my, mw, mh, pal) {
   app._addBtn(refreshX, my + 10, refreshSize, 25, () => app._refreshFriendRank());
 
   const rTabs = [
-    { id: 'campaign', lbl: '🏆 闯关榜' },
-    { id: 'daily', lbl: '📅 今日同题' },
-    { id: 'tower', lbl: '🗼 试炼塔' },
+    { id: 'season', lbl: '👑赛季' },
+    { id: 'campaign', lbl: '🏆闯关' },
+    { id: 'daily', lbl: '📅今日' },
+    { id: 'tower', lbl: '🗼试炼' },
+    { id: 'rush', lbl: '⚡冲刺' },
   ];
-  const tabGap = 5;
+  const tabGap = 4;
   const rtw = (mw - 28 - tabGap * (rTabs.length - 1)) / rTabs.length;
   rTabs.forEach((rt, idx) => {
     const tx = mx + 14 + idx * (rtw + tabGap);
     const on = app._rankTab === rt.id;
-    ctx.fillStyle = on ? pal.primaryBg : pal.surfaceAlt;
+    ctx.fillStyle = on ? (rt.id === 'season' ? '#D97706' : pal.primaryBg) : pal.surfaceAlt;
     rrect(ctx, tx, my + 42, rtw, 27, 9);
     ctx.fill();
-    ctx.fillStyle = on ? pal.primaryFg : pal.subText;
-    ctx.font = 'bold 11px sans-serif';
+    ctx.fillStyle = on ? '#FFFFFF' : pal.subText;
+    ctx.font = 'bold 10px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(fitCanvasText(ctx, rt.lbl, rtw - 6), tx + rtw * 0.5, my + 55.5);
+    ctx.fillText(fitCanvasText(ctx, rt.lbl, rtw - 4), tx + rtw * 0.5, my + 55.5);
     app._addBtn(tx, my + 42, rtw, 27, () => {
       if (app._rankTab !== rt.id) {
         app._rankTab = rt.id;
@@ -2171,7 +2206,15 @@ function renderRankModal(app, ctx, W, mx, my, mw, mh, pal) {
           ? selfInfo.towerFloor > 0
             ? `我本周试炼塔：第 ${selfInfo.towerFloor} 层 · 积分 ${selfInfo.towerScore}`
             : '本周清音试炼塔尚未登塔'
-          : `我的战绩：已通 ${selfInfo.cleared} 关 · 累计 ★ ${selfInfo.stars}`;
+          : app._rankTab === 'season'
+            ? selfInfo.seasonMatches > 0 || selfInfo.seasonStars > 0
+              ? `我本季段位：${selfInfo.seasonBadge || ''} ${selfInfo.seasonRankLabel || '初弦'}`
+              : '本季赛季排位尚未定级'
+            : app._rankTab === 'rush'
+              ? selfInfo.bestRush > 0
+                ? `我冲刺纪录：连闯 ${selfInfo.bestRush} 关 · 最高分 ${selfInfo.bestRushScore || 0}`
+                : '60 秒极限冲刺尚未挑战'
+              : `我的战绩：已通 ${selfInfo.cleared} 关 · 累计 ★ ${selfInfo.stars}`;
     ctx.fillText(fitCanvasText(ctx, fallbackMain, boardW - 28), W * 0.5, boardY + boardH * 0.42);
     ctx.fillStyle = pal.muted;
     ctx.font = '12px sans-serif';
@@ -2778,4 +2821,555 @@ function renderConfirmBuyModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
       if (app.engine.buyUndoWithCoins(1)) app.engine.undo();
     }
   });
+}
+
+/** 12. 👑 清音赛季排位大厅弹窗（7 大段位 + BO3 晋级赛 + 勇者积分 + 5 档赛季赏 + 历史荣誉） */
+function renderSeasonHubModal(app, ctx, W, mx, my, mw, mh, snap) {
+  const { rrect, fitCanvasText, cleanCanvasText } = app.gfx;
+  const st = snap.season || app.engine.getSeasonState();
+  const rank = st.rank;
+  const meta = st.meta;
+  const compact = mh < 450;
+  const showHistory = Boolean(app.modal.data && app.modal.data.tab === 'history');
+
+  // 顶栏：赛季名 + 剩余天数 + 关闭键
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#FEF08A';
+  ctx.font = 'bold 15px sans-serif';
+  ctx.fillText(fitCanvasText(ctx, `👑 ${meta.fullName}`, mw - 124), mx + 16, my + 24);
+
+  const dayW = 54;
+  const closeX = mx + mw - 40;
+  const dayX = closeX - dayW - 6;
+  ctx.fillStyle = 'rgba(251, 191, 36, 0.22)';
+  rrect(ctx, dayX, my + 12, dayW, 24, 12);
+  ctx.fill();
+  ctx.fillStyle = '#FDE047';
+  ctx.font = 'bold 10px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(`余${st.daysLeft}天`, dayX + dayW * 0.5, my + 24);
+
+  ctx.fillStyle = 'rgba(255,255,255,0.14)';
+  rrect(ctx, closeX, my + 12, 26, 24, 10);
+  ctx.fill();
+  ctx.fillStyle = '#E2E8F0';
+  ctx.font = 'bold 12px sans-serif';
+  ctx.fillText('✕', closeX + 13, my + 24);
+  app._addBtn(closeX, my + 12, 26, 24, () => app._closeModal());
+
+  // 顶部子页切换：排位大厅 | 荣誉与规则
+  const tabY = my + 44;
+  const tabW = (mw - 38) * 0.5;
+  [
+    { id: 'lobby', lbl: '⚔ 赛季排位大厅' },
+    { id: 'history', lbl: '📜 荣誉墙与规则' },
+  ].forEach((tb, idx) => {
+    const tx = mx + 16 + idx * (tabW + 6);
+    const active = (tb.id === 'history') === showHistory;
+    ctx.fillStyle = active ? 'rgba(251, 191, 36, 0.28)' : 'rgba(255,255,255,0.08)';
+    rrect(ctx, tx, tabY, tabW, 26, 9);
+    ctx.fill();
+    if (active) {
+      ctx.strokeStyle = 'rgba(253, 224, 71, 0.65)';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+    }
+    ctx.fillStyle = active ? '#FEF08A' : '#CBD5E1';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(tb.lbl, tx + tabW * 0.5, tabY + 13);
+    app._addBtn(tx, tabY, tabW, 26, () => {
+      app.modal.data = { ...(app.modal.data || {}), tab: tb.id };
+      app._dirty = true;
+    });
+  });
+
+  if (showHistory) {
+    // 荣誉墙 + 7 大段位阶梯与规则速览
+    let cy = tabY + 36;
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    rrect(ctx, mx + 16, cy, mw - 32, 134, 14);
+    ctx.fill();
+    ctx.fillStyle = '#FDE047';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('7 大国风段位阶梯（每月自动换季软继承）', mx + 26, cy + 18);
+    const tierRow = SEASON_TIERS.map((t) => `${t.badge}${t.name}`).join(' › ');
+    ctx.fillStyle = '#F8FAFC';
+    ctx.font = '10px sans-serif';
+    ctx.fillText(fitCanvasText(ctx, tierRow, mw - 52), mx + 26, cy + 40);
+
+    const rules = [
+      '• 1v1 限时竞速：抢先对手救出蓝箭即胜 (+1★)；禁用提示，公平对决',
+      '• 勇者积分：连胜/满血/最优步数/速胜涨分，满槽自动保星或额外+1★',
+      '• 晋级赛：轻音起跨大段位触发 3 局 2 胜晋级赛，初弦/轻音不掉星',
+      '• 防弃权：排位开始后强退或认输计负，公平维护排行榜含金量',
+    ];
+    ctx.fillStyle = '#CBD5E1';
+    ctx.font = '10px sans-serif';
+    rules.forEach((line, idx) => {
+      ctx.fillText(fitCanvasText(ctx, line, mw - 52), mx + 26, cy + 62 + idx * 17);
+    });
+
+    cy += 144;
+    const histH = Math.max(96, my + mh - 56 - cy);
+    ctx.fillStyle = 'rgba(255,255,255,0.07)';
+    rrect(ctx, mx + 16, cy, mw - 32, histH, 14);
+    ctx.fill();
+    ctx.fillStyle = '#FDE047';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.fillText('📜 历届赛季荣誉墙', mx + 26, cy + 18);
+
+    const hist = st.history || [];
+    if (hist.length === 0) {
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = '11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('当前为您的首个赛季，月末结算后将永久铭刻荣誉！', W * 0.5, cy + histH * 0.56);
+    } else {
+      const showList = hist.slice(-4).reverse();
+      showList.forEach((item, idx) => {
+        const ry = cy + 38 + idx * 24;
+        if (ry + 16 > cy + histH) return;
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#F8FAFC';
+        ctx.font = 'bold 11px sans-serif';
+        ctx.fillText(fitCanvasText(ctx, item.seasonName, 128), mx + 26, ry);
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#FDE047';
+        ctx.fillText(
+          `${item.peakRank.badge} ${item.peakRank.shortLabel} · 胜率${item.winRate}%`,
+          mx + mw - 26,
+          ry
+        );
+      });
+    }
+  } else {
+    // 1. 段位徽章主卡
+    const heroY = tabY + 34;
+    const heroH = compact ? 106 : 118;
+    const hg = ctx.createLinearGradient(mx + 16, heroY, mx + mw - 16, heroY + heroH);
+    hg.addColorStop(0, 'rgba(245, 158, 11, 0.24)');
+    hg.addColorStop(1, 'rgba(185, 28, 28, 0.28)');
+    ctx.fillStyle = hg;
+    rrect(ctx, mx + 16, heroY, mw - 32, heroH, 16);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.52)';
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+
+    // 左侧段位大徽标圆盾
+    const cx = mx + 58;
+    const cy = heroY + heroH * 0.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 29, 0, Math.PI * 2);
+    ctx.fillStyle = rank.color || '#D97706';
+    ctx.fill();
+    ctx.strokeStyle = '#FEF08A';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '26px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(cleanCanvasText(rank.badge || '🥉'), cx, cy + 2);
+
+    // 右侧段位文字 + 星槽 + 晋级赛状态
+    const tx = mx + 98;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 17px sans-serif';
+    ctx.fillText(fitCanvasText(ctx, rank.fullLabel, mw - 124), tx, heroY + 26);
+
+    // 星槽可视化
+    if (rank.isKing) {
+      ctx.fillStyle = '#FDE047';
+      ctx.font = 'bold 12px sans-serif';
+      const nextKingTag = rank.isLegendKing ? '传奇之巅' : rank.isGloryKing ? '距传奇 100★' : '距荣耀王者 50★';
+      ctx.fillText(`★ 王者 ${rank.kingStars} 颗星 · ${nextKingTag}`, tx, heroY + 52);
+    } else {
+      const maxS = rank.maxStarsInSub || 3;
+      let starStr = '';
+      for (let i = 0; i < maxS; i++) starStr += i < rank.starsInSub ? '★ ' : '☆ ';
+      ctx.fillStyle = '#FDE047';
+      ctx.font = 'bold 14px sans-serif';
+      ctx.fillText(starStr.trim(), tx, heroY + 52);
+      if (rank.noDrop) {
+        ctx.fillStyle = '#6EE7B7';
+        ctx.font = 'bold 10px sans-serif';
+        ctx.fillText('🛡 新手保护不掉星', tx + maxS * 18 + 6, heroY + 52);
+      }
+    }
+
+    // 晋级赛胶囊 或 赛季标语
+    if (st.promo) {
+      const pTarget = st.promo.targetTier ? `${st.promo.targetTier.badge}${st.promo.targetTier.name}` : '高段位';
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.32)';
+      rrect(ctx, tx, heroY + 68, mw - 122, 26, 10);
+      ctx.fill();
+      ctx.strokeStyle = '#FCA5A5';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = '#FEF08A';
+      ctx.font = 'bold 11px sans-serif';
+      ctx.fillText(
+        fitCanvasText(ctx, `⚔ 晋级赛(${pTarget})：${st.promo.wins}胜 ${st.promo.losses}负`, mw - 134),
+        tx + 8,
+        heroY + 81
+      );
+    } else {
+      ctx.fillStyle = '#E2E8F0';
+      ctx.font = '11px sans-serif';
+      const streakStr = st.streak >= 2 ? `🔥 当前 ${st.streak} 连胜 · 勇者加成中` : meta.tagline;
+      ctx.fillText(fitCanvasText(ctx, streakStr, mw - 124), tx, heroY + 80);
+    }
+
+    // 2. 勇者积分进度条 + 保星卡
+    const brY = heroY + heroH + 10;
+    const brH = 44;
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    rrect(ctx, mx + 16, brY, mw - 32, brH, 12);
+    ctx.fill();
+
+    const brPct = Math.min(1, (st.bravery || 0) / Math.max(1, st.braveryCap || 100));
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#F8FAFC';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.fillText(`🛡 勇者积分 ${st.bravery}/${st.braveryCap}`, mx + 26, brY + 14);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = st.shieldCards > 0 ? '#6EE7B7' : '#94A3B8';
+    ctx.fillText(`🛡 保星卡 ×${st.shieldCards}`, mx + mw - 26, brY + 14);
+
+    const barX = mx + 26;
+    const barW = mw - 52;
+    const barY = brY + 27;
+    ctx.fillStyle = 'rgba(255,255,255,0.14)';
+    rrect(ctx, barX, barY, barW, 8, 4);
+    ctx.fill();
+    if (brPct > 0) {
+      const bg2 = ctx.createLinearGradient(barX, barY, barX + barW, barY);
+      bg2.addColorStop(0, '#F59E0B');
+      bg2.addColorStop(1, '#34D399');
+      ctx.fillStyle = bg2;
+      rrect(ctx, barX, barY, Math.max(8, barW * brPct), 8, 4);
+      ctx.fill();
+    }
+
+    // 3. 赛季 4 格战绩条
+    const statY = brY + brH + 8;
+    const statH = 44;
+    const statItems = [
+      { k: '胜率', v: `${st.winRate}%` },
+      { k: '胜/场', v: `${st.wins}/${st.matches}` },
+      { k: '最高连胜', v: `${st.bestStreak}连` },
+      { k: '本季最高', v: `${st.peakRank.badge}${st.peakRank.tierName.slice(0, 2)}` },
+    ];
+    const sw = (mw - 32 - 18) / 4;
+    statItems.forEach((it, idx) => {
+      const sx = mx + 16 + idx * (sw + 6);
+      ctx.fillStyle = 'rgba(255,255,255,0.07)';
+      rrect(ctx, sx, statY, sw, statH, 10);
+      ctx.fill();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#FEF08A';
+      ctx.font = 'bold 12px sans-serif';
+      ctx.fillText(fitCanvasText(ctx, it.v, sw - 6), sx + sw * 0.5, statY + 16);
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = '9px sans-serif';
+      ctx.fillText(it.k, sx + sw * 0.5, statY + 33);
+    });
+
+    // 4. 5 档赛季里程碑奖励（点击直接领取音符币 + 保星卡）
+    const msY = statY + statH + 10;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#FDE047';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.fillText(
+      `🎁 赛季段位赏（今日排位币 ${st.dailyCoinsEarned}/${st.dailyCoinsCap}♪）`,
+      mx + 16,
+      msY + 8
+    );
+
+    const msRowY = msY + 20;
+    const msH = compact ? 52 : 58;
+    const msList = st.milestones || [];
+    const msGap = 5;
+    const msW = (mw - 32 - msGap * Math.max(0, msList.length - 1)) / Math.max(1, msList.length);
+    msList.forEach((m, idx) => {
+      const rx = mx + 16 + idx * (msW + msGap);
+      ctx.fillStyle = m.claimable
+        ? 'rgba(245, 158, 11, 0.34)'
+        : m.claimed
+          ? 'rgba(16, 185, 129, 0.2)'
+          : 'rgba(255,255,255,0.06)';
+      rrect(ctx, rx, msRowY, msW, msH, 10);
+      ctx.fill();
+      ctx.strokeStyle = m.claimable ? '#FDE047' : m.claimed ? '#34D399' : 'rgba(255,255,255,0.14)';
+      ctx.lineWidth = m.claimable ? 1.5 : 1;
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '14px sans-serif';
+      ctx.fillText(cleanCanvasText(m.badge), rx + msW * 0.5, msRowY + 14);
+      ctx.fillStyle = m.claimable ? '#FEF08A' : m.claimed ? '#6EE7B7' : '#CBD5E1';
+      ctx.font = 'bold 9px sans-serif';
+      ctx.fillText(m.tierName, rx + msW * 0.5, msRowY + 31);
+      ctx.fillStyle = m.claimable ? '#FFFFFF' : '#94A3B8';
+      ctx.font = '9px sans-serif';
+      ctx.fillText(m.claimed ? '✓已领' : m.claimable ? '点领!' : `+${m.coins}♪`, rx + msW * 0.5, msRowY + msH - 10);
+      app._addBtn(rx, msRowY, msW, msH, () => app._onClaimSeasonMilestone(m.id));
+    });
+  }
+
+  // 底部按钮栏：主按钮「⚔ 开始 1v1 排位匹配」+ 「🏆 赛季榜」
+  const btnY = my + mh - 48;
+  const rankBtnW = 92;
+  const playBtnW = mw - 32 - rankBtnW - 8;
+  const playGrad = ctx.createLinearGradient(mx + 16, btnY, mx + 16 + playBtnW, btnY);
+  playGrad.addColorStop(0, '#F59E0B');
+  playGrad.addColorStop(1, '#DC2626');
+  ctx.fillStyle = playGrad;
+  rrect(ctx, mx + 16, btnY, playBtnW, 36, 12);
+  ctx.fill();
+  ctx.strokeStyle = '#FEF08A';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = 'bold 13px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(st.promo ? '⚔ 开始晋级赛匹配' : '⚔ 开始 1v1 排位匹配', mx + 16 + playBtnW * 0.5, btnY + 18);
+  app._addBtn(mx + 16, btnY, playBtnW, 36, () => app._startSeasonMatch());
+
+  const rbX = mx + 16 + playBtnW + 8;
+  ctx.fillStyle = 'rgba(255,255,255,0.14)';
+  rrect(ctx, rbX, btnY, rankBtnW, 36, 12);
+  ctx.fill();
+  ctx.fillStyle = '#FEF08A';
+  ctx.font = 'bold 12px sans-serif';
+  ctx.fillText('🏆 赛季榜', rbX + rankBtnW * 0.5, btnY + 18);
+  app._addBtn(rbX, btnY, rankBtnW, 36, () => app._openFriendRank('season'));
+}
+
+/** 13. ⚔ 赛季排位单局结算弹窗（胜负 / 升星保星 / 晋级赛 / 勇者积分 / 晒段位） */
+function renderSeasonResultModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
+  const { rrect, fitCanvasText, cleanCanvasText } = app.gfx;
+  const d = app.modal.data || {};
+  const won = Boolean(d.won);
+  const nextRank = d.nextRank || (snap.season && snap.season.rank);
+  const compact = mh < 380;
+
+  // 右上角返回首页
+  const homeBtnX = mx + mw - 40;
+  const homeBtnY = my + 12;
+  ctx.fillStyle = pal.surfaceAlt;
+  rrect(ctx, homeBtnX, homeBtnY, 28, 28, 10);
+  ctx.fill();
+  ctx.fillStyle = pal.subText;
+  ctx.font = 'bold 13px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('🏠', homeBtnX + 14, homeBtnY + 14.5);
+  app._addBtn(homeBtnX, homeBtnY, 28, 28, () => app._returnHome());
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = won ? '#D97706' : pal.dangerFg;
+  ctx.font = 'bold 21px sans-serif';
+  const headline =
+    d.promoEvent === 'succeeded'
+      ? `🎉 晋级成功 · ${nextRank ? nextRank.tierName : ''}！`
+      : won
+        ? '⚔ 排位大捷！'
+        : '💔 排位惜败';
+  ctx.fillText(fitCanvasText(ctx, headline, mw - 72), W * 0.5, my + (compact ? 30 : 36));
+
+  ctx.fillStyle = pal.muted;
+  ctx.font = '12px sans-serif';
+  const rv = d.rival || { name: '琴师对手', badge: '', rankLabel: '' };
+  const causeMsg = won
+    ? `抢先 ${d.leadSec || 0} 秒击败 ${rv.badge}${rv.name}（${rv.rankLabel}）`
+    : d.cause === 'rival_win'
+      ? `对手 ${rv.badge}${rv.name} 率先完成破阵`
+      : d.cause === 'timeout'
+        ? '排位倒计时结束，未能及时救出蓝箭'
+        : d.cause === 'abandoned'
+          ? '中途退出排位赛，按规则判负'
+          : '红心耗尽，本局排位失利';
+  ctx.fillText(fitCanvasText(ctx, causeMsg, mw - 30), W * 0.5, my + (compact ? 56 : 64));
+
+  // 中央段位变动卡
+  const cardY = my + (compact ? 74 : 84);
+  const cardH = compact ? 132 : 146;
+  ctx.fillStyle = pal.surface;
+  rrect(ctx, mx + 18, cardY, mw - 36, cardH, 16);
+  ctx.fill();
+  ctx.strokeStyle = won ? '#F59E0B' : pal.divider;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  if (nextRank) {
+    ctx.font = '30px sans-serif';
+    ctx.fillText(cleanCanvasText(nextRank.badge || '🥉'), W * 0.5, cardY + 28);
+    ctx.fillStyle = pal.text;
+    ctx.font = 'bold 16px sans-serif';
+    ctx.fillText(nextRank.fullLabel, W * 0.5, cardY + 58);
+  }
+
+  // 星数变动主标签
+  let deltaTxt = '段位持平';
+  let deltaBg = pal.surfaceAlt;
+  let deltaFg = pal.subText;
+  if (d.promoEvent === 'succeeded') {
+    deltaTxt = `👑 晋级成功！+${d.starDelta}★`;
+    deltaBg = pal.warnBg;
+    deltaFg = pal.warnFg;
+  } else if (d.promoEvent === 'entered') {
+    deltaTxt = '⚔ 已触发跨大段晋级赛（3局2胜）！';
+    deltaBg = pal.warnBg;
+    deltaFg = pal.warnFg;
+  } else if (d.promoEvent === 'win') {
+    deltaTxt = `⚔ 晋级赛获胜（当前 ${d.promoAfter?.wins || 1}胜 ${d.promoAfter?.losses || 0}负）`;
+    deltaBg = pal.okBg;
+    deltaFg = pal.okFg;
+  } else if (d.promoEvent === 'protected') {
+    deltaTxt = d.braveryShieldUsed ? '🛡 勇者积分保住晋级赛！' : '🛡 保星卡护航晋级赛！';
+    deltaBg = pal.activeBg;
+    deltaFg = pal.accent;
+  } else if (d.promoEvent === 'failed') {
+    deltaTxt = '晋级赛暂告失利，再赢 1 局即可重返晋级赛';
+    deltaBg = pal.dangerBg;
+    deltaFg = pal.dangerFg;
+  } else if (d.promoEvent === 'loss') {
+    deltaTxt = `晋级赛当前 ${d.promoAfter?.wins || 0}胜 ${d.promoAfter?.losses || 1}负`;
+    deltaBg = pal.dangerBg;
+    deltaFg = pal.dangerFg;
+  } else if (d.starDelta > 0) {
+    deltaTxt = d.braveryBonusStar ? `🔥 赛季星 +${d.starDelta}★（勇者满槽额外+1★）` : `★ 赛季星 +${d.starDelta}★`;
+    deltaBg = pal.okBg;
+    deltaFg = pal.okFg;
+  } else if (d.braveryShieldUsed) {
+    deltaTxt = '🛡 勇者积分满槽保星成功！不掉星';
+    deltaBg = pal.activeBg;
+    deltaFg = pal.accent;
+  } else if (d.shieldCardUsed) {
+    deltaTxt = '🛡 赛季保星卡生效！不掉星';
+    deltaBg = pal.activeBg;
+    deltaFg = pal.accent;
+  } else if (d.noDropProtected) {
+    deltaTxt = '🛡 初弦/轻音新手段位保护！不掉星';
+    deltaBg = pal.activeBg;
+    deltaFg = pal.accent;
+  } else if (d.starDelta < 0) {
+    deltaTxt = `赛季星 ${d.starDelta}★`;
+    deltaBg = pal.dangerBg;
+    deltaFg = pal.dangerFg;
+  }
+
+  ctx.fillStyle = deltaBg;
+  rrect(ctx, mx + 30, cardY + 76, mw - 60, 26, 10);
+  ctx.fill();
+  ctx.fillStyle = deltaFg;
+  ctx.font = 'bold 11px sans-serif';
+  ctx.fillText(fitCanvasText(ctx, deltaTxt, mw - 72), W * 0.5, cardY + 89);
+
+  // 勇者积分 + 音符币 + 步数用时行
+  const infoParts = [];
+  if ((d.braveryDelta || 0) > 0) infoParts.push(`🛡 勇者 +${d.braveryDelta} (${d.braveryAfter}/${d.braveryCap})`);
+  if ((d.coinsEarned || 0) > 0) infoParts.push(`♪ +${d.coinsEarned}`);
+  infoParts.push(`${d.moves || 0}步 · ${d.elapsedSec || 0}s`);
+  ctx.fillStyle = pal.subText;
+  ctx.font = '11px sans-serif';
+  ctx.fillText(fitCanvasText(ctx, infoParts.join(' · '), mw - 52), W * 0.5, cardY + cardH - 18);
+
+  // 主操作按钮：⚔ 再来一局排位
+  const btn1Y = cardY + cardH + 14;
+  ctx.fillStyle = pal.primaryBg;
+  rrect(ctx, mx + 20, btn1Y, mw - 40, 42, 13);
+  ctx.fill();
+  ctx.fillStyle = pal.primaryFg;
+  ctx.font = 'bold 14px sans-serif';
+  ctx.fillText('⚔ 再来一局排位', W * 0.5, btn1Y + 21);
+  app._addBtn(mx + 20, btn1Y, mw - 40, 42, () => app._startSeasonMatch());
+
+  // 底部双次按钮：👑 赛季大厅 | 🎨 晒段位战报
+  const btn2Y = Math.min(btn1Y + 52, my + mh - 46);
+  const half = (mw - 48) * 0.5;
+  ctx.fillStyle = pal.surfaceAlt;
+  rrect(ctx, mx + 20, btn2Y, half, 34, 11);
+  ctx.fill();
+  ctx.fillStyle = pal.text;
+  ctx.font = 'bold 12px sans-serif';
+  ctx.fillText('👑 赛季大厅', mx + 20 + half * 0.5, btn2Y + 17);
+  app._addBtn(mx + 20, btn2Y, half, 34, () => {
+    app._returnHome();
+    app._openSeasonModal();
+  });
+
+  ctx.fillStyle = pal.warnBg;
+  rrect(ctx, mx + 28 + half, btn2Y, half, 34, 11);
+  ctx.fill();
+  ctx.fillStyle = pal.warnFg;
+  ctx.fillText('🎨 晒段位战报', mx + 28 + half * 1.5, btn2Y + 17);
+  app._addBtn(mx + 28 + half, btn2Y, half, 34, () => app._shareSeasonPoster(d));
+}
+
+/** 14. 🏆 跨月赛季结算与段位软继承弹窗 */
+function renderSeasonSettlementModal(app, ctx, W, mx, my, mw, mh, snap) {
+  const { rrect, fitCanvasText, cleanCanvasText } = app.gfx;
+  const st = snap.season || app.engine.getSeasonState();
+  const ps = (app.modal.data && app.modal.data.settlement) || st.pendingSettlement;
+  if (!ps) {
+    app._closeModal();
+    return;
+  }
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#FDE047';
+  ctx.font = 'bold 18px sans-serif';
+  ctx.fillText(`🏆 ${ps.prevSeasonName} 荣耀收官`, W * 0.5, my + 34);
+
+  ctx.fillStyle = '#CBD5E1';
+  ctx.font = '12px sans-serif';
+  ctx.fillText(`新赛季【${st.meta.fullName}】已正式启幕！`, W * 0.5, my + 60);
+
+  // 上季荣誉卡
+  ctx.fillStyle = 'rgba(255,255,255,0.09)';
+  rrect(ctx, mx + 20, my + 82, mw - 40, 120, 16);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
+
+  ctx.font = '32px sans-serif';
+  ctx.fillText(cleanCanvasText(ps.peakRank.badge || '👑'), W * 0.5, my + 114);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = 'bold 16px sans-serif';
+  ctx.fillText(`上季最高：${ps.peakRank.fullLabel}`, W * 0.5, my + 148);
+  ctx.fillStyle = '#CBD5E1';
+  ctx.font = '11px sans-serif';
+  ctx.fillText(`战绩 ${ps.wins}胜/${ps.matches}场（胜率 ${ps.winRate}%）· 最高 ${ps.bestStreak} 连胜`, W * 0.5, my + 176);
+
+  // 新季继承 + 奖励
+  ctx.fillStyle = 'rgba(16, 185, 129, 0.2)';
+  rrect(ctx, mx + 20, my + 216, mw - 40, 62, 14);
+  ctx.fill();
+  ctx.fillStyle = '#6EE7B7';
+  ctx.font = 'bold 13px sans-serif';
+  ctx.fillText(`新季继承段位：${ps.inheritedRank.badge} ${ps.inheritedRank.fullLabel}`, W * 0.5, my + 236);
+  ctx.fillStyle = '#FEF08A';
+  ctx.font = 'bold 12px sans-serif';
+  ctx.fillText(`🎁 赛季结算赏：+${ps.rewardCoins || 0} ♪ 音符币`, W * 0.5, my + 260);
+
+  const btnY = my + mh - 54;
+  const g = ctx.createLinearGradient(mx + 20, btnY, mx + mw - 20, btnY);
+  g.addColorStop(0, '#F59E0B');
+  g.addColorStop(1, '#DC2626');
+  ctx.fillStyle = g;
+  rrect(ctx, mx + 20, btnY, mw - 40, 40, 13);
+  ctx.fill();
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = 'bold 14px sans-serif';
+  ctx.fillText('🎁 领取奖励并开启新赛季', W * 0.5, btnY + 20);
+  app._addBtn(mx + 20, btnY, mw - 40, 40, () => app._onAckSeasonSettlement());
 }

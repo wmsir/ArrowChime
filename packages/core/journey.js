@@ -33,6 +33,7 @@ export const JOURNEY_INTERLUDE_INFO = {
  * 数字 = 需要已完成的闯关之路步数（例如 clear_all: 5 表示打完第 5 步「全清变奏」后在首页开放自由模式）。
  */
 export const JOURNEY_UNLOCKS = {
+  season: 3,
   clear_all: 5,
   daily: 7,
   echo: 10,
@@ -46,6 +47,7 @@ export const JOURNEY_UNLOCKS = {
 };
 
 export const JOURNEY_UNLOCK_LABELS = {
+  season: '赛季排位',
   clear_all: '全图清空',
   daily: '每日挑战',
   echo: '听音复刻',
@@ -60,6 +62,7 @@ export const JOURNEY_UNLOCK_LABELS = {
 
 /** 新玩法解锁仪式卡片文案：图标 + 名称 + 一句话卖点（结算页「🔓 新玩法开放 · 去试试」） */
 export const JOURNEY_UNLOCK_INFO = {
+  season: { icon: '👑', name: '清音赛季排位', pitch: '月度 7 大段位 1v1 竞速，升星晋级冲击王者' },
   clear_all: { icon: '✨', name: '全图清空', pitch: '把整盘箭头一支不剩全部放飞' },
   daily: { icon: '📅', name: '每日挑战', pitch: '每天一道全球同题，连签拿奖励' },
   echo: { icon: '🎧', name: '听音复刻', pitch: '听一句名曲，按顺序把它奏回来' },

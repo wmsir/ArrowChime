@@ -112,6 +112,9 @@
           <button class="mode-pill" data-mode="tower" title="清音试炼塔：周同种子轻肉鸽爬塔">
             <span class="pill-dot gold"></span>试炼塔
           </button>
+          <button class="mode-pill" data-mode="season" title="清音赛季排位：7大段位1v1限时竞速">
+            <span class="pill-dot crimson"></span>排位
+          </button>
           <button class="mode-pill" data-mode="rush" title="60秒限时极速冲刺">
             <span class="pill-dot amber"></span>限时
           </button>
@@ -746,6 +749,66 @@
       </div>
       <div class="modal-actions">
         <button class="btn-primary" data-close="helpModal">开启音律之旅！</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 👑 清音赛季排位大厅弹窗 -->
+  <div class="modal-backdrop hidden" id="seasonModal" role="dialog" aria-modal="true">
+    <div class="modal-box season-modal-box">
+      <div class="modal-head">
+        <h2 class="modal-title" id="seasonModalTitle">👑 S1 · 沧浪青瓷季</h2>
+        <span class="season-days-pill" id="seasonDaysLeft">余 9 天</span>
+        <button class="close-btn" data-close="seasonModal" aria-label="关闭">✕</button>
+      </div>
+      <div class="season-settlement-banner hidden" id="seasonSettlementBanner">
+        <div id="seasonSettlementText"></div>
+        <button class="btn-primary season-claim-btn" id="btnAckSeasonSettlement" type="button">🎁 领取上季奖励</button>
+      </div>
+      <div class="season-hero-card">
+        <div class="season-emblem" id="seasonEmblem">🥉</div>
+        <div class="season-hero-info">
+          <strong class="season-rank-label" id="seasonRankLabel">初弦 III · 0★</strong>
+          <div class="season-stars-row" id="seasonStarsRow">☆ ☆ ☆</div>
+          <div class="season-promo-pill hidden" id="seasonPromoPill">⚔ 晋级赛：0胜 0负</div>
+          <small class="season-tagline" id="seasonTagline">执弦问鼎，初鸣清音</small>
+        </div>
+      </div>
+      <div class="season-bravery-card">
+        <div class="season-bravery-head">
+          <span id="seasonBraveryLabel">🛡 勇者积分 0/100</span>
+          <span id="seasonShieldLabel">🛡 保星卡 ×0</span>
+        </div>
+        <div class="season-bravery-track"><i id="seasonBraveryFill"></i></div>
+      </div>
+      <div class="season-stats-grid" id="seasonStatsGrid"></div>
+      <div class="season-ms-head">
+        <span>🎁 本季段位里程碑赏</span>
+        <small id="seasonDailyCoinsLabel">今日排位币 0/80♪</small>
+      </div>
+      <div class="season-milestones-grid" id="seasonMilestonesGrid"></div>
+      <div class="season-history-box hidden" id="seasonHistoryBox"></div>
+      <div class="modal-actions">
+        <button class="btn-primary season-play-btn" id="btnStartSeasonMatch" type="button">⚔ 开始 1v1 排位匹配</button>
+        <button class="btn-ghost" data-close="seasonModal" type="button">返回</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ⚔ 赛季排位单局结算弹窗 -->
+  <div class="modal-backdrop hidden" id="seasonResultModal" role="dialog" aria-modal="true">
+    <div class="modal-box season-result-box">
+      <h2 class="modal-title" id="seasonResultTitle">⚔ 排位大捷！</h2>
+      <p class="season-result-sub" id="seasonResultSub">击败对手</p>
+      <div class="season-result-card">
+        <div class="season-result-badge" id="seasonResultBadge">🥉</div>
+        <strong class="season-result-rank" id="seasonResultRank">初弦 III · 1★</strong>
+        <div class="season-result-delta" id="seasonResultDelta">★ 赛季星 +1★</div>
+        <small class="season-result-meta" id="seasonResultMeta"></small>
+      </div>
+      <div class="modal-actions">
+        <button class="btn-primary season-play-btn" id="btnSeasonNextMatch" type="button">⚔ 再来一局排位</button>
+        <button class="btn-ghost" id="btnSeasonBackHub" type="button">👑 赛季大厅</button>
       </div>
     </div>
   </div>

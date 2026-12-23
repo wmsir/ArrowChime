@@ -28,6 +28,7 @@ export const MODE_HEADER_THEMES = {
   boss: { stops: ['#F59E0B', '#B45309'], border: '#FEF08A', accent: '#FFFFFF' },
   zen: { stops: ['#0F766E', '#115E59'], border: '#5EEAD4', accent: '#CCFBF1' },
   gift: { stops: ['#E11D48', '#881337'], border: '#FDE68A', accent: '#FEF3C7' },
+  season: { stops: ['#B91C1C', '#78350F'], border: '#FDE047', accent: '#FEF08A' },
 };
 
 /** 绘制小型矢量护盾徽标（试炼塔清音护盾） */
@@ -150,7 +151,7 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
 
   // 关卡标题（绝不压扁；点击非塔模式直接选关）
   ctx.textAlign = 'left';
-  ctx.fillStyle = snap.mode === 'tower' ? '#FDE047' : '#FFFFFF';
+  ctx.fillStyle = snap.mode === 'tower' || snap.mode === 'season' ? '#FDE047' : '#FFFFFF';
   const INTERLUDE_SHORT = { clear_all: '全清', twist: '机关', concert: '乐章', echo: '复刻' };
   const journeyTag = snap.journey
     ? snap.journey.isBoss
@@ -161,7 +162,9 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
     : '';
   const rawTitle = snap.isMusicalGift
     ? `🎁 音乐礼盒 ·《${snap.songShortName || '神秘曲'}》`
-    : snap.mode === 'zen'
+    : snap.mode === 'season' && snap.seasonMatch
+      ? `${snap.seasonMatch.promoActive ? '⚔ 晋级赛' : `⚔ ${snap.season?.meta?.code || 'S1'}排位`} · ${snap.season?.rank?.badge || ''}${snap.season?.rank?.shortLabel || ''}`
+      : snap.mode === 'zen'
       ? `🌿 禅韵第 ${snap.spec.num} 盘 · ${snap.shape?.name || ''}`
       : snap.relay
     ? snap.relay.role === 'active'
@@ -196,6 +199,12 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
       const ts = snap.tower || app.engine.getTowerState();
       const bt = ts.activeRun?.buildTitle || '纯技破塔流';
       app._showToast(`🗼 试炼塔 F${snap.towerFloor || 1} · ${bt} · 今日塔币 ${ts.dailyCoinsEarned}/60♪`, 2400);
+    } else if (snap.mode === 'season') {
+      const ss = snap.season || app.engine.getSeasonState();
+      app._showToast(
+        `👑 ${ss.meta.fullName} · ${ss.rank.fullLabel} · 勇者 ${ss.bravery}/${ss.braveryCap}`,
+        2400
+      );
     } else if (snap.mode === 'zen') {
       app._openAlbumModal('songs1');
     } else {
@@ -263,6 +272,14 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
     ctx.font = 'bold 12px sans-serif';
     const echoMeta = `🎧 复刻 ${snap.echo.played}/${snap.echo.total} · ${snap.moves}步 · ♪${snap.coins}`;
     ctx.fillText(fitCanvasText(ctx, echoMeta, rightStatsLimit - 18), 14, row2Y);
+  } else if (snap.mode === 'season' && snap.seasonMatch) {
+    const sm = snap.seasonMatch;
+    const lowTime = sm.timeLeft <= 15;
+    ctx.fillStyle = lowTime ? '#FEF08A' : 'rgba(255,255,255,0.95)';
+    ctx.font = 'bold 12px sans-serif';
+    const promoPart = sm.promoActive ? `晋级 ${sm.promoWins}胜${sm.promoLosses}负 · ` : '';
+    const seasonMeta = `${promoPart}⏰ ${Math.ceil(sm.timeLeft)}秒 · ${snap.moves}/${snap.parMoves}步`;
+    ctx.fillText(fitCanvasText(ctx, seasonMeta, rightStatsLimit - 18), 14, row2Y);
   } else if (snap.mode === 'rush') {
     ctx.fillStyle = 'rgba(255,255,255,0.95)';
     ctx.font = 'bold 12px sans-serif';
@@ -524,7 +541,64 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
           snap.challengeMeta.isPastPeriod))
   );
   let modeCapsule = null;
-  if (snap.relay) {
+  if (snap.mode === 'season' && snap.seasonMatch && snap.status === 'playing') {
+    const sm = snap.seasonMatch;
+    const myPct = Math.round((sm.playerProgress || 0) * 100);
+    const rvPct = Math.round((sm.rivalProgress || 0) * 100);
+    const leading = myPct >= rvPct;
+    const danger = rvPct >= 80 && !leading;
+    const barMaxW = snap.isPannedOrZoomed ? Math.max(168, W - 156) : W - 28;
+    const bx0 = snap.isPannedOrZoomed ? Math.max(12, Math.min((W - barMaxW) * 0.5, W - 82 - barMaxW)) : 14;
+    const by0 = app.boardTop + 6;
+    const bh = 26;
+
+    ctx.fillStyle = danger ? 'rgba(185, 28, 28, 0.92)' : 'rgba(15, 23, 42, 0.84)';
+    rrect(ctx, bx0, by0, barMaxW, bh, 13);
+    ctx.fill();
+    ctx.strokeStyle = danger ? '#FCA5A5' : leading ? 'rgba(52, 211, 153, 0.72)' : 'rgba(251, 191, 36, 0.72)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // 迷你双侧进度底条
+    const innerPad = 8;
+    const trackX = bx0 + innerPad;
+    const trackY = by0 + bh - 6;
+    const trackW = barMaxW - innerPad * 2;
+    const halfW = (trackW - 4) * 0.5;
+    ctx.fillStyle = 'rgba(255,255,255,0.16)';
+    rrect(ctx, trackX, trackY, halfW, 3.2, 1.6);
+    ctx.fill();
+    rrect(ctx, trackX + halfW + 4, trackY, halfW, 3.2, 1.6);
+    ctx.fill();
+    if (myPct > 0) {
+      ctx.fillStyle = '#34D399';
+      rrect(ctx, trackX, trackY, Math.max(3, (halfW * myPct) / 100), 3.2, 1.6);
+      ctx.fill();
+    }
+    if (rvPct > 0) {
+      const rw = Math.max(3, (halfW * rvPct) / 100);
+      ctx.fillStyle = '#FB7185';
+      rrect(ctx, trackX + trackW - rw, trackY, rw, 3.2, 1.6);
+      ctx.fill();
+    }
+
+    ctx.font = 'bold 10px sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#6EE7B7';
+    ctx.fillText(`我 ${myPct}%`, bx0 + 10, by0 + 10.5);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#FDE047';
+    ctx.fillText(danger ? '⚠ 紧追' : '⚔ VS', bx0 + barMaxW * 0.5, by0 + 10.5);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#FDA4AF';
+    ctx.fillText(
+      fitCanvasText(ctx, `${sm.rivalBadge}${sm.rivalName} ${rvPct}%`, Math.max(66, barMaxW * 0.45)),
+      bx0 + barMaxW - 10,
+      by0 + 10.5
+    );
+    modeCapsule = { customDrawn: true };
+  } else if (snap.relay) {
     const r = snap.relay;
     modeCapsule =
       r.role === 'active'
@@ -539,7 +613,7 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
       ? { bg: '#0891B2', txt: '🎧 认真听：发光的音符箭就是演奏顺序' }
       : { bg: '#0F766E', txt: `🎧 下一个音：第 ${snap.echo.nextOrder}/${snap.echo.total} 个` };
   }
-  if (!hasPkCapsule && modeCapsule) {
+  if (!hasPkCapsule && modeCapsule && !modeCapsule.customDrawn) {
     ctx.font = 'bold 11px sans-serif';
     const maxCapW = snap.isPannedOrZoomed ? Math.max(130, W - 168) : W - 40;
     const capTxt = fitCanvasText(ctx, modeCapsule.txt, maxCapW - 22);
@@ -656,15 +730,16 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
     undo: true,
     zoom: true,
   };
+  const isSeasonMode = snap.mode === 'season';
   const allTools = [
     {
       key: 'hint',
       show: true,
-      val: snap.isFreeOnboardingHints ? '∞' : String(snap.remainingHints),
-      name: '提示',
-      color: '#2563EB',
-      active: Boolean(snap.idleNudge),
-      disabled: false,
+      val: isSeasonMode ? '禁' : snap.isFreeOnboardingHints ? '∞' : String(snap.remainingHints),
+      name: isSeasonMode ? '排位公平' : '提示',
+      color: isSeasonMode ? '#94A3B8' : '#2563EB',
+      active: !isSeasonMode && Boolean(snap.idleNudge),
+      disabled: isSeasonMode,
       fn: () => app._onHintTap(),
     },
     {
@@ -710,8 +785,8 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
     {
       key: 'restart',
       show: true,
-      val: snap.relay ? '📤' : '↻',
-      name: snap.mode === 'tower' && !snap.isShareChallenge ? '重爬' : snap.relay ? '分享' : '重来',
+      val: snap.relay ? '📤' : isSeasonMode ? '🏳' : '↻',
+      name: snap.mode === 'tower' && !snap.isShareChallenge ? '重爬' : snap.relay ? '分享' : isSeasonMode ? '认输换局' : '重来',
       color: snap.relay ? '#059669' : '#DC2626',
       active: false,
       disabled: false,

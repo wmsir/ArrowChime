@@ -292,15 +292,24 @@ export function renderHomeScreen(app, ctx, W, H, snap) {
   ctx.textBaseline = 'middle';
   ctx.fillText('箭弦清音', startX + emblemSize + 10, titleMidY + 1);
 
-  ctx.fillStyle = 'rgba(255,255,255,0.86)';
+  ctx.fillStyle = 'rgba(255,255,255,0.88)';
   ctx.font = lay.ultraTight ? '10px sans-serif' : '11px sans-serif';
   ctx.textAlign = 'center';
+  const seasonSt = snap.season || app.engine.getSeasonState();
+  const seasonUnlocked = Boolean(snap.unlocks?.modes?.season);
+  const seasonSubTag =
+    seasonUnlocked && seasonSt && seasonSt.rank
+      ? `${seasonSt.meta.code} · ${seasonSt.rank.badge}${seasonSt.rank.shortLabel}`
+      : `十二名曲 · v${APP_VERSION}`;
   const parTxt = snap.totalParCrowns > 0 ? ` · 👑${snap.totalParCrowns}最优` : '';
   ctx.fillText(
-    fitCanvasText(ctx, `指尖方向拨弦 · 十二名曲${parTxt} · v${APP_VERSION}`, contentW),
+    fitCanvasText(ctx, `${seasonSubTag}${parTxt} · v${APP_VERSION}`, contentW),
     W * 0.5,
     lay.heroY + lay.heroH - (lay.ultraTight ? 6 : 8)
   );
+  if (seasonUnlocked) {
+    app._addBtn(padX + 20, lay.heroY + lay.heroH - 18, contentW - 40, 20, () => app._openSeasonModal());
+  }
 
   // 2. 主按钮：闯关之路下一关（插曲 / 关主战自动编排）+ 内嵌境界进度条 + 右上角「琴心连胜」焰标胶囊
   const jInfo = app.engine.getJourneyContinueInfo();
@@ -564,14 +573,35 @@ export function renderHomeScreen(app, ctx, W, H, snap) {
     });
   });
 
-  // 5. 三键功能栏：选关与工坊 | 👥 群接龙 | 微信好友排行
-  const utilGap = 8;
-  const uw = (contentW - utilGap * 2) / 3;
+  // 5. 四键功能栏：👑 赛季排位 | 🗺 选关 | 👥 接龙 | 🏆 排行
+  const utilGap = 6;
+  const uw = (contentW - utilGap * 3) / 4;
   const relayUnlocked = Boolean(snap.unlocks?.modes?.relay);
+  const seasonRedDot =
+    seasonUnlocked && seasonSt
+      ? (seasonSt.claimableMilestoneCount || 0) + (seasonSt.pendingSettlement ? 1 : 0)
+      : 0;
+  const seasonUtilLbl = !seasonUnlocked
+    ? '🔒 排位'
+    : seasonSt && seasonSt.matches > 0
+      ? `${seasonSt.rank.badge}${seasonSt.rank.tierName.slice(0, 2)}`
+      : '⚔ 排位赛';
   const utils = [
-    { lbl: '🗺 选关工坊', fn: () => app._openLevelsModal('campaign') },
     {
-      lbl: relayUnlocked ? '👥 群接龙' : '🔒 群接龙',
+      lbl: seasonUtilLbl,
+      seasonHot: seasonUnlocked,
+      badgeCount: seasonRedDot,
+      fn: () => {
+        if (!seasonUnlocked) {
+          app._showToast(`🔒 赛季排位：${journeyUnlockTip('season')}（可在设置中一键全开）`, 2200);
+          return;
+        }
+        app._openSeasonModal();
+      },
+    },
+    { lbl: '🗺 选关', fn: () => app._openLevelsModal('campaign') },
+    {
+      lbl: relayUnlocked ? '👥 接龙' : '🔒 接龙',
       highlight: relayUnlocked,
       fn: () => {
         if (!relayUnlocked) {
@@ -582,20 +612,46 @@ export function renderHomeScreen(app, ctx, W, H, snap) {
       },
     },
     {
-      lbl: app._activeShareTicket ? '👥 本群榜' : '🏆 好友排行',
-      fn: () => app._openFriendRank('campaign'),
+      lbl: app._activeShareTicket ? '👥 群榜' : '🏆 排行',
+      fn: () => app._openFriendRank(seasonSt && seasonSt.matches > 0 ? 'season' : 'campaign'),
     },
   ];
   utils.forEach((ub, i) => {
     const ux = padX + i * (uw + utilGap);
-    ctx.fillStyle = ub.highlight ? 'rgba(16, 185, 129, 0.42)' : 'rgba(255,255,255,0.21)';
-    rrect(ctx, ux, lay.utilY, uw, lay.utilH, 12);
-    ctx.fill();
+    if (ub.seasonHot) {
+      const sg = ctx.createLinearGradient(ux, lay.utilY, ux + uw, lay.utilY + lay.utilH);
+      sg.addColorStop(0, '#D97706');
+      sg.addColorStop(1, '#B91C1C');
+      ctx.fillStyle = sg;
+      rrect(ctx, ux, lay.utilY, uw, lay.utilH, 12);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(254, 240, 138, 0.78)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = ub.highlight ? 'rgba(16, 185, 129, 0.42)' : 'rgba(255,255,255,0.21)';
+      rrect(ctx, ux, lay.utilY, uw, lay.utilH, 12);
+      ctx.fill();
+    }
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = 'bold 12px sans-serif';
+    ctx.font = 'bold 11px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(fitCanvasText(ctx, ub.lbl, uw - 12), ux + uw * 0.5, lay.utilY + lay.utilH * 0.5);
+    ctx.fillText(fitCanvasText(ctx, ub.lbl, uw - 8), ux + uw * 0.5, lay.utilY + lay.utilH * 0.5);
+    if (ub.badgeCount > 0) {
+      const bx = ux + uw - 8;
+      const by = lay.utilY + 6;
+      ctx.beginPath();
+      ctx.arc(bx, by, 7, 0, Math.PI * 2);
+      ctx.fillStyle = '#EF4444';
+      ctx.fill();
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = 'bold 9px sans-serif';
+      ctx.fillText(String(Math.min(9, ub.badgeCount)), bx, by + 0.5);
+    }
     app._addBtn(ux, lay.utilY, uw, lay.utilH, ub.fn);
   });
 

@@ -76,6 +76,12 @@ export const SHARE_MODE_PALETTES = {
     sub: '#FFE4E6',
     badge: '#E11D48',
   },
+  season: {
+    stops: ['#F59E0B', '#B91C1C', '#1E1B4B'],
+    accent: '#FEF08A',
+    sub: '#FEF3C7',
+    badge: '#B45309',
+  },
 };
 
 const ARROW_LINEART_PALETTE = ['#1E293B', '#334155', '#475569'];

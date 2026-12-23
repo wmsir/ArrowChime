@@ -86,10 +86,12 @@ const BANNER_GRADIENTS = {
   custom: ['#10B981', '#059669'],
   zen: ['#14B8A6', '#0F766E'],
   gift: ['#F43F5E', '#BE123C'],
+  season: ['#DC2626', '#92400E'],
 };
 
-/** 首页底部更多玩法卡（含禅韵解压通栏卡 + 4×2 渐进解锁玩法） */
+/** 首页底部更多玩法卡（含赛季排位与禅韵通栏卡 + 渐进解锁玩法） */
 const HOME_MODE_CARDS = [
+  { id: 'season', icon: '👑', name: '清音赛季排位 · 1v1 冲王者', fullRow: true },
   { id: 'zen', icon: '🌿', name: '禅韵解压 · 轻音不扣心', fullRow: true },
   { id: 'echo', icon: '🎧', name: '听音复刻' },
   { id: 'relay', icon: '👥', name: '群接龙' },
@@ -273,6 +275,7 @@ class MobileApp {
         onMechanicIntro: (card) => this.openMechanicIntroModal(card),
         onRelayEvent: (payload) => this.openRelayModal(payload),
         onTowerBlessingChoice: (payload) => this.openTowerBlessingModal(payload),
+        onSeasonMatchEnd: (payload) => this.openSeasonResultModal(payload),
         onVictory: (data) => this.openVictoryModal(data),
         onGameOver: (data) => this.openGameOverModal(data),
       },
@@ -596,6 +599,36 @@ class MobileApp {
       btnTowerReroll: $('btnTowerReroll'),
       btnTowerMidShare: $('btnTowerMidShare'),
 
+      seasonModal: $('seasonModal'),
+      seasonModalTitle: $('seasonModalTitle'),
+      seasonDaysLeft: $('seasonDaysLeft'),
+      seasonSettlementBanner: $('seasonSettlementBanner'),
+      seasonSettlementText: $('seasonSettlementText'),
+      btnAckSeasonSettlement: $('btnAckSeasonSettlement'),
+      seasonEmblem: $('seasonEmblem'),
+      seasonRankLabel: $('seasonRankLabel'),
+      seasonStarsRow: $('seasonStarsRow'),
+      seasonPromoPill: $('seasonPromoPill'),
+      seasonTagline: $('seasonTagline'),
+      seasonBraveryLabel: $('seasonBraveryLabel'),
+      seasonShieldLabel: $('seasonShieldLabel'),
+      seasonBraveryFill: $('seasonBraveryFill'),
+      seasonStatsGrid: $('seasonStatsGrid'),
+      seasonDailyCoinsLabel: $('seasonDailyCoinsLabel'),
+      seasonMilestonesGrid: $('seasonMilestonesGrid'),
+      seasonHistoryBox: $('seasonHistoryBox'),
+      btnStartSeasonMatch: $('btnStartSeasonMatch'),
+
+      seasonResultModal: $('seasonResultModal'),
+      seasonResultTitle: $('seasonResultTitle'),
+      seasonResultSub: $('seasonResultSub'),
+      seasonResultBadge: $('seasonResultBadge'),
+      seasonResultRank: $('seasonResultRank'),
+      seasonResultDelta: $('seasonResultDelta'),
+      seasonResultMeta: $('seasonResultMeta'),
+      btnSeasonNextMatch: $('btnSeasonNextMatch'),
+      btnSeasonBackHub: $('btnSeasonBackHub'),
+
       settingsModal: $('settingsModal'),
       themeGrid: $('themeGrid'),
       skinGrid: $('skinGrid'),
@@ -849,8 +882,16 @@ class MobileApp {
       const isFreshNew = unlocked && (m.id === 'echo' || m.id === 'relay') && !this.engine._hasModeProgress(m.id);
       const isNextUnlock = !unlocked && m.id === nextUnlockId;
       btn.className =
-        'home-mode-btn' + (unlocked ? '' : ' locked') + (isFreshNew ? ' is-new' : '') + (isNextUnlock ? ' is-next' : '');
+        'home-mode-btn' +
+        (unlocked ? '' : ' locked') +
+        (m.id === 'season' && unlocked ? ' season-card' : '') +
+        (isFreshNew ? ' is-new' : '') +
+        (isNextUnlock ? ' is-next' : '');
       let hint = unlocked ? '点击进入' : m.id === nextUnlockId ? `再过${unlocks.nextUnlock.stepsLeft}关` : reqText;
+      if (unlocked && m.id === 'season') {
+        const st = snap.season || this.engine.getSeasonState();
+        hint = `${st.meta.code} · ${st.rank.badge}${st.rank.shortLabel} · 余${st.daysLeft}天`;
+      }
       if (unlocked && m.id === 'zen') hint = '无扣心自动续盘 · 调性轻音';
       if (unlocked && m.id === 'custom') hint = '22剪影 · 打包送歌';
       if (unlocked && m.id === 'echo') hint = '听旋律·记顺序';
@@ -881,6 +922,10 @@ class MobileApp {
   launchModeById(id) {
     this.audio.ensureContext();
     this.hideAllModals();
+    if (id === 'season') {
+      this.openSeasonModal();
+      return;
+    }
     this.enterGameView();
     if (id === 'custom') {
       this.openLevelsModal();
@@ -901,6 +946,8 @@ class MobileApp {
       this.dom.victoryModal,
       this.dom.gameOverModal,
       this.dom.towerBlessingModal,
+      this.dom.seasonModal,
+      this.dom.seasonResultModal,
       this.dom.levelsModal,
       this.dom.helpModal,
       this.dom.musicModal,
@@ -941,7 +988,12 @@ class MobileApp {
         d.btnMechIntroOk.click();
         return true;
       }
-      if (this._isOpen(d.victoryModal) || this._isOpen(d.gameOverModal) || this._isOpen(d.relayModal)) {
+      if (
+        this._isOpen(d.victoryModal) ||
+        this._isOpen(d.gameOverModal) ||
+        this._isOpen(d.relayModal) ||
+        this._isOpen(d.seasonResultModal)
+      ) {
         this.hideAllModals();
         d.btnBackHome.click();
         return true;
@@ -1304,12 +1356,17 @@ class MobileApp {
       }
     }
 
-    this.dom.rushTimer.classList.toggle('hidden', snap.mode !== 'rush');
+    const showTimer = snap.mode === 'rush' || (snap.mode === 'season' && Boolean(snap.seasonMatch));
+    this.dom.rushTimer.classList.toggle('hidden', !showTimer);
     if (snap.mode === 'rush') {
       const txt = `${Math.max(0, snap.rushTimeLeft).toFixed(1)}秒`;
       this._lastRushText = txt;
       this.dom.rushTimer.textContent = txt;
       this.dom.rushTimer.classList.toggle('urgent', snap.rushTimeLeft <= 12);
+    } else if (snap.mode === 'season' && snap.seasonMatch) {
+      const secLeft = Math.ceil(snap.seasonMatch.timeLeft || 0);
+      this.dom.rushTimer.textContent = `⏰ ${secLeft}秒`;
+      this.dom.rushTimer.classList.toggle('urgent', secLeft <= 15);
     }
 
     this.dom.comboPill.classList.toggle('hidden', snap.combo < 3);
@@ -1330,6 +1387,14 @@ class MobileApp {
     if (snap.isMusicalGift) {
       pkEl.textContent = `🎁 好友送你《${snap.songShortName || '神秘曲'}》· 解开听祝福`;
       pkEl.classList.add('is-gift');
+      pkEl.classList.remove('hidden');
+    } else if (snap.mode === 'season' && snap.seasonMatch) {
+      const sm = snap.seasonMatch;
+      const myP = Math.round((sm.playerProgress || 0) * 100);
+      const rvP = Math.round((sm.rivalProgress || 0) * 100);
+      const promoPrefix = sm.promoActive ? `晋级(${sm.promoWins}胜${sm.promoLosses}负) · ` : '';
+      pkEl.textContent = `${promoPrefix}⚔ 我 ${myP}% vs ${rvP}% ${sm.rivalBadge}${sm.rivalName}`;
+      pkEl.classList.add(myP > rvP ? 'is-ahead' : myP === rvP ? 'is-tied' : 'is-behind');
       pkEl.classList.remove('hidden');
     } else if (snap.relay) {
       const r = snap.relay;
@@ -1548,6 +1613,133 @@ class MobileApp {
       rerollsLeft > 0 ? `🎲 换一批 (${cost}🎵 · 剩${rerollsLeft}次)` : '🎲 本轮重掷已用完';
 
     this.dom.towerBlessingModal.classList.remove('hidden');
+    this.syncPauseState();
+  }
+
+  /** 👑 清音赛季排位大厅弹窗 */
+  openSeasonModal() {
+    this.hideAllModals();
+    this.renderSeasonModal();
+    this.dom.seasonModal.classList.remove('hidden');
+    this.syncPauseState();
+  }
+
+  renderSeasonModal() {
+    const st = this.engine.getSeasonState();
+    const rk = st.rank;
+    this.dom.seasonModalTitle.textContent = `👑 ${st.meta.fullName}`;
+    this.dom.seasonDaysLeft.textContent = `余 ${st.daysLeft} 天`;
+    this.dom.seasonEmblem.textContent = rk.badge;
+    this.dom.seasonEmblem.style.background = rk.color || '#D97706';
+    this.dom.seasonRankLabel.textContent = rk.fullLabel;
+    if (rk.isKing) {
+      this.dom.seasonStarsRow.textContent = `★ 王者 ${rk.kingStars} 颗星`;
+    } else {
+      const maxS = rk.maxStarsInSub || 3;
+      let s = '';
+      for (let i = 0; i < maxS; i++) s += i < rk.starsInSub ? '★ ' : '☆ ';
+      this.dom.seasonStarsRow.textContent = s.trim() + (rk.noDrop ? ' · 🛡新手不掉星' : '');
+    }
+    if (st.promo) {
+      const tName = st.promo.targetTier ? `${st.promo.targetTier.badge}${st.promo.targetTier.name}` : '高段位';
+      this.dom.seasonPromoPill.textContent = `⚔ 晋级赛(${tName})：${st.promo.wins}胜 ${st.promo.losses}负`;
+      this.dom.seasonPromoPill.classList.remove('hidden');
+    } else {
+      this.dom.seasonPromoPill.classList.add('hidden');
+    }
+    this.dom.seasonTagline.textContent = st.streak >= 2 ? `🔥 当前 ${st.streak} 连胜 · 勇者积分加成中` : st.meta.tagline;
+
+    const brPct = Math.min(100, Math.round(((st.bravery || 0) / Math.max(1, st.braveryCap || 100)) * 100));
+    this.dom.seasonBraveryLabel.textContent = `🛡 勇者积分 ${st.bravery}/${st.braveryCap}`;
+    this.dom.seasonShieldLabel.textContent = `🛡 保星卡 ×${st.shieldCards}`;
+    this.dom.seasonBraveryFill.style.width = `${brPct}%`;
+
+    this.dom.seasonStatsGrid.innerHTML = [
+      ['胜率', `${st.winRate}%`],
+      ['胜/场', `${st.wins}/${st.matches}`],
+      ['最高连胜', `${st.bestStreak}连`],
+      ['本季最高', `${st.peakRank.badge}${st.peakRank.tierName.slice(0, 2)}`],
+    ]
+      .map(([k, v]) => `<div class="season-stat-cell"><strong>${v}</strong><span>${k}</span></div>`)
+      .join('');
+
+    this.dom.seasonDailyCoinsLabel.textContent = `今日排位币 ${st.dailyCoinsEarned}/${st.dailyCoinsCap}♪`;
+    this.dom.seasonMilestonesGrid.innerHTML = '';
+    (st.milestones || []).forEach((m) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'season-ms-btn' + (m.claimable ? ' claimable' : m.claimed ? ' claimed' : '');
+      btn.innerHTML = `<span class="ms-ico">${m.badge}</span><strong>${m.tierName}</strong><span>${m.claimed ? '✓已领' : m.claimable ? '点领!' : `+${m.coins}♪`}</span>`;
+      btn.addEventListener('click', () => {
+        this.engine.claimSeasonMilestone(m.id);
+        this.renderSeasonModal();
+      });
+      this.dom.seasonMilestonesGrid.appendChild(btn);
+    });
+
+    const ps = st.pendingSettlement;
+    this.dom.seasonSettlementBanner.classList.toggle('hidden', !ps);
+    if (ps) {
+      this.dom.seasonSettlementText.textContent = `🏆 上季【${ps.prevSeasonName}】最高 ${ps.peakRank.badge}${ps.peakRank.fullLabel}（胜率 ${ps.winRate}%），新季软继承 ${ps.inheritedRank.badge}${ps.inheritedRank.shortLabel}，可领 +${ps.rewardCoins}♪！`;
+    }
+
+    const hist = st.history || [];
+    this.dom.seasonHistoryBox.classList.toggle('hidden', hist.length === 0);
+    if (hist.length > 0) {
+      this.dom.seasonHistoryBox.innerHTML =
+        '<strong>📜 历届荣誉</strong><br>' +
+        hist
+          .slice(-3)
+          .reverse()
+          .map((h) => `${h.seasonName}：${h.peakRank.badge} ${h.peakRank.shortLabel}（胜率 ${h.winRate}%）`)
+          .join('<br>');
+    }
+    this.dom.btnStartSeasonMatch.textContent = st.promo ? '⚔ 开始晋级赛匹配' : '⚔ 开始 1v1 排位匹配';
+  }
+
+  /** ⚔ 赛季排位单局结算弹窗 */
+  openSeasonResultModal(payload) {
+    if (!payload) return;
+    this.hideAllModals();
+    const rk = payload.nextRank || this.engine.getSeasonState().rank;
+    const rv = payload.rival || { name: '琴师对手', badge: '', rankLabel: '' };
+    this.dom.seasonResultTitle.textContent =
+      payload.promoEvent === 'succeeded'
+        ? `🎉 晋级成功 · ${rk.tierName}！`
+        : payload.won
+          ? '⚔ 排位大捷！'
+          : '💔 排位惜败';
+    this.dom.seasonResultSub.textContent = payload.won
+      ? `抢先 ${payload.leadSec || 0} 秒击败 ${rv.badge}${rv.name}（${rv.rankLabel}）`
+      : payload.cause === 'rival_win'
+        ? `对手 ${rv.badge}${rv.name} 率先破阵`
+        : payload.cause === 'timeout'
+          ? '排位倒计时结束'
+          : '红心耗尽，本局失利';
+    this.dom.seasonResultBadge.textContent = rk.badge;
+    this.dom.seasonResultRank.textContent = rk.fullLabel;
+
+    let delta = '段位持平';
+    if (payload.promoEvent === 'succeeded') delta = `👑 晋级成功！+${payload.starDelta}★`;
+    else if (payload.promoEvent === 'entered') delta = '⚔ 触发 3 局 2 胜跨大段晋级赛！';
+    else if (payload.promoEvent === 'win') delta = `⚔ 晋级赛 ${payload.promoAfter?.wins || 1}胜 ${payload.promoAfter?.losses || 0}负`;
+    else if (payload.promoEvent === 'protected') delta = '🛡 晋级赛受保护！不计负场';
+    else if (payload.promoEvent === 'failed') delta = '晋级赛暂告失利，再赢 1 局重返';
+    else if (payload.promoEvent === 'loss') delta = `晋级赛 ${payload.promoAfter?.wins || 0}胜 ${payload.promoAfter?.losses || 1}负`;
+    else if (payload.starDelta > 0) delta = payload.braveryBonusStar ? `🔥 赛季星 +${payload.starDelta}★（勇者加星）` : `★ 赛季星 +${payload.starDelta}★`;
+    else if (payload.braveryShieldUsed) delta = '🛡 勇者积分保星成功！不掉星';
+    else if (payload.shieldCardUsed) delta = '🛡 赛季保星卡生效！不掉星';
+    else if (payload.noDropProtected) delta = '🛡 初弦/轻音新手段位保护！不掉星';
+    else if (payload.starDelta < 0) delta = `赛季星 ${payload.starDelta}★`;
+    this.dom.seasonResultDelta.textContent = delta;
+
+    const metaParts = [];
+    if ((payload.braveryDelta || 0) > 0) metaParts.push(`🛡 勇者 +${payload.braveryDelta} (${payload.braveryAfter}/${payload.braveryCap})`);
+    if ((payload.coinsEarned || 0) > 0) metaParts.push(`♪ +${payload.coinsEarned}`);
+    metaParts.push(`${payload.moves || 0}步 · ${payload.elapsedSec || 0}s`);
+    this.dom.seasonResultMeta.textContent = metaParts.join(' · ');
+
+    this.dom.seasonResultModal.classList.remove('hidden');
     this.syncPauseState();
   }
 
@@ -2842,6 +3034,28 @@ class MobileApp {
     this.dom.btnHomeAlbum.addEventListener('click', () => this.openMusicModal('songs'));
     this.dom.btnHomeGoals.addEventListener('click', () => this.openStatsModal('quests'));
     this.dom.btnHomeLevels.addEventListener('click', () => this.openLevelsModal());
+    this.dom.btnStartSeasonMatch.addEventListener('click', () => {
+      this.audio.ensureContext();
+      this.hideAllModals();
+      this.enterGameView();
+      this.engine.startSeasonMatch();
+    });
+    this.dom.btnAckSeasonSettlement.addEventListener('click', () => {
+      this.engine.acknowledgeSeasonSettlement();
+      this.renderSeasonModal();
+      this.renderHomeScreen(this.engine.getHudSnapshot());
+    });
+    this.dom.btnSeasonNextMatch.addEventListener('click', () => {
+      this.audio.ensureContext();
+      this.hideAllModals();
+      this.enterGameView();
+      this.engine.startSeasonMatch();
+    });
+    this.dom.btnSeasonBackHub.addEventListener('click', () => {
+      this.hideAllModals();
+      this.showHomeScreen();
+      this.openSeasonModal();
+    });
     this.dom.btnBackHome.addEventListener('click', () => {
       this.engine.abandonCurrentLevel('return_home');
       this.showHomeScreen();
@@ -2873,6 +3087,10 @@ class MobileApp {
       if (targetMode === 'tower') {
         const hasActive = Boolean(this.engine.getTowerState().activeRun);
         this.engine.startTowerRun({ resume: hasActive });
+        return;
+      }
+      if (targetMode === 'season') {
+        this.openSeasonModal();
         return;
       }
       const resumeIdx = targetMode === 'daily' || targetMode === 'weekly' || targetMode === 'rush' || targetMode === 'zen' ? 0 : this.engine.getSavedLevelIdx(targetMode);

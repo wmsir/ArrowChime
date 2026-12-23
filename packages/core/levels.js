@@ -24,6 +24,9 @@ import {
 import { SONGS } from './melodies.js';
 import { computeEchoParMoves, verifyPuzzle } from './solver.js';
 import { buildTowerFloorSpec } from './tower.js';
+import { buildSeasonMatchSpec, getSeasonKey } from './season.js';
+
+export { getSeasonKey };
 
 export const CAMPAIGN_LEVEL_COUNT = 1000;
 
@@ -104,6 +107,13 @@ export const MODE_INFO = {
     title: '禅韵解压',
     subtitle: '不扣红心、不计步数，随柔和环境乐音一盘接一盘静心拨弦解压！',
     objective: 'clear_all',
+  },
+  season: {
+    id: 'season',
+    banner: '清音赛季排位',
+    title: '赛季排位',
+    subtitle: '1v1 同段位限时竞速破阵，胜者加星晋级，冲击清音王者！',
+    objective: 'free_blue',
   },
 };
 
@@ -804,6 +814,15 @@ export function buildLevel(mode, levelIndexOrSpec) {
     const wk = isObj && typeof levelIndexOrSpec.weekKey === 'string' && levelIndexOrSpec.weekKey ? levelIndexOrSpec.weekKey : getWeekKey();
     const fl = isObj ? levelIndexOrSpec.floor : Math.max(1, (Number(levelIndexOrSpec) || 0) + (Number(levelIndexOrSpec) === 0 ? 1 : 0));
     spec = buildTowerFloorSpec(wk, fl, formatDifficultyTier);
+  } else if (mode === 'season') {
+    const isObj = levelIndexOrSpec && typeof levelIndexOrSpec === 'object';
+    const sk =
+      isObj && typeof levelIndexOrSpec.seasonKey === 'string' && levelIndexOrSpec.seasonKey
+        ? levelIndexOrSpec.seasonKey
+        : getSeasonKey();
+    const tierIdx = isObj ? Math.max(0, Number(levelIndexOrSpec.tierIdx) || 0) : 0;
+    const matchIdx = isObj ? Math.max(0, Number(levelIndexOrSpec.matchIdx) || 0) : Math.max(0, Number(levelIndexOrSpec) || 0);
+    spec = buildSeasonMatchSpec(sk, tierIdx, matchIdx, formatDifficultyTier);
   } else if (mode === 'daily') {
     const today =
       typeof levelIndexOrSpec === 'string' && levelIndexOrSpec
@@ -1034,6 +1053,8 @@ export function prewarmLevel(mode, levelIndexOrSpec) {
       buildLevel(mode, Math.max(0, levelIndexOrSpec | 0));
     } else if (mode === 'tower' && levelIndexOrSpec && typeof levelIndexOrSpec === 'object') {
       buildLevel('tower', levelIndexOrSpec);
+    } else if (mode === 'season' && levelIndexOrSpec && typeof levelIndexOrSpec === 'object') {
+      buildLevel('season', levelIndexOrSpec);
     }
   } catch {}
 }
