@@ -13,13 +13,17 @@ import {
   ArrowChimeEngine,
   COIN_REVIVE_COST,
   DAILY_CHECKIN_REWARDS,
+  EMERGENCY_SHIELD_COIN_COST,
   HINT_PACK_COST,
   JOURNEY_UNLOCKS,
+  LUCKY_TICKET_BUFFS,
   RELAY_MOVES_PER_TURN,
   REVERSE_PACK_COST,
   THEME_MILESTONE_LEVELS,
   THEME_ORDER,
   THEME_UNLOCK_COSTS,
+  TICKET_COIN_REFILL_COST,
+  TICKET_REFILL_LADDER,
   TOWER_REROLL_COST,
   UNDO_PACK_COST,
 } from '../core/engine.js';
@@ -276,6 +280,7 @@ class MobileApp {
         onRelayEvent: (payload) => this.openRelayModal(payload),
         onTowerBlessingChoice: (payload) => this.openTowerBlessingModal(payload),
         onSeasonMatchEnd: (payload) => this.openSeasonResultModal(payload),
+        onNeedTicketRefill: (payload) => this.openTicketRefillModal(payload),
         onVictory: (data) => this.openVictoryModal(data),
         onGameOver: (data) => this.openGameOverModal(data),
       },
@@ -616,6 +621,9 @@ class MobileApp {
       seasonStatsGrid: $('seasonStatsGrid'),
       seasonDailyCoinsLabel: $('seasonDailyCoinsLabel'),
       seasonMilestonesGrid: $('seasonMilestonesGrid'),
+      seasonTicketRow: $('seasonTicketRow'),
+      seasonTicketStatus: $('seasonTicketStatus'),
+      btnOpenTicketRefill: $('btnOpenTicketRefill'),
       seasonHistoryBox: $('seasonHistoryBox'),
       btnStartSeasonMatch: $('btnStartSeasonMatch'),
 
@@ -626,8 +634,19 @@ class MobileApp {
       seasonResultRank: $('seasonResultRank'),
       seasonResultDelta: $('seasonResultDelta'),
       seasonResultMeta: $('seasonResultMeta'),
+      btnSeasonDoubleReward: $('btnSeasonDoubleReward'),
+      btnSeasonEmergencyShield: $('btnSeasonEmergencyShield'),
       btnSeasonNextMatch: $('btnSeasonNextMatch'),
       btnSeasonBackHub: $('btnSeasonBackHub'),
+
+      ticketRefillModal: $('ticketRefillModal'),
+      ticketRefillBanner: $('ticketRefillBanner'),
+      ticketLadderTitle: $('ticketLadderTitle'),
+      ticketLadderHint: $('ticketLadderHint'),
+      ticketLadderSteps: $('ticketLadderSteps'),
+      ticketBuffPool: $('ticketBuffPool'),
+      btnTicketRefillPrimary: $('btnTicketRefillPrimary'),
+      btnTicketRefillGoPlay: $('btnTicketRefillGoPlay'),
 
       settingsModal: $('settingsModal'),
       themeGrid: $('themeGrid'),
@@ -948,6 +967,7 @@ class MobileApp {
       this.dom.towerBlessingModal,
       this.dom.seasonModal,
       this.dom.seasonResultModal,
+      this.dom.ticketRefillModal,
       this.dom.levelsModal,
       this.dom.helpModal,
       this.dom.musicModal,
@@ -1227,8 +1247,9 @@ class MobileApp {
     this._scheduleAnimTimer(() => {
       el.classList.remove('breaking');
       const hasTowerShield = this.engine.mode === 'tower' && Boolean(this.engine.state?.towerShieldReady);
+      const hasTicketShield = Boolean(this.engine.state?.ticketShieldReady);
       const hasAssistShield = (this.engine.state?.failAssistShieldLeft || 0) > 0;
-      if (!hasTowerShield && !hasAssistShield) {
+      if (!hasTowerShield && !hasTicketShield && !hasAssistShield) {
         el.classList.add('hidden');
       }
     }, 450);
@@ -1347,10 +1368,13 @@ class MobileApp {
     this.dom.hearts.forEach((el, idx) => el.classList.toggle('lost', idx >= snap.lives));
     if (!this.dom.hudShieldBadge.classList.contains('breaking')) {
       const hasTowerShield = snap.mode === 'tower' && Boolean(snap.towerShieldReady);
-      const hasAssistShield = !hasTowerShield && (snap.failAssistShieldLeft || 0) > 0;
-      this.dom.hudShieldBadge.classList.toggle('hidden', !hasTowerShield && !hasAssistShield);
+      const hasTicketShield = !hasTowerShield && Boolean(snap.ticketShieldReady);
+      const hasAssistShield = !hasTowerShield && !hasTicketShield && (snap.failAssistShieldLeft || 0) > 0;
+      this.dom.hudShieldBadge.classList.toggle('hidden', !hasTowerShield && !hasTicketShield && !hasAssistShield);
       if (hasAssistShield) {
         this.dom.hudShieldBadge.title = '连败护航护盾：本局首次误触免扣心';
+      } else if (hasTicketShield) {
+        this.dom.hudShieldBadge.title = '护心圣盾锦囊就绪：本局首次误触免扣心';
       } else if (hasTowerShield) {
         this.dom.hudShieldBadge.title = '清音护盾已就绪，可抵挡 1 次失误';
       }
@@ -1694,13 +1718,80 @@ class MobileApp {
           .map((h) => `${h.seasonName}：${h.peakRank.badge} ${h.peakRank.shortLabel}（胜率 ${h.winRate}%）`)
           .join('<br>');
     }
-    this.dom.btnStartSeasonMatch.textContent = st.promo ? '⚔ 开始晋级赛匹配' : '⚔ 开始 1v1 排位匹配';
+    const tk = this.engine.getDailyTicketsState();
+    const buffStr = tk.pendingBuff ? ` · 已装 ${tk.pendingBuff.icon}${tk.pendingBuff.name}` : ' · 2连胜返机会';
+    this.dom.seasonTicketStatus.textContent = `🎫 今日机会 ${tk.remaining}/${tk.freeBase}${buffStr}`;
+    this.dom.btnStartSeasonMatch.textContent =
+      tk.remaining > 0
+        ? st.promo
+          ? `⚔ 晋级赛匹配 (余${tk.remaining}次)`
+          : `⚔ 开始 1v1 排位 (余${tk.remaining}次)`
+        : hasWebRewardedAd()
+          ? '📺 看视频 +2 次机会 & 抽增益'
+          : '🎁 补给 +2 次机会 & 抽增益';
+  }
+
+  /** 🎁 幸运加场补给站弹窗 */
+  openTicketRefillModal(payload = {}) {
+    this._ticketRefillMode = payload.mode || 'season';
+    this._lastTicketRefill = null;
+    this.hideAllModals();
+    this.renderTicketRefillModal();
+    this.dom.ticketRefillModal.classList.remove('hidden');
+    this.syncPauseState();
+  }
+
+  renderTicketRefillModal() {
+    const tk = this.engine.getDailyTicketsState();
+    const last = this._lastTicketRefill;
+    const hasAd = hasWebRewardedAd();
+    this.dom.ticketRefillBanner.classList.toggle('is-hit', Boolean(last && last.buff));
+    if (last && last.buff) {
+      const ladderStr =
+        last.ladderBonuses && last.ladderBonuses.length > 0
+          ? `<br><strong>🎯 阶梯加赠：${last.ladderBonuses.map((x) => x.label).join(' + ')}</strong>`
+          : '';
+      this.dom.ticketRefillBanner.innerHTML = `<strong>${last.buff.icon} 抽中【${last.buff.name}】！+${last.ticketsAdded} 次机会</strong><br>${last.buff.desc}${ladderStr}`;
+    } else {
+      this.dom.ticketRefillBanner.innerHTML = `<strong>${tk.remaining > 0 ? `🎫 当前剩余 ${tk.remaining} 次竞技机会` : '🎫 今日 5 次免费竞技机会已用完'}</strong><br>每次补给立得 +2 次机会 + 100% 抽 1 项强力奇遇锦囊（排位 2 连胜起自动返机会）`;
+    }
+
+    this.dom.ticketLadderTitle.textContent = `🎯 今日补给阶梯（已补 ${tk.adRefillsUsed}/${tk.adRefillsMax} 次）`;
+    const nextStep = TICKET_REFILL_LADDER.find((s) => tk.adRefillsUsed < s.at);
+    this.dom.ticketLadderHint.textContent = nextStep ? `再补 ${nextStep.at - tk.adRefillsUsed} 次送 ${nextStep.label}` : '今日阶梯大奖已全领 ✓';
+    this.dom.ticketLadderSteps.innerHTML = TICKET_REFILL_LADDER.map((st) => {
+      const done = tk.adRefillsUsed >= st.at;
+      return `<div class="ticket-ladder-chip ${done ? 'done' : ''}">${done ? `✓ 第${st.at}次：${st.label}` : `第${st.at}次送：${st.label}`}</div>`;
+    }).join('');
+
+    this.dom.ticketBuffPool.innerHTML = LUCKY_TICKET_BUFFS.map((b) => {
+      const hit = last && last.buff && last.buff.id === b.id;
+      return `<div class="ticket-buff-row ${hit ? 'is-hit' : ''}"><strong>${b.icon} ${b.name}</strong><span>${b.shortDesc}</span></div>`;
+    }).join('');
+
+    const canRefill = tk.adRefillsLeft > 0;
+    this.dom.btnTicketRefillPrimary.disabled = !canRefill;
+    this.dom.btnTicketRefillPrimary.textContent = !canRefill
+      ? '今日补给已满 · 明日免费领 5 次'
+      : hasAd
+        ? '📺 看视频 +2 次机会 & 抽奇遇锦囊'
+        : `♪ ${TICKET_COIN_REFILL_COST} 音符币补 +2 次 & 抽奇遇锦囊`;
+    this.dom.btnTicketRefillGoPlay.classList.toggle('hidden', !(last && tk.remaining > 0));
   }
 
   /** ⚔ 赛季排位单局结算弹窗 */
   openSeasonResultModal(payload) {
     if (!payload) return;
+    this._lastSeasonResultPayload = payload;
     this.hideAllModals();
+    this._renderSeasonResultModal();
+    this.dom.seasonResultModal.classList.remove('hidden');
+    this.syncPauseState();
+  }
+
+  _renderSeasonResultModal() {
+    const payload = this._lastSeasonResultPayload;
+    if (!payload) return;
     const rk = payload.nextRank || this.engine.getSeasonState().rank;
     const rv = payload.rival || { name: '琴师对手', badge: '', rankLabel: '' };
     this.dom.seasonResultTitle.textContent =
@@ -1736,11 +1827,23 @@ class MobileApp {
     const metaParts = [];
     if ((payload.braveryDelta || 0) > 0) metaParts.push(`🛡 勇者 +${payload.braveryDelta} (${payload.braveryAfter}/${payload.braveryCap})`);
     if ((payload.coinsEarned || 0) > 0) metaParts.push(`♪ +${payload.coinsEarned}`);
+    if (payload.streakTicketRefunded) metaParts.push('🔥 连胜返 +1 机会');
     metaParts.push(`${payload.moves || 0}步 · ${payload.elapsedSec || 0}s`);
     this.dom.seasonResultMeta.textContent = metaParts.join(' · ');
 
-    this.dom.seasonResultModal.classList.remove('hidden');
-    this.syncPauseState();
+    const hasAd = hasWebRewardedAd();
+    const showDouble = Boolean(payload.won && payload.canDoubleReward && !payload._doubleClaimed && hasAd);
+    const showShield = Boolean(!payload.won && payload.canEmergencyShield && !payload._shieldRedeemed);
+    this.dom.btnSeasonDoubleReward.classList.toggle('hidden', !showDouble);
+    this.dom.btnSeasonEmergencyShield.classList.toggle('hidden', !showShield);
+    if (showShield) {
+      this.dom.btnSeasonEmergencyShield.textContent = hasAd
+        ? `📺 看视频紧急保星（挽回掉星 · 余${payload.emergencyShieldsLeft || 1}次）`
+        : `🛡 ${EMERGENCY_SHIELD_COIN_COST}♪ 紧急保星（挽回掉星 · 余${payload.emergencyShieldsLeft || 1}次）`;
+    }
+    const tk = this.engine.getDailyTicketsState();
+    this.dom.btnSeasonNextMatch.textContent =
+      tk.remaining > 0 ? `⚔ 再来一局排位（余 ${tk.remaining} 次）` : '🎁 补给 +2 次机会 & 抽增益';
   }
 
   _renderTowerChoiceCards(choices) {
@@ -2273,11 +2376,12 @@ class MobileApp {
     this.dom.btnClaimCheckin.textContent = canCheckin ? '立即签到' : '今日已签 ✓';
     this.dom.btnClaimCheckin.disabled = !canCheckin;
     this.dom.checkinSub.textContent = `当前连签 ${streak} 天 · 音符币余额 ${snap.coins}🎵`;
+    const cnDays = ['第一天', '第二天', '第三天', '第四天', '第五天', '第六天', '第七天'];
     this.dom.checkinDays.innerHTML = DAILY_CHECKIN_REWARDS.map((rew, idx) => {
       const dayNum = idx + 1;
       const done = dayNum <= streak && !(canCheckin && streak === 7);
       const isNext = canCheckin && dayNum === (streak % 7) + 1;
-      return `<div class="checkin-day ${done ? 'done' : isNext ? 'today' : ''}">D${dayNum}<br>+${rew}</div>`;
+      return `<div class="checkin-day ${done ? 'done' : isNext ? 'today' : ''}">${cnDays[idx] || `第${dayNum}天`}<br>+${rew}</div>`;
     }).join('');
 
     const dq = this.engine.getDailyQuestStatuses();
@@ -3035,10 +3139,93 @@ class MobileApp {
     this.dom.btnHomeGoals.addEventListener('click', () => this.openStatsModal('quests'));
     this.dom.btnHomeLevels.addEventListener('click', () => this.openLevelsModal());
     this.dom.btnStartSeasonMatch.addEventListener('click', () => {
+      const tk = this.engine.getDailyTicketsState();
+      if (tk.remaining <= 0) {
+        this.openTicketRefillModal({ mode: 'season' });
+        return;
+      }
       this.audio.ensureContext();
       this.hideAllModals();
       this.enterGameView();
       this.engine.startSeasonMatch();
+    });
+    this.dom.btnOpenTicketRefill.addEventListener('click', () => {
+      this.openTicketRefillModal({ mode: 'season' });
+    });
+    this.dom.btnTicketRefillPrimary.addEventListener('click', () => {
+      const bridge = getExternalAdBridge();
+      if (bridge && hasWebRewardedAd()) {
+        Promise.resolve(bridge.showRewardedVideo('refill_tickets')).then((r) => {
+          if (r && r.rewarded) {
+            const res = this.engine.grantTicketRefill({ source: r.source || 'ad' });
+            if (res.ok) this._lastTicketRefill = res;
+            this.renderTicketRefillModal();
+          } else {
+            this.showToast('完整观看视频后即可获赠 +2 次机会与奇遇锦囊');
+          }
+        });
+      } else {
+        const res = this.engine.grantTicketRefill({ source: 'coins' });
+        if (res.ok) this._lastTicketRefill = res;
+        this.renderTicketRefillModal();
+      }
+    });
+    this.dom.btnTicketRefillGoPlay.addEventListener('click', () => {
+      const target = this._ticketRefillMode || 'season';
+      this.audio.ensureContext();
+      this.hideAllModals();
+      this.enterGameView();
+      if (target === 'tower') this.engine.startTowerRun({ resume: false });
+      else if (target === 'rush') this.engine.startLevel('rush', 0);
+      else this.engine.startSeasonMatch();
+    });
+    this.dom.btnSeasonDoubleReward.addEventListener('click', () => {
+      const payload = this._lastSeasonResultPayload;
+      const bridge = getExternalAdBridge();
+      if (!payload || !bridge || !hasWebRewardedAd()) return;
+      Promise.resolve(bridge.showRewardedVideo('season_double_reward')).then((r) => {
+        if (r && r.rewarded) {
+          const res = this.engine.claimDoubleSeasonReward({ source: r.source || 'ad' });
+          if (res.ok) {
+            payload._doubleClaimed = true;
+            payload.canDoubleReward = false;
+            payload.coinsEarned = (payload.coinsEarned || 0) + res.extraCoins;
+            payload.braveryDelta = (payload.braveryDelta || 0) + res.extraBravery;
+            payload.braveryAfter = res.braveryAfter;
+            payload.braveryCap = res.braveryCap;
+            payload.nextRank = res.nextRank;
+            if (res.bonusStarTriggered) {
+              payload.starDelta = (payload.starDelta || 0) + 1;
+              payload.braveryBonusStar = true;
+            }
+            this._renderSeasonResultModal();
+          }
+        }
+      });
+    });
+    this.dom.btnSeasonEmergencyShield.addEventListener('click', () => {
+      const payload = this._lastSeasonResultPayload;
+      if (!payload) return;
+      const apply = (source) => {
+        const res = this.engine.redeemSeasonEmergencyShield({ source });
+        if (res.ok) {
+          payload._shieldRedeemed = true;
+          payload.canEmergencyShield = false;
+          payload.nextRank = res.nextRank;
+          payload.starDelta = 0;
+          payload.shieldCardUsed = true;
+          payload.promoEvent = res.restoredPromo ? 'protected' : '';
+          this._renderSeasonResultModal();
+        }
+      };
+      const bridge = getExternalAdBridge();
+      if (bridge && hasWebRewardedAd()) {
+        Promise.resolve(bridge.showRewardedVideo('season_emergency_shield')).then((r) => {
+          if (r && r.rewarded) apply(r.source || 'ad');
+        });
+      } else {
+        apply('coins');
+      }
     });
     this.dom.btnAckSeasonSettlement.addEventListener('click', () => {
       this.engine.acknowledgeSeasonSettlement();
@@ -3046,6 +3233,11 @@ class MobileApp {
       this.renderHomeScreen(this.engine.getHudSnapshot());
     });
     this.dom.btnSeasonNextMatch.addEventListener('click', () => {
+      const tk = this.engine.getDailyTicketsState();
+      if (tk.remaining <= 0) {
+        this.openTicketRefillModal({ mode: 'season' });
+        return;
+      }
       this.audio.ensureContext();
       this.hideAllModals();
       this.enterGameView();

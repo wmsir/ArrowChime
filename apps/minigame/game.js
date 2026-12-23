@@ -408,6 +408,9 @@ export class ArrowChimeMiniGame {
           this._dirty = true;
           this._uploadCloudScoreIfAuthorized(null, payload);
         },
+        onNeedTicketRefill: (payload) => {
+          this._openTicketRefillModal(payload);
+        },
         onVictory: (data) => {
           this.social.stopRecording();
           this._victoryDoubleClaimed = false;
@@ -807,7 +810,14 @@ export class ArrowChimeMiniGame {
     this._shieldBreakAnim = null;
     this.engine.setPaused(false);
     const ok = this.engine.startLevel(mode, idxOrSpec, options);
-    if (!ok) return false;
+    if (!ok) {
+      if (this.modal && this.modal.type === 'ticket_refill') {
+        this.screen = 'home';
+        this.engine.setPaused(true);
+        this._dirty = true;
+      }
+      return false;
+    }
     const snap = this.engine.getHudSnapshot();
     this.hud = snap;
     if (Boolean(snap.showL1HealthNotice) !== this._l1NoticeReserved) {
@@ -919,7 +929,14 @@ export class ArrowChimeMiniGame {
     this.engine.setPaused(false);
     const towerSt = this.engine.getTowerState();
     const ok = this.engine.startTowerRun({ resume: Boolean(towerSt.activeRun) });
-    if (!ok) return false;
+    if (!ok) {
+      if (this.modal && this.modal.type === 'ticket_refill') {
+        this.screen = 'home';
+        this.engine.setPaused(true);
+        this._dirty = true;
+      }
+      return false;
+    }
     this.hud = this.engine.getHudSnapshot();
     this.engine.renderer.render(this.engine.state, 0.016, Date.now() / 1000);
     this._dirty = true;
@@ -1003,6 +1020,111 @@ export class ArrowChimeMiniGame {
       mode: 'season',
       seasonLabel: `${st.meta.code} · ${rk.badge}${rk.shortLabel}`,
       isHelpRequest: false,
+    });
+  }
+
+  _openTicketRefillModal(payload = {}) {
+    this.engine.setPaused(true);
+    this.modal = {
+      type: 'ticket_refill',
+      data: {
+        mode: payload.mode || 'season',
+        lastRefill: null,
+      },
+    };
+    this._dirty = true;
+  }
+
+  _onRefillTicketsByAd() {
+    if (!this.adManager.hasRewardedAd()) {
+      this._onRefillTicketsByCoins();
+      return;
+    }
+    this.adManager.showRewardedVideo('refill_tickets').then((r) => {
+      if (r.rewarded) {
+        const res = this.engine.grantTicketRefill({ source: r.source });
+        if (res && res.ok && this.modal && this.modal.type === 'ticket_refill') {
+          this.modal.data.lastRefill = res;
+        }
+        this.hud = this.engine.getHudSnapshot();
+      } else if (r.error === 'fallback_limit') {
+        this._showToast('广告加载受限，可用 20♪ 音符币直接补给', 2200);
+      } else if (r.reason !== 'busy') {
+        this._showToast('完整观看视频后即可获赠 +2 次机会与奇遇锦囊');
+      }
+      this._dirty = true;
+    });
+  }
+
+  _onRefillTicketsByCoins() {
+    const res = this.engine.grantTicketRefill({ source: 'coins' });
+    if (res && res.ok && this.modal && this.modal.type === 'ticket_refill') {
+      this.modal.data.lastRefill = res;
+    }
+    this.hud = this.engine.getHudSnapshot();
+    this._dirty = true;
+  }
+
+  _continuePendingModeAfterRefill(mode = 'season') {
+    this.modal = null;
+    if (mode === 'tower') return this._enterTowerMode();
+    if (mode === 'rush') return this._enterPlayMode('rush', 0);
+    return this._startSeasonMatch();
+  }
+
+  _onSeasonEmergencyShield(resultData) {
+    const applyShield = (source) => {
+      const res = this.engine.redeemSeasonEmergencyShield({ source });
+      if (res && res.ok) {
+        resultData._shieldRedeemed = true;
+        resultData.canEmergencyShield = false;
+        resultData.nextRank = res.nextRank;
+        resultData.starDelta = 0;
+        resultData.shieldCardUsed = true;
+        resultData.promoEvent = res.restoredPromo ? 'protected' : '';
+        this.hud = this.engine.getHudSnapshot();
+        this._uploadCloudScoreIfAuthorized();
+      }
+      this._dirty = true;
+    };
+    if (this.adManager.hasRewardedAd()) {
+      this.adManager.showRewardedVideo('season_emergency_shield').then((r) => {
+        if (r.rewarded) applyShield(r.source);
+        else if (r.error === 'fallback_limit') applyShield('coins');
+        else if (r.reason !== 'busy') this._showToast('完整观看视频即可挽回本局赛季星');
+        this._dirty = true;
+      });
+    } else {
+      applyShield('coins');
+    }
+  }
+
+  _onSeasonDoubleReward(resultData) {
+    if (!this.adManager.hasRewardedAd()) return;
+    this.adManager.showRewardedVideo('season_double_reward').then((r) => {
+      if (r.rewarded) {
+        const res = this.engine.claimDoubleSeasonReward({ source: r.source });
+        if (res && res.ok) {
+          resultData._doubleClaimed = true;
+          resultData.canDoubleReward = false;
+          resultData.coinsEarned = (resultData.coinsEarned || 0) + res.extraCoins;
+          resultData.braveryDelta = (resultData.braveryDelta || 0) + res.extraBravery;
+          resultData.braveryAfter = res.braveryAfter;
+          resultData.braveryCap = res.braveryCap;
+          resultData.nextRank = res.nextRank;
+          if (res.bonusStarTriggered) {
+            resultData.starDelta = (resultData.starDelta || 0) + 1;
+            resultData.braveryBonusStar = true;
+          } else if (res.enteredPromo) {
+            resultData.promoEvent = 'entered';
+          }
+          this.hud = this.engine.getHudSnapshot();
+          this._uploadCloudScoreIfAuthorized();
+        }
+      } else if (r.reason !== 'busy') {
+        this._showToast('完整观看视频即可双倍领取勇者积分与音符币');
+      }
+      this._dirty = true;
     });
   }
 

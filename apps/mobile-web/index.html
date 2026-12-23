@@ -787,6 +787,10 @@
         <small id="seasonDailyCoinsLabel">今日排位币 0/80♪</small>
       </div>
       <div class="season-milestones-grid" id="seasonMilestonesGrid"></div>
+      <div class="season-ticket-row" id="seasonTicketRow">
+        <span id="seasonTicketStatus">🎫 今日机会 5/5 · 2连胜返机会</span>
+        <button class="season-refill-chip" id="btnOpenTicketRefill" type="button">+ 补给抽增益</button>
+      </div>
       <div class="season-history-box hidden" id="seasonHistoryBox"></div>
       <div class="modal-actions">
         <button class="btn-primary season-play-btn" id="btnStartSeasonMatch" type="button">⚔ 开始 1v1 排位匹配</button>
@@ -806,9 +810,34 @@
         <div class="season-result-delta" id="seasonResultDelta">★ 赛季星 +1★</div>
         <small class="season-result-meta" id="seasonResultMeta"></small>
       </div>
+      <button class="btn-primary season-bonus-btn hidden" id="btnSeasonDoubleReward" type="button">📺 双倍勇者积分 &amp; 音符币</button>
+      <button class="btn-primary season-shield-btn hidden" id="btnSeasonEmergencyShield" type="button">🛡 紧急保星（挽回本局掉星）</button>
       <div class="modal-actions">
         <button class="btn-primary season-play-btn" id="btnSeasonNextMatch" type="button">⚔ 再来一局排位</button>
         <button class="btn-ghost" id="btnSeasonBackHub" type="button">👑 赛季大厅</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 🎁 幸运加场补给站弹窗 -->
+  <div class="modal-backdrop hidden" id="ticketRefillModal" role="dialog" aria-modal="true">
+    <div class="modal-box season-modal-box ticket-refill-box">
+      <div class="modal-head">
+        <h2 class="modal-title">🎁 幸运加场补给站</h2>
+        <button class="close-btn" data-close="ticketRefillModal" aria-label="关闭">✕</button>
+      </div>
+      <div class="ticket-refill-banner" id="ticketRefillBanner"></div>
+      <div class="ticket-ladder-box">
+        <div class="season-ms-head">
+          <span id="ticketLadderTitle">🎯 今日补给阶梯（已补 0/5 次）</span>
+          <small id="ticketLadderHint">再补 2 次送 🛡保星卡×1</small>
+        </div>
+        <div class="ticket-ladder-steps" id="ticketLadderSteps"></div>
+      </div>
+      <div class="ticket-buff-pool" id="ticketBuffPool"></div>
+      <div class="modal-actions">
+        <button class="btn-primary season-play-btn" id="btnTicketRefillPrimary" type="button">🎁 补充 +2 次机会 &amp; 抽奇遇锦囊</button>
+        <button class="btn-ghost hidden" id="btnTicketRefillGoPlay" type="button">⚔ 携增益立即开打</button>
       </div>
     </div>
   </div>

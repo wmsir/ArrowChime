@@ -2985,3 +2985,96 @@ body[data-theme="starry"] .gift-reveal-card strong { color: #fda4af; }
   color: #cbd5e1;
   text-align: left;
 }
+.season-ticket-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  margin-bottom: 10px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #e2e8f0;
+}
+.season-refill-chip {
+  border: none;
+  border-radius: 999px;
+  padding: 4px 10px;
+  background: rgba(245, 158, 11, 0.34);
+  color: #fef08a;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.season-bonus-btn,
+.season-shield-btn {
+  width: 100%;
+  margin-bottom: 10px;
+  background: linear-gradient(135deg, #f59e0b, #ea580c) !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(254, 240, 138, 0.72) !important;
+}
+.ticket-refill-banner {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  font-size: 12px;
+  line-height: 1.5;
+  color: #f8fafc;
+  margin-bottom: 10px;
+  text-align: center;
+}
+.ticket-refill-banner.is-hit {
+  background: rgba(16, 185, 129, 0.24);
+  border-color: #34d399;
+}
+.ticket-ladder-box {
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  margin-bottom: 10px;
+}
+.ticket-ladder-steps {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+.ticket-ladder-chip {
+  padding: 5px 6px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+  color: #cbd5e1;
+}
+.ticket-ladder-chip.done {
+  background: rgba(16, 185, 129, 0.26);
+  color: #6ee7b7;
+}
+.ticket-buff-pool {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 12px;
+}
+.ticket-buff-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.06);
+  font-size: 11.5px;
+}
+.ticket-buff-row.is-hit {
+  background: rgba(245, 158, 11, 0.3);
+  border: 1px solid #fde047;
+}
+.ticket-buff-row strong { color: #ffffff; }
+.ticket-buff-row span { color: #cbd5e1; font-size: 11px; }

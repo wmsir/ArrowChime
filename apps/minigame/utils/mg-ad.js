@@ -240,7 +240,7 @@ export class MiniGameAdManager {
 
   maybeShowInterstitial(mode, totalLevelsCleared = 0) {
     if (!this.interstitialAd || !this.isEnabled()) return false;
-    if (mode === 'rush' || mode === 'concert' || mode === 'tower') return false;
+    if (mode === 'rush' || mode === 'concert' || mode === 'tower' || mode === 'season') return false;
     if ((totalLevelsCleared || 0) < (this.config.interstitialMinClearedLevels ?? 10)) return false;
 
     this._clearsSinceInterstitial++;

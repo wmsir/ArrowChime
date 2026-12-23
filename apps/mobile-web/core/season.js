@@ -9,7 +9,7 @@
  *  - 独立赛季确定性种子 `V1:season:${seasonKey}:T${tierIdx}:M${matchIdx}`，绝不触碰主线 1-1000 关指纹
  */
 
-import { GENERATOR_VERSION, hashString } from './generator.js';
+import { createRng, GENERATOR_VERSION, hashString } from './generator.js';
 import { SHAPES } from './shapes.js';
 
 const GLOBAL_TZ_OFFSET_MS = 8 * 3600000;
@@ -17,6 +17,96 @@ const GLOBAL_TZ_OFFSET_MS = 8 * 3600000;
 export const MAX_DAILY_SEASON_COINS = 80;
 export const SEASON_PROMO_WINS_NEEDED = 2;
 export const SEASON_PROMO_LOSSES_MAX = 2;
+
+/** 🎫 每日竞技挑战机会（赛季排位 / 限时冲刺 / 试炼塔新开局共享）与激励补给参数 */
+export const DAILY_FREE_TICKETS = 5;
+export const TICKET_REFILL_GRANT = 2;
+export const MAX_DAILY_TICKET_AD_REFILLS = 5;
+export const MAX_DAILY_STREAK_TICKET_REFUNDS = 3;
+export const MAX_DAILY_EMERGENCY_SHIELDS = 2;
+export const TICKET_COIN_REFILL_COST = 20;
+export const EMERGENCY_SHIELD_COIN_COST = 35;
+
+/** 🎲 每次看激励视频/兑换补充机会时 100% 附赠的 5 种奇遇锦囊（极大提升趣味与复看转化） */
+export const LUCKY_TICKET_BUFFS = [
+  {
+    id: 'bravery_burst',
+    icon: '🔥',
+    name: '勇者暴击锦囊',
+    tag: '上分加速',
+    color: '#EA580C',
+    weight: 26,
+    desc: '下局排位获胜额外 +50 勇者积分，快速触发保星或额外+1★',
+    shortDesc: '下局胜 +50 勇者积分',
+  },
+  {
+    id: 'guardian_shield',
+    icon: '🛡',
+    name: '护心圣盾锦囊',
+    tag: '稳健护航',
+    color: '#059669',
+    weight: 24,
+    desc: '下局竞技自带 1 层圣盾，首次误触自动抵挡免扣红心',
+    shortDesc: '下局首错免扣红心',
+  },
+  {
+    id: 'chrono_sand',
+    icon: '⏳',
+    name: '凝时沙漏锦囊',
+    tag: '竞速先机',
+    color: '#0284C7',
+    weight: 20,
+    desc: '下局排位倒计时 +12 秒且对手延缓 4 秒（冲刺开局 +12 秒）',
+    shortDesc: '下局 +12秒 · 对手+4秒',
+  },
+  {
+    id: 'double_bounty',
+    icon: '🎵',
+    name: '赏金翻倍锦囊',
+    tag: '丰厚音币',
+    color: '#CA8A04',
+    weight: 15,
+    desc: '下局排位获胜音符币 ×2，并额外获赠 +15♪ 赏金',
+    shortDesc: '下局胜音币×2 +15♪',
+  },
+  {
+    id: 'lucky_jackpot',
+    icon: '🌟',
+    name: '欧皇大满贯',
+    tag: '15%稀有',
+    color: '#DB2777',
+    weight: 15,
+    isJackpot: true,
+    desc: '触发稀有幸运暴击：额外再送 +1 机会（共+3次）+ 永久保星卡×1！',
+    shortDesc: '共+3次机会 + 保星卡×1',
+  },
+];
+
+export const VALID_TICKET_BUFF_IDS = new Set(LUCKY_TICKET_BUFFS.map((b) => b.id));
+
+/** 🎯 今日补给阶梯回馈（累计看补给广告达 2 次 / 4 次自动叠加丰厚保星卡大奖，提升人均复看） */
+export const TICKET_REFILL_LADDER = [
+  { at: 2, shieldCards: 1, coins: 0, label: '🛡 保星卡×1' },
+  { at: 4, shieldCards: 1, coins: 50, label: '🛡 保星卡+50♪' },
+];
+
+export function getTicketBuffById(id) {
+  return LUCKY_TICKET_BUFFS.find((b) => b.id === id) || null;
+}
+
+/** 确定性加权抽取 1 项奇遇锦囊（避免连续两次抽到相同锦囊） */
+export function drawLuckyTicketBuff(seedInput, excludeId = '') {
+  const pool = LUCKY_TICKET_BUFFS.filter((b) => b.id !== excludeId);
+  const list = pool.length > 0 ? pool : LUCKY_TICKET_BUFFS;
+  const totalWeight = list.reduce((acc, b) => acc + (b.weight || 10), 0);
+  const rng = createRng(hashString(String(seedInput || 'ticket_buff')));
+  let roll = rng() * totalWeight;
+  for (const item of list) {
+    roll -= item.weight || 10;
+    if (roll <= 0) return item;
+  }
+  return list[list.length - 1];
+}
 
 /** 12 季轮转国风赛季主题名 */
 export const SEASON_THEMES = [

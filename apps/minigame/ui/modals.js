@@ -33,7 +33,7 @@ import {
 import { SONG_UNLOCK_RULES, SONGS, TIMBRE_CATALOG } from '../core/melodies.js';
 import { SHAPES } from '../core/shapes.js';
 import { SAFE_CHALLENGE_TAGS, SAFE_GIFT_MESSAGES } from '../core/share-codec.js';
-import { SEASON_TIERS } from '../core/season.js';
+import { LUCKY_TICKET_BUFFS, SEASON_TIERS, TICKET_COIN_REFILL_COST, TICKET_REFILL_LADDER } from '../core/season.js';
 import { TOWER_REROLL_COST } from '../core/tower.js';
 import { drawJourneyPathCanvas, getUtc8CountdownText } from './home.js';
 
@@ -120,9 +120,10 @@ export function renderModalOverlay(app, ctx, W, H, snap, theme) {
   const maxAvailH = H - Math.max(32, app.safeTop + app.safeBottom + 20);
   let desiredH = 360;
   if (['rank', 'album', 'stats', 'levels'].includes(type)) desiredH = 492;
-  else if (type === 'season') desiredH = 486;
-  else if (type === 'season_result') desiredH = 412;
+  else if (type === 'season') desiredH = 492;
+  else if (type === 'season_result') desiredH = 460;
   else if (type === 'season_settlement') desiredH = 390;
+  else if (type === 'ticket_refill') desiredH = 472;
   else if (type === 'tower_boon') desiredH = 468;
   else if (type === 'settings') desiredH = 492;
   else if (type === 'victory') {
@@ -155,9 +156,9 @@ export function renderModalOverlay(app, ctx, W, H, snap, theme) {
     return;
   }
 
-  if (type === 'season' || type === 'season_settlement') {
+  if (type === 'season' || type === 'season_settlement' || type === 'ticket_refill') {
     const sBg = ctx.createLinearGradient(mx, my, mx, my + mh);
-    sBg.addColorStop(0, '#3B111C');
+    sBg.addColorStop(0, type === 'ticket_refill' ? '#2E1042' : '#3B111C');
     sBg.addColorStop(0.55, '#1E1636');
     sBg.addColorStop(1, '#111827');
     ctx.fillStyle = sBg;
@@ -168,6 +169,8 @@ export function renderModalOverlay(app, ctx, W, H, snap, theme) {
     ctx.stroke();
     if (type === 'season_settlement') {
       renderSeasonSettlementModal(app, ctx, W, mx, my, mw, mh, snap);
+    } else if (type === 'ticket_refill') {
+      renderTicketRefillModal(app, ctx, W, mx, my, mw, mh, snap);
     } else {
       renderSeasonHubModal(app, ctx, W, mx, my, mw, mh, snap);
     }
@@ -1058,8 +1061,9 @@ function renderStatsModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
     }
 
     const dw = (mw - 48 - 6 * 4) / 7;
-    const dotY = ckY + 28;
-    const dotH = Math.max(20, ckH - 32);
+    const dotY = ckY + 27;
+    const dotH = Math.max(24, ckH - 30);
+    const cnDays = ['第一天', '第二天', '第三天', '第四天', '第五天', '第六天', '第七天'];
     DAILY_CHECKIN_REWARDS.forEach((rew, idx) => {
       const dx = mx + 24 + idx * (dw + 4);
       const dayNum = idx + 1;
@@ -1072,9 +1076,12 @@ function renderStatsModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
       ctx.lineWidth = 1;
       ctx.stroke();
       ctx.fillStyle = done ? pal.okFg : isNext ? pal.warnFg : pal.muted;
-      ctx.font = 'bold 9px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(`D${dayNum}+${rew}`, dx + dw * 0.5, dotY + dotH * 0.5);
+      ctx.textBaseline = 'middle';
+      ctx.font = 'bold 8px sans-serif';
+      ctx.fillText(fitCanvasText(ctx, cnDays[idx] || `第${dayNum}天`, dw - 2), dx + dw * 0.5, dotY + dotH * 0.34);
+      ctx.font = 'bold 8px sans-serif';
+      ctx.fillText(`+${rew}`, dx + dw * 0.5, dotY + dotH * 0.72);
     });
   } else if (app._statsTab === 'calendar') {
     // Tab 2：月度手账 7 列印章日历 + 月度里程碑 + 昨日补签
@@ -3080,7 +3087,7 @@ function renderSeasonHubModal(app, ctx, W, mx, my, mw, mh, snap) {
     });
 
     // 4. 5 档赛季里程碑奖励（点击直接领取音符币 + 保星卡）
-    const msY = statY + statH + 10;
+    const msY = statY + statH + 8;
     ctx.textAlign = 'left';
     ctx.fillStyle = '#FDE047';
     ctx.font = 'bold 11px sans-serif';
@@ -3090,8 +3097,8 @@ function renderSeasonHubModal(app, ctx, W, mx, my, mw, mh, snap) {
       msY + 8
     );
 
-    const msRowY = msY + 20;
-    const msH = compact ? 52 : 58;
+    const msRowY = msY + 18;
+    const msH = compact ? 48 : 52;
     const msList = st.milestones || [];
     const msGap = 5;
     const msW = (mw - 32 - msGap * Math.max(0, msList.length - 1)) / Math.max(1, msList.length);
@@ -3110,25 +3117,52 @@ function renderSeasonHubModal(app, ctx, W, mx, my, mw, mh, snap) {
 
       ctx.textAlign = 'center';
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = '14px sans-serif';
-      ctx.fillText(cleanCanvasText(m.badge), rx + msW * 0.5, msRowY + 14);
+      ctx.font = '13px sans-serif';
+      ctx.fillText(cleanCanvasText(m.badge), rx + msW * 0.5, msRowY + 13);
       ctx.fillStyle = m.claimable ? '#FEF08A' : m.claimed ? '#6EE7B7' : '#CBD5E1';
       ctx.font = 'bold 9px sans-serif';
-      ctx.fillText(m.tierName, rx + msW * 0.5, msRowY + 31);
+      ctx.fillText(m.tierName, rx + msW * 0.5, msRowY + 28);
       ctx.fillStyle = m.claimable ? '#FFFFFF' : '#94A3B8';
       ctx.font = '9px sans-serif';
-      ctx.fillText(m.claimed ? '✓已领' : m.claimable ? '点领!' : `+${m.coins}♪`, rx + msW * 0.5, msRowY + msH - 10);
+      ctx.fillText(m.claimed ? '✓已领' : m.claimable ? '点领!' : `+${m.coins}♪`, rx + msW * 0.5, msRowY + msH - 9);
       app._addBtn(rx, msRowY, msW, msH, () => app._onClaimSeasonMilestone(m.id));
     });
+
+    // 5. 今日竞技机会 & 已装备幸运锦囊状态条（可一键打开补给站）
+    const tk = snap.tickets || app.engine.getDailyTicketsState();
+    const tkY = Math.min(msRowY + msH + 6, my + mh - 78);
+    ctx.fillStyle = tk.remaining > 0 ? 'rgba(255,255,255,0.09)' : 'rgba(239, 68, 68, 0.24)';
+    rrect(ctx, mx + 16, tkY, mw - 32, 24, 10);
+    ctx.fill();
+    ctx.textAlign = 'left';
+    ctx.fillStyle = tk.remaining > 0 ? '#E2E8F0' : '#FCA5A5';
+    ctx.font = 'bold 10px sans-serif';
+    const buffStr = tk.pendingBuff ? ` · 已装${tk.pendingBuff.icon}${tk.pendingBuff.name.slice(0, 4)}` : ' · 2连胜返机会';
+    ctx.fillText(
+      fitCanvasText(ctx, `🎫 今日机会 ${tk.remaining}/${tk.freeBase}${buffStr}`, mw - 118),
+      mx + 24,
+      tkY + 12
+    );
+    const refBtnW = 74;
+    const refBtnX = mx + mw - 16 - refBtnW - 4;
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.34)';
+    rrect(ctx, refBtnX, tkY + 3, refBtnW, 18, 9);
+    ctx.fill();
+    ctx.fillStyle = '#FEF08A';
+    ctx.font = 'bold 9px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('+ 补给抽增益', refBtnX + refBtnW * 0.5, tkY + 12);
+    app._addBtn(refBtnX - 2, tkY, refBtnW + 4, 24, () => app._openTicketRefillModal({ mode: 'season' }));
   }
 
-  // 底部按钮栏：主按钮「⚔ 开始 1v1 排位匹配」+ 「🏆 赛季榜」
-  const btnY = my + mh - 48;
-  const rankBtnW = 92;
+  // 底部按钮栏：主按钮「⚔ 开始 1v1 排位匹配（余 X 次）」或「🎁 补给领 +2 次」+ 「🏆 赛季榜」
+  const tkFoot = snap.tickets || app.engine.getDailyTicketsState();
+  const btnY = my + mh - 46;
+  const rankBtnW = 88;
   const playBtnW = mw - 32 - rankBtnW - 8;
   const playGrad = ctx.createLinearGradient(mx + 16, btnY, mx + 16 + playBtnW, btnY);
-  playGrad.addColorStop(0, '#F59E0B');
-  playGrad.addColorStop(1, '#DC2626');
+  playGrad.addColorStop(0, tkFoot.remaining > 0 ? '#F59E0B' : '#EC4899');
+  playGrad.addColorStop(1, tkFoot.remaining > 0 ? '#DC2626' : '#9333EA');
   ctx.fillStyle = playGrad;
   rrect(ctx, mx + 16, btnY, playBtnW, 36, 12);
   ctx.fill();
@@ -3136,10 +3170,21 @@ function renderSeasonHubModal(app, ctx, W, mx, my, mw, mh, snap) {
   ctx.lineWidth = 1.2;
   ctx.stroke();
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = 'bold 13px sans-serif';
+  ctx.font = 'bold 12px sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText(st.promo ? '⚔ 开始晋级赛匹配' : '⚔ 开始 1v1 排位匹配', mx + 16 + playBtnW * 0.5, btnY + 18);
-  app._addBtn(mx + 16, btnY, playBtnW, 36, () => app._startSeasonMatch());
+  const mainBtnLabel =
+    tkFoot.remaining > 0
+      ? st.promo
+        ? `⚔ 晋级赛匹配 (余${tkFoot.remaining}次)`
+        : `⚔ 开始 1v1 排位 (余${tkFoot.remaining}次)`
+      : app.adManager.hasRewardedAd()
+        ? '📺 看视频 +2 次 & 抽增益'
+        : '🎁 补给 +2 次 & 抽增益';
+  ctx.fillText(fitCanvasText(ctx, mainBtnLabel, playBtnW - 12), mx + 16 + playBtnW * 0.5, btnY + 18);
+  app._addBtn(mx + 16, btnY, playBtnW, 36, () => {
+    if (tkFoot.remaining > 0) app._startSeasonMatch();
+    else app._openTicketRefillModal({ mode: 'season' });
+  });
 
   const rbX = mx + 16 + playBtnW + 8;
   ctx.fillStyle = 'rgba(255,255,255,0.14)';
@@ -3272,27 +3317,71 @@ function renderSeasonResultModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
   ctx.font = 'bold 11px sans-serif';
   ctx.fillText(fitCanvasText(ctx, deltaTxt, mw - 72), W * 0.5, cardY + 89);
 
-  // 勇者积分 + 音符币 + 步数用时行
+  // 勇者积分 + 音符币 + 连胜返令行
   const infoParts = [];
   if ((d.braveryDelta || 0) > 0) infoParts.push(`🛡 勇者 +${d.braveryDelta} (${d.braveryAfter}/${d.braveryCap})`);
   if ((d.coinsEarned || 0) > 0) infoParts.push(`♪ +${d.coinsEarned}`);
-  infoParts.push(`${d.moves || 0}步 · ${d.elapsedSec || 0}s`);
-  ctx.fillStyle = pal.subText;
-  ctx.font = '11px sans-serif';
-  ctx.fillText(fitCanvasText(ctx, infoParts.join(' · '), mw - 52), W * 0.5, cardY + cardH - 18);
+  if (d.streakTicketRefunded) infoParts.push('🔥连胜返+1机会');
+  else infoParts.push(`${d.moves || 0}步 · ${d.elapsedSec || 0}s`);
+  ctx.fillStyle = d.streakTicketRefunded ? pal.okFg : pal.subText;
+  ctx.font = 'bold 10px sans-serif';
+  ctx.fillText(fitCanvasText(ctx, infoParts.join(' · '), mw - 48), W * 0.5, cardY + cardH - 16);
 
-  // 主操作按钮：⚔ 再来一局排位
-  const btn1Y = cardY + cardH + 14;
+  // 高情绪变现动作槽：胜局「📺 双倍勇者+音符币」 / 败局掉星「📺 紧急保星」
+  let curBtnY = cardY + cardH + 10;
+  const hasAd = app.adManager.hasRewardedAd();
+  const showDoubleSeason = Boolean(won && d.canDoubleReward && !d._doubleClaimed && hasAd);
+  const showEmergencyShield = Boolean(!won && d.canEmergencyShield && !d._shieldRedeemed);
+
+  if (showDoubleSeason) {
+    const dg = ctx.createLinearGradient(mx + 20, curBtnY, mx + mw - 20, curBtnY);
+    dg.addColorStop(0, '#F59E0B');
+    dg.addColorStop(1, '#EA580C');
+    ctx.fillStyle = dg;
+    rrect(ctx, mx + 20, curBtnY, mw - 40, 38, 12);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.fillText('📺 看视频双倍勇者积分 & 音符币（满槽+1★）', W * 0.5, curBtnY + 19);
+    app._addBtn(mx + 20, curBtnY, mw - 40, 38, () => app._onSeasonDoubleReward(d));
+    curBtnY += 46;
+  } else if (showEmergencyShield) {
+    const eg = ctx.createLinearGradient(mx + 20, curBtnY, mx + mw - 20, curBtnY);
+    eg.addColorStop(0, '#D97706');
+    eg.addColorStop(1, '#DC2626');
+    ctx.fillStyle = eg;
+    rrect(ctx, mx + 20, curBtnY, mw - 40, 38, 12);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 12px sans-serif';
+    const eLbl = hasAd
+      ? `📺 看视频紧急保星（挽回掉星 · 余${d.emergencyShieldsLeft || 1}次）`
+      : `🛡 ${d.emergencyShieldCoinCost || 35}♪ 紧急保星（挽回掉星 · 余${d.emergencyShieldsLeft || 1}次）`;
+    ctx.fillText(fitCanvasText(ctx, eLbl, mw - 52), W * 0.5, curBtnY + 19);
+    app._addBtn(mx + 20, curBtnY, mw - 40, 38, () => app._onSeasonEmergencyShield(d));
+    curBtnY += 46;
+  }
+
+  // 主操作按钮：⚔ 再来一局排位（自动感知剩余机会）
+  const tkRes = snap.tickets || app.engine.getDailyTicketsState();
+  const btn1Y = curBtnY;
   ctx.fillStyle = pal.primaryBg;
-  rrect(ctx, mx + 20, btn1Y, mw - 40, 42, 13);
+  rrect(ctx, mx + 20, btn1Y, mw - 40, 40, 13);
   ctx.fill();
   ctx.fillStyle = pal.primaryFg;
-  ctx.font = 'bold 14px sans-serif';
-  ctx.fillText('⚔ 再来一局排位', W * 0.5, btn1Y + 21);
-  app._addBtn(mx + 20, btn1Y, mw - 40, 42, () => app._startSeasonMatch());
+  ctx.font = 'bold 13px sans-serif';
+  ctx.fillText(
+    tkRes.remaining > 0 ? `⚔ 再来一局排位（余 ${tkRes.remaining} 次）` : '🎁 补给 +2 次机会 & 抽增益',
+    W * 0.5,
+    btn1Y + 20
+  );
+  app._addBtn(mx + 20, btn1Y, mw - 40, 40, () => {
+    if (tkRes.remaining > 0) app._startSeasonMatch();
+    else app._openTicketRefillModal({ mode: 'season' });
+  });
 
   // 底部双次按钮：👑 赛季大厅 | 🎨 晒段位战报
-  const btn2Y = Math.min(btn1Y + 52, my + mh - 46);
+  const btn2Y = Math.min(btn1Y + 48, my + mh - 44);
   const half = (mw - 48) * 0.5;
   ctx.fillStyle = pal.surfaceAlt;
   rrect(ctx, mx + 20, btn2Y, half, 34, 11);
@@ -3372,4 +3461,227 @@ function renderSeasonSettlementModal(app, ctx, W, mx, my, mw, mh, snap) {
   ctx.font = 'bold 14px sans-serif';
   ctx.fillText('🎁 领取奖励并开启新赛季', W * 0.5, btnY + 20);
   app._addBtn(mx + 20, btnY, mw - 40, 40, () => app._onAckSeasonSettlement());
+}
+
+/** 15. 🎁 幸运加场补给站弹窗（看视频 +2 次竞技机会 + 100% 抽奇遇锦囊 + 每日补给阶梯保星卡） */
+function renderTicketRefillModal(app, ctx, W, mx, my, mw, mh, snap) {
+  const { rrect, fitCanvasText, cleanCanvasText } = app.gfx;
+  const d = app.modal.data || {};
+  const tk = snap.tickets || app.engine.getDailyTicketsState();
+  const hasAd = app.adManager.hasRewardedAd();
+  const lastRefill = d.lastRefill || null;
+  const targetMode = d.mode || 'season';
+  const compact = mh < 440;
+
+  // 顶栏
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#FEF08A';
+  ctx.font = 'bold 15px sans-serif';
+  ctx.fillText('🎁 幸运加场补给站', mx + 16, my + 24);
+
+  const closeX = mx + mw - 40;
+  ctx.fillStyle = 'rgba(255,255,255,0.14)';
+  rrect(ctx, closeX, my + 12, 26, 24, 10);
+  ctx.fill();
+  ctx.fillStyle = '#E2E8F0';
+  ctx.font = 'bold 12px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('✕', closeX + 13, my + 24);
+  app._addBtn(closeX, my + 12, 26, 24, () => app._closeModal());
+
+  // 1. 当前机会与揭晓卡
+  const bannerY = my + 46;
+  const bannerH = lastRefill ? 74 : 58;
+  ctx.fillStyle = lastRefill ? 'rgba(16, 185, 129, 0.24)' : 'rgba(255, 255, 255, 0.08)';
+  rrect(ctx, mx + 16, bannerY, mw - 32, bannerH, 14);
+  ctx.fill();
+  ctx.strokeStyle = lastRefill ? '#34D399' : 'rgba(251, 191, 36, 0.45)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  if (lastRefill && lastRefill.buff) {
+    const bf = lastRefill.buff;
+    ctx.fillStyle = '#FEF08A';
+    ctx.font = 'bold 14px sans-serif';
+    ctx.fillText(
+      fitCanvasText(ctx, `${bf.icon} 抽中【${bf.name}】！+${lastRefill.ticketsAdded} 次机会`, mw - 48),
+      W * 0.5,
+      bannerY + 22
+    );
+    ctx.fillStyle = '#D1FAE5';
+    ctx.font = '11px sans-serif';
+    ctx.fillText(fitCanvasText(ctx, bf.desc || bf.shortDesc, mw - 48), W * 0.5, bannerY + 46);
+    if (lastRefill.ladderBonuses && lastRefill.ladderBonuses.length > 0) {
+      ctx.fillStyle = '#FDE047';
+      ctx.font = 'bold 10px sans-serif';
+      ctx.fillText(
+        `🎯 阶梯加赠：${lastRefill.ladderBonuses.map((x) => x.label).join(' + ')}`,
+        W * 0.5,
+        bannerY + 63
+      );
+    }
+  } else {
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 13px sans-serif';
+    ctx.fillText(
+      tk.remaining > 0
+        ? `🎫 当前剩余 ${tk.remaining} 次竞技机会（可提前囤锦囊）`
+        : '🎫 今日 5 次免费竞技机会已用完',
+      W * 0.5,
+      bannerY + 20
+    );
+    ctx.fillStyle = '#CBD5E1';
+    ctx.font = '11px sans-serif';
+    ctx.fillText('每次补给获 +2 次机会 + 100% 抽 1 项强力奇遇锦囊！', W * 0.5, bannerY + 42);
+  }
+
+  // 2. 今日补给阶梯进度条（累计 2 次送保星卡，4 次送保星卡 + 50♪）
+  const ladY = bannerY + bannerH + 10;
+  const ladH = 54;
+  ctx.fillStyle = 'rgba(255,255,255,0.07)';
+  rrect(ctx, mx + 16, ladY, mw - 32, ladH, 12);
+  ctx.fill();
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#FDE047';
+  ctx.font = 'bold 11px sans-serif';
+  ctx.fillText(`🎯 今日补给阶梯（已补 ${tk.adRefillsUsed}/${tk.adRefillsMax} 次）`, mx + 26, ladY + 15);
+  const nextStep = TICKET_REFILL_LADDER.find((s) => tk.adRefillsUsed < s.at);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#6EE7B7';
+  ctx.font = '10px sans-serif';
+  ctx.fillText(
+    nextStep ? `再补${nextStep.at - tk.adRefillsUsed}次送${nextStep.label}` : '今日阶梯大奖已全领 ✓',
+    mx + mw - 26,
+    ladY + 15
+  );
+
+  // 阶梯节点胶囊
+  const stepGap = 8;
+  const stepW = (mw - 52 - stepGap) * 0.5;
+  TICKET_REFILL_LADDER.forEach((st, idx) => {
+    const sx = mx + 26 + idx * (stepW + stepGap);
+    const done = tk.adRefillsUsed >= st.at;
+    ctx.fillStyle = done ? 'rgba(16, 185, 129, 0.28)' : 'rgba(255,255,255,0.08)';
+    rrect(ctx, sx, ladY + 27, stepW, 20, 8);
+    ctx.fill();
+    ctx.fillStyle = done ? '#6EE7B7' : '#CBD5E1';
+    ctx.font = 'bold 10px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(done ? `✓ 第${st.at}次：${st.label}` : `第${st.at}次送：${st.label}`, sx + stepW * 0.5, ladY + 37);
+  });
+
+  // 3. 5 种奇遇锦囊奖池展示（高期待感盲盒卡片）
+  const poolY = ladY + ladH + 10;
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#E2E8F0';
+  ctx.font = 'bold 11px sans-serif';
+  ctx.fillText('🎲 补给必得 1 项奇遇锦囊（下局竞技自动生效）', mx + 16, poolY + 8);
+
+  const rowStart = poolY + 20;
+  const rowH = compact ? 24 : 26;
+  const rowGap = 4;
+  LUCKY_TICKET_BUFFS.forEach((b, idx) => {
+    const ry = rowStart + idx * (rowH + rowGap);
+    const isHit = lastRefill && lastRefill.buff && lastRefill.buff.id === b.id;
+    ctx.fillStyle = isHit ? 'rgba(245, 158, 11, 0.3)' : 'rgba(255,255,255,0.06)';
+    rrect(ctx, mx + 16, ry, mw - 32, rowH, 8);
+    ctx.fill();
+    if (isHit) {
+      ctx.strokeStyle = '#FDE047';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
+    ctx.textAlign = 'left';
+    ctx.fillStyle = b.isJackpot ? '#F472B6' : '#FFFFFF';
+    ctx.font = 'bold 10px sans-serif';
+    ctx.fillText(`${cleanCanvasText(b.icon)} ${b.name}`, mx + 24, ry + rowH * 0.5);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = isHit ? '#FEF08A' : '#94A3B8';
+    ctx.font = '10px sans-serif';
+    ctx.fillText(fitCanvasText(ctx, b.shortDesc, mw - 146), mx + mw - 24, ry + rowH * 0.5);
+  });
+
+  // 4. 底部操作按钮
+  const btnY = my + mh - 48;
+  const canRefill = tk.adRefillsLeft > 0;
+  if (lastRefill && tk.remaining > 0) {
+    const half = (mw - 40) * 0.5;
+    const goGrad = ctx.createLinearGradient(mx + 16, btnY, mx + 16 + half, btnY);
+    goGrad.addColorStop(0, '#10B981');
+    goGrad.addColorStop(1, '#059669');
+    ctx.fillStyle = goGrad;
+    rrect(ctx, mx + 16, btnY, half, 36, 12);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('⚔ 携增益立即开打', mx + 16 + half * 0.5, btnY + 18);
+    app._addBtn(mx + 16, btnY, half, 36, () => app._continuePendingModeAfterRefill(targetMode));
+
+    ctx.fillStyle = canRefill ? '#F59E0B' : 'rgba(255,255,255,0.14)';
+    rrect(ctx, mx + 24 + half, btnY, half, 36, 12);
+    ctx.fill();
+    ctx.fillStyle = canRefill ? '#1E1038' : '#94A3B8';
+    ctx.fillText(
+      canRefill ? (hasAd ? '📺 再补 +2 次' : `♪ ${TICKET_COIN_REFILL_COST}币再补`) : '今日已补满',
+      mx + 24 + half * 1.5,
+      btnY + 18
+    );
+    if (canRefill) {
+      app._addBtn(mx + 24 + half, btnY, half, 36, () =>
+        hasAd ? app._onRefillTicketsByAd() : app._onRefillTicketsByCoins()
+      );
+    }
+  } else if (canRefill) {
+    if (hasAd) {
+      const coinW = 86;
+      const adW = mw - 32 - coinW - 8;
+      const ag = ctx.createLinearGradient(mx + 16, btnY, mx + 16 + adW, btnY);
+      ag.addColorStop(0, '#F59E0B');
+      ag.addColorStop(1, '#DC2626');
+      ctx.fillStyle = ag;
+      rrect(ctx, mx + 16, btnY, adW, 36, 12);
+      ctx.fill();
+      ctx.strokeStyle = '#FEF08A';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = 'bold 12px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('📺 看视频 +2 次 & 抽锦囊', mx + 16 + adW * 0.5, btnY + 18);
+      app._addBtn(mx + 16, btnY, adW, 36, () => app._onRefillTicketsByAd());
+
+      const cx2 = mx + 16 + adW + 8;
+      ctx.fillStyle = 'rgba(255,255,255,0.14)';
+      rrect(ctx, cx2, btnY, coinW, 36, 12);
+      ctx.fill();
+      ctx.fillStyle = '#FEF08A';
+      ctx.font = 'bold 11px sans-serif';
+      ctx.fillText(`♪ ${TICKET_COIN_REFILL_COST}币补`, cx2 + coinW * 0.5, btnY + 18);
+      app._addBtn(cx2, btnY, coinW, 36, () => app._onRefillTicketsByCoins());
+    } else {
+      const cg = ctx.createLinearGradient(mx + 16, btnY, mx + mw - 16, btnY);
+      cg.addColorStop(0, '#F59E0B');
+      cg.addColorStop(1, '#EA580C');
+      ctx.fillStyle = cg;
+      rrect(ctx, mx + 16, btnY, mw - 32, 36, 12);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = 'bold 12px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`♪ ${TICKET_COIN_REFILL_COST}音符币补 +2 次 & 抽奇遇锦囊`, W * 0.5, btnY + 18);
+      app._addBtn(mx + 16, btnY, mw - 32, 36, () => app._onRefillTicketsByCoins());
+    }
+  } else {
+    ctx.fillStyle = 'rgba(255,255,255,0.16)';
+    rrect(ctx, mx + 16, btnY, mw - 32, 36, 12);
+    ctx.fill();
+    ctx.fillStyle = '#E2E8F0';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('今日补给已满 · 明日免费领 5 次（主线/禅韵免费畅玩）', W * 0.5, btnY + 18);
+    app._addBtn(mx + 16, btnY, mw - 32, 36, () => app._closeModal());
+  }
 }

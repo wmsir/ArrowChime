@@ -36,6 +36,9 @@ import {
   TOWER_REROLL_COST,
   SEASON_TIERS,
   SEASON_MILESTONES,
+  DAILY_FREE_TICKETS,
+  MAX_DAILY_TICKET_AD_REFILLS,
+  LUCKY_TICKET_BUFFS,
   getRankFromTotalStars,
   getSeasonKey,
   getSeasonMeta,
@@ -2848,7 +2851,7 @@ for (const [W, H, mb, sb] of [
     app26._openSeasonModal();
     drawn26.length = 0;
     app26._render();
-    assert(drawn26.some((t) => t.includes('开始 1v1 排位匹配')), 'T26f: Season Hub modal must render match button');
+    assert(drawn26.some((t) => t.includes('开始 1v1 排位') && t.includes('余5次')), 'T26f: Season Hub modal must render match button with ticket count');
     app26._openFriendRank('season');
     drawn26.length = 0;
     app26._render();
@@ -2857,6 +2860,129 @@ for (const [W, H, mb, sb] of [
     globalThis.requestAnimationFrame = prevRaf26;
   }
   console.log('[T26] Season Ranked Mode (7 tiers, BO3 promo, bravery shield/bonus, Ghost 1v1, rollover & 5-tab rank) verified');
+}
+
+// [T27] 每日竞技机会 + 看广告幸运补给锦囊 + 阶梯保星卡 + 连胜返令 + 紧急保星/双倍领奖 + 中文签到（第一天~第七天）
+{
+  // [T27a] 签到文案中文化校验（零 D1~D7 英文缩写）
+  const mgModalsSrc = fs.readFileSync(path.join(root, 'apps/minigame/ui/modals.js'), 'utf8');
+  const webMainSrc27 = fs.readFileSync(path.join(root, 'apps/mobile-web/src/main.js'), 'utf8');
+  assert(!mgModalsSrc.includes('`D${dayNum}') && mgModalsSrc.includes('第一天') && mgModalsSrc.includes('第七天'), 'T27a: MiniGame daily check-in must show 第一天~第七天 instead of D1~D7');
+  assert(!webMainSrc27.includes('>D${dayNum}') && webMainSrc27.includes('第一天') && webMainSrc27.includes('第七天'), 'T27a: Mobile Web daily check-in must show 第一天~第七天 instead of D1~D7');
+
+  // [T27b] 每日 5 次机会消耗、用完触发补给回调、看广告 +2 次抽锦囊 + 阶梯第2/4次自动加赠保星卡
+  {
+    let blob27 = null;
+    const refillPrompts = [];
+    const e27 = new ArrowChimeEngine({
+      storage: { load: () => blob27, save: (d) => { blob27 = JSON.parse(JSON.stringify(d)); } },
+      ui: { onNeedTicketRefill: (p) => refillPrompts.push(p) },
+    });
+    e27.save.journey.cleared = 60;
+    assert(e27.getDailyTicketsState().remaining === DAILY_FREE_TICKETS, 'T27b: Fresh day must start with 5 free tickets');
+    for (let i = 0; i < DAILY_FREE_TICKETS; i++) {
+      assert(e27.startLevel('rush', 0, { skipAbandon: true }) === true, `T27b: Rush #${i + 1} must succeed`);
+    }
+    assert(e27.getDailyTicketsState().remaining === 0, 'T27b: 5 rush runs must deplete tickets to 0');
+    assert(e27.startSeasonMatch({ skipAbandon: true }) === false && refillPrompts.length === 1, 'T27b: Starting ranked at 0 tickets must block & invoke onNeedTicketRefill');
+
+    // 连续补给 5 次：验证 +2/+3 次、奇遇锦囊、第 2 次和第 4 次阶梯大奖及第 6 次触发每日上限
+    const coinsBeforeLad = e27.save.coins;
+    const r1 = e27.grantTicketRefill({ source: 'ad', seed: 'seed_a' });
+    assert(r1.ok && r1.ticketsAdded >= 2 && LUCKY_TICKET_BUFFS.some((b) => b.id === r1.buff.id), 'T27b: Ad refill #1 must grant >=2 tickets and valid buff');
+    const r2 = e27.grantTicketRefill({ source: 'ad', seed: 'seed_b' });
+    assert(r2.ok && r2.ladderBonuses.some((x) => x.at === 2) && e27.save.season.shieldCards >= 1, 'T27b: Refill #2 must trigger ladder bonus shield card');
+    e27.grantTicketRefill({ source: 'ad', seed: 'seed_c' });
+    const r4 = e27.grantTicketRefill({ source: 'ad', seed: 'seed_d' });
+    assert(r4.ok && r4.ladderBonuses.some((x) => x.at === 4) && e27.save.coins >= coinsBeforeLad + 50, 'T27b: Refill #4 must trigger ladder +50 coins & shield card');
+    e27.grantTicketRefill({ source: 'ad', seed: 'seed_e' });
+    const r6 = e27.grantTicketRefill({ source: 'ad', seed: 'seed_f' });
+    assert(!r6.ok && r6.reason === 'daily_cap' && e27.getDailyTicketsState().adRefillsUsed === MAX_DAILY_TICKET_AD_REFILLS, 'T27b: Refill #6 must respect daily cap 5');
+
+    // [T27c] 奇遇锦囊真实生效：护心圣盾首错免扣心 + 凝时沙漏延长时间
+    e27.save.dailyTickets.pendingBuff = 'guardian_shield';
+    e27.startSeasonMatch({ skipAbandon: true });
+    assert(e27.state.ticketShieldReady === true, 'T27c: guardian_shield buff must equip on season match');
+    e27.deductHeart();
+    assert(e27.state.lives === 3 && e27.state.ticketShieldReady === false, 'T27c: guardian_shield must intercept first heart deduction');
+
+    e27.save.dailyTickets.pendingBuff = 'chrono_sand';
+    e27.startLevel('rush', 0, { skipAbandon: true });
+    assert(e27.rushTimeLeft === 72, 'T27c: chrono_sand buff must boost rush start time to 72s');
+
+    // [T27d] 连胜返还机会 + 赛后双倍勇者积分(满槽触发额外+1★) + 赛后紧急保星
+    e27.save.dailyTickets.remaining = 2;
+    e27.save.dailyTickets.streakRefundsUsed = 0;
+    e27.save.season.totalStars = 20;
+    e27.save.season.peakStars = 20;
+    e27.save.season.streak = 1;
+    e27.save.season.bravery = 110;
+    e27.save.season.shieldCards = 0;
+    e27.startSeasonMatch({ skipAbandon: true });
+    const tkAfterStart = e27.save.dailyTickets.remaining; // 1
+    e27.handleVictory('blue_freed');
+    assert(e27.save.dailyTickets.remaining === tkAfterStart + 1 && e27.save.dailyTickets.streakRefundsUsed === 1, 'T27d: 2+ win streak must refund +1 daily ticket');
+    const dbl = e27.claimDoubleSeasonReward({ source: 'ad' });
+    assert(dbl.ok && dbl.extraBravery > 0 && dbl.extraCoins > 0, 'T27d: claimDoubleSeasonReward must double bravery & coins');
+
+    // 败局掉星 + 紧急保星挽回
+    e27.save.season.totalStars = 22;
+    e27.save.season.bravery = 0;
+    e27.save.season.shieldCards = 0;
+    e27.save.dailyTickets.emergencyShieldsUsed = 0;
+    e27.startSeasonMatch({ skipAbandon: true });
+    const gFinish = e27.state.seasonMatch.ghost.finishSec + 1;
+    e27.step(gFinish, gFinish + 5);
+    assert(e27.save.season.totalStars === 21, 'T27d: Gold defeat without shield must drop 22 -> 21');
+    const em = e27.redeemSeasonEmergencyShield({ source: 'ad' });
+    assert(em.ok && e27.save.season.totalStars === 22 && e27.save.dailyTickets.emergencyShieldsUsed === 1, 'T27d: Emergency shield must restore dropped star 21 -> 22');
+    e27._clearTimers();
+  }
+
+  // [T27e] MiniGame 补给站弹窗 + 中文签到渲染冒烟
+  {
+    const drawn27 = [];
+    const makeCtx27 = () => {
+      const grad = { addColorStop() {} };
+      return {
+        save() {}, restore() {}, translate() {}, rotate() {}, scale() {}, setTransform() {},
+        beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arc() {}, arcTo() {},
+        bezierCurveTo() {}, quadraticCurveTo() {}, fill() {}, stroke() {}, clip() {}, rect() {},
+        fillRect() {}, clearRect() {}, strokeRect() {}, drawImage() {}, setLineDash() {},
+        createLinearGradient() { return grad; },
+        createRadialGradient() { return grad; },
+        measureText(t) { return { width: String(t || '').length * 8 }; },
+        fillText(t) { drawn27.push(String(t)); },
+        strokeText() {},
+      };
+    };
+    const wx27 = {
+      getWindowInfo: () => ({ windowWidth: 390, windowHeight: 844, pixelRatio: 2, safeArea: { top: 44, bottom: 810 } }),
+      getMenuButtonBoundingClientRect: () => ({ top: 48, height: 32, bottom: 80, left: 290 }),
+      createCanvas: () => ({ width: 780, height: 1688, getContext: makeCtx27, toTempFilePathSync: () => '/tmp/t.jpg' }),
+      getStorageSync: () => null,
+      setStorageSync: () => {},
+      getLaunchOptionsSync: () => ({}),
+      onShow: () => {}, onHide: () => {}, onTouchStart: () => {}, onTouchMove: () => {},
+      onTouchEnd: () => {}, onTouchCancel: () => {}, onWindowResize: () => {}, onAudioInterruptionEnd: () => {},
+      showShareMenu: () => {}, onShareAppMessage: () => {}, onShareTimeline: () => {}, vibrateShort: () => {},
+      getOpenDataContext: () => ({ canvas: { width: 600, height: 460 }, postMessage: () => {} }),
+    };
+    const prevRaf27 = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = () => 1;
+    const app27 = new ArrowChimeMiniGame(wx27);
+    app27._openStatsModal('quests');
+    drawn27.length = 0;
+    app27._render();
+    assert(drawn27.some((t) => t.includes('第一天')) && drawn27.some((t) => t.includes('第七天')) && !drawn27.some((t) => /^D[1-7]\+/.test(t)), 'T27e: MiniGame stats modal must draw 第一天~第七天');
+    app27._openTicketRefillModal({ mode: 'season' });
+    drawn27.length = 0;
+    app27._render();
+    assert(drawn27.some((t) => t.includes('幸运加场补给站')) && drawn27.some((t) => t.includes('今日补给阶梯')), 'T27e: MiniGame ticket refill modal must render lucky draw & ladder');
+    app27.stop();
+    globalThis.requestAnimationFrame = prevRaf27;
+  }
+  console.log('[T27] Daily competitive tickets, ad-refill lucky buffs, ladder rewards, emergency shield & Chinese check-in verified');
 }
 
 const sourceListingJson = JSON.parse(

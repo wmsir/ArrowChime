@@ -69,16 +69,28 @@ import {
   buildSeasonGhost,
   computeInheritedStars,
   computeSeasonSettlementCoins,
+  DAILY_FREE_TICKETS,
+  drawLuckyTicketBuff,
+  EMERGENCY_SHIELD_COIN_COST,
   evaluateSeasonGhost,
   getRankFromTotalStars,
   getSeasonDaysLeft,
   getSeasonKey,
   getSeasonMeta,
+  getTicketBuffById,
+  LUCKY_TICKET_BUFFS,
+  MAX_DAILY_EMERGENCY_SHIELDS,
   MAX_DAILY_SEASON_COINS,
+  MAX_DAILY_STREAK_TICKET_REFUNDS,
+  MAX_DAILY_TICKET_AD_REFILLS,
   SEASON_MILESTONES,
   SEASON_TIERS,
   settleSeasonMatch,
+  TICKET_COIN_REFILL_COST,
+  TICKET_REFILL_GRANT,
+  TICKET_REFILL_LADDER,
   VALID_SEASON_MILESTONE_IDS,
+  VALID_TICKET_BUFF_IDS,
 } from './season.js';
 
 export {
@@ -90,6 +102,17 @@ export {
   TOWER_MAX_REROLLS_PER_RUN,
   TOWER_REROLL_COST,
   TOWER_SHIELD_INTERVAL,
+  DAILY_FREE_TICKETS,
+  TICKET_REFILL_GRANT,
+  MAX_DAILY_TICKET_AD_REFILLS,
+  MAX_DAILY_STREAK_TICKET_REFUNDS,
+  MAX_DAILY_EMERGENCY_SHIELDS,
+  TICKET_COIN_REFILL_COST,
+  EMERGENCY_SHIELD_COIN_COST,
+  LUCKY_TICKET_BUFFS,
+  TICKET_REFILL_LADDER,
+  getTicketBuffById,
+  drawLuckyTicketBuff,
   MAX_DAILY_SEASON_COINS,
   SEASON_MILESTONES,
   SEASON_TIERS,
@@ -383,6 +406,16 @@ const DEFAULT_SAVE = {
     date: '',
     remaining: FREE_DAILY_HINTS,
   },
+  dailyTickets: {
+    date: '',
+    remaining: DAILY_FREE_TICKETS,
+    adRefillsUsed: 0,
+    streakRefundsUsed: 0,
+    emergencyShieldsUsed: 0,
+    pendingBuff: '',
+    lastBuffId: '',
+    claimedLadder: [],
+  },
   dailyReplayCoins: {
     date: '',
     earned: 0,
@@ -581,6 +614,53 @@ export function mergeSave(raw, nowTs = Date.now()) {
     }
   } else {
     savedHints = { date: today, remaining: FREE_DAILY_HINTS };
+  }
+
+  let dailyTickets;
+  const rawTk = base.dailyTickets && typeof base.dailyTickets === 'object' ? base.dailyTickets : null;
+  const cleanPendingBuff =
+    rawTk && typeof rawTk.pendingBuff === 'string' && VALID_TICKET_BUFF_IDS.has(rawTk.pendingBuff) && rawTk.pendingBuff !== 'lucky_jackpot'
+      ? rawTk.pendingBuff
+      : '';
+  const cleanLastBuff =
+    rawTk && typeof rawTk.lastBuffId === 'string' && VALID_TICKET_BUFF_IDS.has(rawTk.lastBuffId) ? rawTk.lastBuffId : '';
+  if (rawTk && typeof rawTk.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rawTk.date)) {
+    if (!rolledBack && today > rawTk.date) {
+      dailyTickets = {
+        date: today,
+        remaining: Math.max(DAILY_FREE_TICKETS, sanitizeNonNegInt(rawTk.remaining, 0, 20)),
+        adRefillsUsed: 0,
+        streakRefundsUsed: 0,
+        emergencyShieldsUsed: 0,
+        pendingBuff: cleanPendingBuff,
+        lastBuffId: cleanLastBuff,
+        claimedLadder: [],
+      };
+    } else {
+      dailyTickets = {
+        date: rawTk.date,
+        remaining: sanitizeNonNegInt(rawTk.remaining, DAILY_FREE_TICKETS, 30),
+        adRefillsUsed: sanitizeNonNegInt(rawTk.adRefillsUsed, 0, MAX_DAILY_TICKET_AD_REFILLS),
+        streakRefundsUsed: sanitizeNonNegInt(rawTk.streakRefundsUsed, 0, MAX_DAILY_STREAK_TICKET_REFUNDS),
+        emergencyShieldsUsed: sanitizeNonNegInt(rawTk.emergencyShieldsUsed, 0, MAX_DAILY_EMERGENCY_SHIELDS),
+        pendingBuff: cleanPendingBuff,
+        lastBuffId: cleanLastBuff,
+        claimedLadder: Array.isArray(rawTk.claimedLadder)
+          ? Array.from(new Set(rawTk.claimedLadder.map((n) => Number(n)).filter((n) => n === 2 || n === 4)))
+          : [],
+      };
+    }
+  } else {
+    dailyTickets = {
+      date: today,
+      remaining: DAILY_FREE_TICKETS,
+      adRefillsUsed: 0,
+      streakRefundsUsed: 0,
+      emergencyShieldsUsed: 0,
+      pendingBuff: cleanPendingBuff,
+      lastBuffId: cleanLastBuff,
+      claimedLadder: [],
+    };
   }
 
   let dailyReplayCoins;
@@ -960,6 +1040,7 @@ export function mergeSave(raw, nowTs = Date.now()) {
       lastDate: checkinLastDate,
     },
     dailyHints: savedHints,
+    dailyTickets,
     dailyReplayCoins,
     streakRepairs,
     discoveredShapes,
@@ -1921,10 +2002,313 @@ export class ArrowChimeEngine {
     return { ok: true, coins };
   }
 
+  // === 🎫 每日竞技机会（赛季排位 / 限时冲刺 / 试炼塔新轮）+ 幸运奇遇锦囊 + 阶梯回馈 + 紧急保星 ===
+  _ensureDailyTickets() {
+    const today = this._getTodayKey();
+    if (!this.save.dailyTickets || typeof this.save.dailyTickets !== 'object') {
+      this.save.dailyTickets = {
+        date: today,
+        remaining: DAILY_FREE_TICKETS,
+        adRefillsUsed: 0,
+        streakRefundsUsed: 0,
+        emergencyShieldsUsed: 0,
+        pendingBuff: '',
+        lastBuffId: '',
+        claimedLadder: [],
+      };
+    }
+    const dt = this.save.dailyTickets;
+    if (!this.isClockRolledBack() && (!dt.date || today > dt.date)) {
+      dt.date = today;
+      dt.remaining = Math.max(DAILY_FREE_TICKETS, Number(dt.remaining) || 0);
+      dt.adRefillsUsed = 0;
+      dt.streakRefundsUsed = 0;
+      dt.emergencyShieldsUsed = 0;
+      dt.claimedLadder = [];
+    }
+    if (!Array.isArray(dt.claimedLadder)) dt.claimedLadder = [];
+    return dt;
+  }
+
+  getDailyTicketsState() {
+    const dt = this._ensureDailyTickets();
+    const pendingBuff = dt.pendingBuff ? getTicketBuffById(dt.pendingBuff) : null;
+    return {
+      date: dt.date,
+      remaining: Math.max(0, Number(dt.remaining) || 0),
+      freeBase: DAILY_FREE_TICKETS,
+      adRefillsUsed: dt.adRefillsUsed || 0,
+      adRefillsMax: MAX_DAILY_TICKET_AD_REFILLS,
+      adRefillsLeft: Math.max(0, MAX_DAILY_TICKET_AD_REFILLS - (dt.adRefillsUsed || 0)),
+      streakRefundsUsed: dt.streakRefundsUsed || 0,
+      streakRefundsMax: MAX_DAILY_STREAK_TICKET_REFUNDS,
+      emergencyShieldsUsed: dt.emergencyShieldsUsed || 0,
+      emergencyShieldsMax: MAX_DAILY_EMERGENCY_SHIELDS,
+      emergencyShieldsLeft: Math.max(0, MAX_DAILY_EMERGENCY_SHIELDS - (dt.emergencyShieldsUsed || 0)),
+      pendingBuff,
+      ladder: TICKET_REFILL_LADDER.map((step) => ({
+        ...step,
+        reached: (dt.adRefillsUsed || 0) >= step.at,
+        claimed: (dt.claimedLadder || []).includes(step.at),
+      })),
+      coinRefillCost: TICKET_COIN_REFILL_COST,
+      emergencyShieldCoinCost: EMERGENCY_SHIELD_COIN_COST,
+    };
+  }
+
+  _consumeCompetitiveTicket(mode, options = {}) {
+    const dt = this._ensureDailyTickets();
+    if ((dt.remaining || 0) <= 0) {
+      const tickets = this.getDailyTicketsState();
+      if (!options.silentRefill) {
+        if (typeof this.ui.onNeedTicketRefill === 'function') {
+          this.ui.onNeedTicketRefill({ mode, tickets });
+        } else {
+          this.ui.onToast?.('🎫 今日竞技机会已用完，观看激励视频可补充 +2 次并抽幸运增益！', 2600);
+        }
+      }
+      return { ok: false, reason: 'no_tickets', mode, tickets };
+    }
+    dt.remaining = Math.max(0, dt.remaining - 1);
+    this.persistSave();
+    this.emitHud();
+    return { ok: true, remaining: dt.remaining };
+  }
+
+  _popApplicableTicketBuff(mode) {
+    const dt = this._ensureDailyTickets();
+    if (!dt.pendingBuff) return null;
+    const buff = getTicketBuffById(dt.pendingBuff);
+    if (!buff) {
+      dt.pendingBuff = '';
+      return null;
+    }
+    const modeAllowed =
+      mode === 'season'
+        ? true
+        : mode === 'rush'
+          ? buff.id === 'guardian_shield' || buff.id === 'chrono_sand'
+          : mode === 'tower'
+            ? buff.id === 'guardian_shield'
+            : false;
+    if (!modeAllowed) return null;
+    dt.pendingBuff = '';
+    this.persistSave();
+    return buff;
+  }
+
+  /** 看激励视频 / 音符币补充每日机会（+2 次 + 100% 抽奇遇锦囊 + 阶梯送保星卡） */
+  grantTicketRefill(options = {}) {
+    const source = options.source || 'ad';
+    const dt = this._ensureDailyTickets();
+    if ((dt.adRefillsUsed || 0) >= MAX_DAILY_TICKET_AD_REFILLS) {
+      this.ui.onToast?.(`🎫 今日补给已达上限（${MAX_DAILY_TICKET_AD_REFILLS}/${MAX_DAILY_TICKET_AD_REFILLS}），明日免费领 ${DAILY_FREE_TICKETS} 次！`, 2600);
+      return { ok: false, reason: 'daily_cap', tickets: this.getDailyTicketsState() };
+    }
+    if (source === 'coins') {
+      if ((this.save.coins || 0) < TICKET_COIN_REFILL_COST) {
+        this.ui.onToast?.(`♪ 音符币不足（补给需 ${TICKET_COIN_REFILL_COST}♪，当前 ${this.save.coins}♪）`, 2200);
+        return { ok: false, reason: 'insufficient_coins', cost: TICKET_COIN_REFILL_COST };
+      }
+      this.save.coins -= TICKET_COIN_REFILL_COST;
+    }
+
+    const sv = this._ensureSeasonState();
+    dt.adRefillsUsed = (dt.adRefillsUsed || 0) + 1;
+    const seedStr =
+      options.seed != null
+        ? String(options.seed)
+        : `${dt.date}:R${dt.adRefillsUsed}:M${sv.matchIndex || 0}:S${this.sessionId}`;
+    const buff = drawLuckyTicketBuff(seedStr, dt.lastBuffId || '');
+    dt.lastBuffId = buff.id;
+
+    let ticketsAdded = TICKET_REFILL_GRANT;
+    let shieldCardsAdded = 0;
+    if (buff.isJackpot) {
+      ticketsAdded += 1; // 欧皇大满贯：共 +3 次机会 + 永久保星卡×1
+      shieldCardsAdded += 1;
+    } else {
+      dt.pendingBuff = buff.id;
+    }
+    dt.remaining = Math.min(30, (dt.remaining || 0) + ticketsAdded);
+
+    const ladderBonuses = [];
+    if (!this.isClockRolledBack()) {
+      for (const step of TICKET_REFILL_LADDER) {
+        if (dt.adRefillsUsed >= step.at && !dt.claimedLadder.includes(step.at)) {
+          dt.claimedLadder.push(step.at);
+          if (step.shieldCards > 0) shieldCardsAdded += step.shieldCards;
+          if (step.coins > 0) this.save.coins += step.coins;
+          ladderBonuses.push(step);
+        }
+      }
+    }
+    if (shieldCardsAdded > 0) {
+      sv.shieldCards = Math.min(10, (sv.shieldCards || 0) + shieldCardsAdded);
+    }
+
+    if (source === 'ad') {
+      this.analytics.track('ad_reward', { scene: 'refill_tickets', buff: buff.id, ticketsAdded }, this.save);
+    } else if (source === 'fallback') {
+      this.analytics.track('ad_fallback', { scene: 'refill_tickets', buff: buff.id, ticketsAdded }, this.save);
+    } else if (source === 'coins') {
+      this.analytics.track('coin_spend', { scene: 'refill_tickets', cost: TICKET_COIN_REFILL_COST, buff: buff.id }, this.save);
+    }
+
+    this.persistSave();
+    this.emitHud();
+
+    const ladderNote = ladderBonuses.length > 0 ? ` · 阶梯加赠 ${ladderBonuses.map((x) => x.label).join('+')}` : '';
+    this.ui.onToast?.(
+      `${buff.icon} 补给成功！+${ticketsAdded}次机会 · 抽中【${buff.name}】${ladderNote}`,
+      3000
+    );
+    return {
+      ok: true,
+      source,
+      ticketsAdded,
+      remaining: dt.remaining,
+      buff,
+      shieldCardsAdded,
+      ladderBonuses,
+      tickets: this.getDailyTicketsState(),
+    };
+  }
+
+  /** 📺 排位惜败掉星瞬间 · 紧急保星（每日限 2 次，挽回刚刚掉落的 1★ 或晋级赛败场） */
+  redeemSeasonEmergencyShield(options = {}) {
+    const last = this._lastSeasonResult;
+    if (!last || !last.canEmergencyShield || last.emergencyShieldUsed) {
+      return { ok: false, reason: 'unavailable' };
+    }
+    const dt = this._ensureDailyTickets();
+    if ((dt.emergencyShieldsUsed || 0) >= MAX_DAILY_EMERGENCY_SHIELDS) {
+      this.ui.onToast?.(`🛡 今日紧急保星已用完（每日限 ${MAX_DAILY_EMERGENCY_SHIELDS} 次）`, 2200);
+      return { ok: false, reason: 'daily_cap' };
+    }
+    const source = options.source || 'ad';
+    if (source === 'coins') {
+      if ((this.save.coins || 0) < EMERGENCY_SHIELD_COIN_COST) {
+        this.ui.onToast?.(`♪ 音符币不足（紧急保星需 ${EMERGENCY_SHIELD_COIN_COST}♪）`, 2200);
+        return { ok: false, reason: 'insufficient_coins', cost: EMERGENCY_SHIELD_COIN_COST };
+      }
+      this.save.coins -= EMERGENCY_SHIELD_COIN_COST;
+    }
+
+    const sv = this._ensureSeasonState();
+    let restoredPromo = false;
+    if (last.starDelta < 0) {
+      sv.totalStars = Math.max(0, (sv.totalStars || 0) + Math.abs(last.starDelta));
+      if (sv.totalStars > (sv.peakStars || 0)) sv.peakStars = sv.totalStars;
+    } else if (last.promoEvent === 'loss' && sv.promo) {
+      sv.promo.losses = Math.max(0, (sv.promo.losses || 1) - 1);
+      restoredPromo = true;
+    } else if (last.promoEvent === 'failed' && last.prevPromoSnapshot) {
+      sv.promo = { ...last.prevPromoSnapshot };
+      restoredPromo = true;
+    }
+
+    dt.emergencyShieldsUsed = (dt.emergencyShieldsUsed || 0) + 1;
+    last.emergencyShieldUsed = true;
+    last.canEmergencyShield = false;
+
+    if (source === 'ad') {
+      this.analytics.track('ad_reward', { scene: 'season_emergency_shield' }, this.save);
+    } else if (source === 'fallback') {
+      this.analytics.track('ad_fallback', { scene: 'season_emergency_shield' }, this.save);
+    } else if (source === 'coins') {
+      this.analytics.track('coin_spend', { scene: 'season_emergency_shield', cost: EMERGENCY_SHIELD_COIN_COST }, this.save);
+    }
+    this.persistSave();
+    this.emitHud();
+
+    const nextRank = getRankFromTotalStars(sv.totalStars);
+    this.ui.onToast?.(
+      restoredPromo
+        ? `🛡 紧急保星成功！晋级赛败场已撤销（${sv.promo.wins}胜${sv.promo.losses}负）`
+        : `🛡 紧急保星成功！已挽回赛季星，当前【${nextRank.fullLabel}】`,
+      2800
+    );
+    return {
+      ok: true,
+      restoredPromo,
+      nextRank,
+      promoAfter: sv.promo ? { ...sv.promo } : null,
+      emergencyShieldsLeft: Math.max(0, MAX_DAILY_EMERGENCY_SHIELDS - dt.emergencyShieldsUsed),
+    };
+  }
+
+  /** 📺 排位大捷结算 · 双倍勇者积分与音符币（满槽惊喜当场触发额外 +1★！） */
+  claimDoubleSeasonReward(options = {}) {
+    const last = this._lastSeasonResult;
+    if (!last || !last.won || last.doubleClaimed || !last.canDoubleReward) {
+      return { ok: false, reason: 'unavailable' };
+    }
+    const source = options.source || 'ad';
+    const sv = this._ensureSeasonState();
+    const extraCoins = Math.max(0, Number(last.coinsEarned) || 0);
+    const extraBravery = Math.max(0, Number(last.braveryDelta) || 0);
+    if (extraCoins > 0) this.save.coins += extraCoins;
+    sv.bravery = (sv.bravery || 0) + extraBravery;
+
+    let bonusStarTriggered = false;
+    let enteredPromo = false;
+    const curRank = getRankFromTotalStars(sv.totalStars);
+    if (!sv.promo && sv.bravery >= curRank.braveryCap) {
+      sv.bravery -= curRank.braveryCap;
+      if (curRank.atMajorPromotionEdge) {
+        sv.promo = { targetTierIdx: curRank.tierIdx + 1, wins: 0, losses: 0 };
+        enteredPromo = true;
+      } else {
+        sv.totalStars += 1;
+        if (sv.totalStars > (sv.peakStars || 0)) sv.peakStars = sv.totalStars;
+        bonusStarTriggered = true;
+      }
+      if ((sv.peakStars || 0) >= 18) this._unlockAchievement('season_gold');
+      if ((sv.peakStars || 0) >= 100) this._unlockAchievement('season_king');
+    }
+
+    last.doubleClaimed = true;
+    last.canDoubleReward = false;
+
+    if (source === 'ad') {
+      this.analytics.track('ad_reward', { scene: 'season_double_reward', extraCoins, extraBravery, bonusStarTriggered }, this.save);
+    } else if (source === 'fallback') {
+      this.analytics.track('ad_fallback', { scene: 'season_double_reward', extraCoins, extraBravery, bonusStarTriggered }, this.save);
+    }
+    this.persistSave();
+    this.emitHud();
+
+    const nextRank = getRankFromTotalStars(sv.totalStars);
+    this.ui.onToast?.(
+      bonusStarTriggered
+        ? `🔥 双倍暴击！+${extraBravery}勇者满槽额外 +1★（${nextRank.shortLabel}）+${extraCoins}♪！`
+        : enteredPromo
+          ? `⚔ 双倍勇者满槽！直接触发晋级赛 +${extraCoins}♪！`
+          : `✨ 双倍领奖成功！再获 +${extraBravery} 勇者积分 · +${extraCoins}♪！`,
+      2800
+    );
+    return {
+      ok: true,
+      extraCoins,
+      extraBravery,
+      bonusStarTriggered,
+      enteredPromo,
+      braveryAfter: sv.bravery,
+      braveryCap: nextRank.braveryCap,
+      nextRank,
+      promoAfter: sv.promo ? { ...sv.promo } : null,
+    };
+  }
+
   startSeasonMatch(options = {}) {
     if (!options.force && !this.getUnlockState().modes.season) {
       this.ui.onToast?.(`🔒 赛季排位：主线通关第 ${JOURNEY_UNLOCKS.season} 关即可开启！`, 2200);
       return false;
+    }
+    if (!options.skipTicket) {
+      const tkRes = this._consumeCompetitiveTicket('season', options);
+      if (!tkRes.ok) return false;
     }
     const sv = this._ensureSeasonState();
     const rank = getRankFromTotalStars(sv.totalStars);
@@ -1946,11 +2330,20 @@ export class ArrowChimeEngine {
     sm.settled = true;
 
     const sv = this._ensureSeasonState();
+    const prevPromoSnapshot = sv.promo ? { ...sv.promo } : null;
     sv.inMatch = false;
     const totalArrows = Math.max(1, s.arrows.length);
     const clearedArrows = Math.max(0, totalArrows - this.getActiveArrows().length);
     const progressRatio = won ? 1 : Math.min(0.99, clearedArrows / totalArrows);
     const leadSec = won ? Math.max(0, Number((sm.ghost.finishSec - s.elapsedSec).toFixed(1))) : 0;
+
+    // 🎲 应用本局激活的奇遇锦囊（🔥 勇者暴击：胜局额外 +50 勇者积分）
+    const activeBuff = s.activeTicketBuff || null;
+    let buffBraveryBonus = 0;
+    if (won && activeBuff && activeBuff.id === 'bravery_burst') {
+      sv.bravery = (sv.bravery || 0) + 50;
+      buffBraveryBonus = 50;
+    }
 
     const { nextState, summary } = settleSeasonMatch(sv, {
       won: Boolean(won),
@@ -1963,15 +2356,58 @@ export class ArrowChimeEngine {
       progressRatio,
     });
     Object.assign(sv, nextState);
+    if (buffBraveryBonus > 0) {
+      summary.braveryDelta += buffBraveryBonus;
+    }
 
     let coinsEarned = 0;
+    let buffCoinsBonus = 0;
     if (won && !this.isClockRolledBack()) {
       const rawCoins = summary.prevRank.winCoins || 10;
       const remainCap = Math.max(0, MAX_DAILY_SEASON_COINS - (sv.dailyCoinsEarned || 0));
       coinsEarned = Math.min(rawCoins, remainCap);
       sv.dailyCoinsEarned = (sv.dailyCoinsEarned || 0) + coinsEarned;
+      if (activeBuff && activeBuff.id === 'double_bounty') {
+        buffCoinsBonus = coinsEarned + 15;
+        coinsEarned += buffCoinsBonus;
+      }
       this.save.coins += coinsEarned;
     }
+
+    // 🔥 连胜续杯：排位 2 连胜起，获胜自动返还 +1 次今日竞技机会（每日上限 3 次）
+    let streakTicketRefunded = false;
+    const dt = this._ensureDailyTickets();
+    if (
+      won &&
+      !this.isClockRolledBack() &&
+      sv.streak >= 2 &&
+      (dt.streakRefundsUsed || 0) < MAX_DAILY_STREAK_TICKET_REFUNDS
+    ) {
+      dt.remaining = Math.min(30, (dt.remaining || 0) + 1);
+      dt.streakRefundsUsed = (dt.streakRefundsUsed || 0) + 1;
+      streakTicketRefunded = true;
+    }
+
+    const canEmergencyShield =
+      !won &&
+      cause !== 'abandoned' &&
+      (summary.starDelta < 0 || summary.promoEvent === 'loss' || summary.promoEvent === 'failed') &&
+      (dt.emergencyShieldsUsed || 0) < MAX_DAILY_EMERGENCY_SHIELDS;
+    const canDoubleReward = Boolean(won && (summary.braveryDelta > 0 || coinsEarned > 0));
+
+    this._lastSeasonResult = {
+      won: Boolean(won),
+      cause,
+      starDelta: summary.starDelta,
+      promoEvent: summary.promoEvent,
+      prevPromoSnapshot,
+      braveryDelta: summary.braveryDelta,
+      coinsEarned,
+      canEmergencyShield,
+      emergencyShieldUsed: false,
+      canDoubleReward,
+      doubleClaimed: false,
+    };
 
     if (won) {
       this.save.stats.totalLevelsCleared++;
@@ -1991,11 +2427,17 @@ export class ArrowChimeEngine {
         starDelta: summary.starDelta,
         braveryDelta: summary.braveryDelta,
         elapsedSec: Number((s.elapsedSec || 0).toFixed(1)),
+        streakTicketRefunded,
+        activeBuff: activeBuff ? activeBuff.id : '',
       },
       this.save
     );
     this.persistSave();
     this.emitHud();
+
+    if (streakTicketRefunded && !options.silent) {
+      this.ui.onToast?.(`🔥 ${sv.streak}连胜乘胜追击！返还 +1 次今日机会！`, 2600);
+    }
 
     // 异步预热下一局排位棋盘
     this._schedule(
@@ -2023,6 +2465,15 @@ export class ArrowChimeEngine {
       elapsedSec: Number((s.elapsedSec || 0).toFixed(1)),
       maxCombo: Math.max(1, s.maxCombo || 1),
       coinsEarned,
+      buffUsed: activeBuff,
+      buffBraveryBonus,
+      buffCoinsBonus,
+      streakTicketRefunded,
+      canEmergencyShield,
+      emergencyShieldsLeft: Math.max(0, MAX_DAILY_EMERGENCY_SHIELDS - (dt.emergencyShieldsUsed || 0)),
+      emergencyShieldCoinCost: EMERGENCY_SHIELD_COIN_COST,
+      canDoubleReward,
+      ticketsRemaining: dt.remaining,
       ...summary,
       spec: s.spec,
       fingerprint: s.fingerprint,
@@ -2058,6 +2509,10 @@ export class ArrowChimeEngine {
     const candidate = options.resume ? t.activeRun : null;
     let run = candidate && !candidate.failed && (Number(candidate.lives) || 0) > 0 ? candidate : null;
     if (!run) {
+      if (!options.skipTicket) {
+        const tkRes = this._consumeCompetitiveTicket('tower', options);
+        if (!tkRes.ok) return false;
+      }
       run = {
         weekKey: curWeek,
         floor: 1,
@@ -2824,6 +3279,10 @@ export class ArrowChimeEngine {
       Number.isInteger(options.journeyStep) && isCampaignMode(mode) && !isShareChallenge ? options.journeyStep : null;
 
     if (mode === 'rush' && !options.continueRush) {
+      if (!isShareChallenge && !options.skipTicket) {
+        const tkRes = this._consumeCompetitiveTicket('rush', options);
+        if (!tkRes.ok) return false;
+      }
       this.rushStage = 0;
       this.rushTimeLeft = 60.0;
       this.rushScore = 0;
@@ -3013,6 +3472,32 @@ export class ArrowChimeEngine {
       : null;
     const relayLives = relayOpt ? Math.max(1, Math.min(3, Number(relayOpt.lives) || 3)) : 0;
 
+    // 🎲 应用已装备的幸运奇遇锦囊（仅限竞技模式且非好友分享/续波）
+    const activeTicketBuff =
+      !isShareChallenge && !options.continueRush && (mode === 'season' || mode === 'rush' || mode === 'tower')
+        ? this._popApplicableTicketBuff(mode)
+        : null;
+    if (mode === 'rush' && !options.continueRush && activeTicketBuff && activeTicketBuff.id === 'chrono_sand') {
+      this.rushTimeLeft = 72.0;
+    }
+    const seasonTimeBonus = mode === 'season' && activeTicketBuff && activeTicketBuff.id === 'chrono_sand' ? 12 : 0;
+    const seasonGhostDelay = mode === 'season' && activeTicketBuff && activeTicketBuff.id === 'chrono_sand' ? 4 : 0;
+    const ticketShieldReady = Boolean(activeTicketBuff && activeTicketBuff.id === 'guardian_shield');
+    const seasonGhost =
+      mode === 'season' && !isShareChallenge
+        ? (() => {
+            const g = buildSeasonGhost(
+              built.spec.seed,
+              built.spec.tierIdx || 0,
+              built.parMoves,
+              built.arrows.length,
+              (built.spec.timeLimitSec || 85) + seasonTimeBonus
+            );
+            if (seasonGhostDelay > 0) g.finishSec = Number((g.finishSec + seasonGhostDelay).toFixed(1));
+            return g;
+          })()
+        : null;
+
     this.state = {
       width: built.width,
       height: built.height,
@@ -3046,6 +3531,8 @@ export class ArrowChimeEngine {
       onboardingGraceLeft,
       failAssistActive,
       failAssistShieldLeft: failAssistActive ? 1 : 0,
+      activeTicketBuff,
+      ticketShieldReady,
       consecutiveFails,
       onboardingStrumDone: false,
       onboardingGuide: null,
@@ -3082,20 +3569,14 @@ export class ArrowChimeEngine {
         : null,
       relay: null,
       seasonMatch:
-        mode === 'season' && !isShareChallenge
+        mode === 'season' && !isShareChallenge && seasonGhost
           ? {
               seasonKey: built.spec.seasonKey || this._getSeasonKey(),
               tierIdx: built.spec.tierIdx || 0,
               matchIdx: (built.spec.num || 1) - 1,
-              timeLimitSec: built.spec.timeLimitSec || 85,
-              timeLeft: built.spec.timeLimitSec || 85,
-              ghost: buildSeasonGhost(
-                built.spec.seed,
-                built.spec.tierIdx || 0,
-                built.parMoves,
-                built.arrows.length,
-                built.spec.timeLimitSec || 85
-              ),
+              timeLimitSec: (built.spec.timeLimitSec || 85) + seasonTimeBonus,
+              timeLeft: (built.spec.timeLimitSec || 85) + seasonTimeBonus,
+              ghost: seasonGhost,
               rivalProgress: 0,
               rivalFinished: false,
               settled: false,
@@ -3667,6 +4148,7 @@ export class ArrowChimeEngine {
     const claimableQuests = dq.items.filter((it) => it.done && !it.claimed).length + (dq.canClaimBonus ? 1 : 0);
     const towerInfo = this.getTowerState();
     const seasonInfo = this.getSeasonState();
+    const ticketsInfo = this.getDailyTicketsState();
     const sm = s.seasonMatch;
     const totalArrowsAll = Math.max(1, s.arrows.length);
     const clearedRatio = Math.max(0, Math.min(1, (totalArrowsAll - remaining) / totalArrowsAll));
@@ -3702,6 +4184,9 @@ export class ArrowChimeEngine {
       dailyQuestClaimable: claimableQuests,
       tower: towerInfo,
       season: seasonInfo,
+      tickets: ticketsInfo,
+      activeTicketBuff: s.activeTicketBuff || null,
+      ticketShieldReady: Boolean(s.ticketShieldReady),
       seasonMatch: sm
         ? {
             rivalName: sm.ghost.name,
@@ -4871,6 +5356,16 @@ export class ArrowChimeEngine {
       this.persistSave();
       this.spawnRing(s.width * 0.5, s.height * 0.45, '#10B981', 3.0, 3.2);
       this.spawnFloatText(s.width * 0.5, s.height * 0.26, '🛡 清音护盾抵挡!', '#059669');
+      this.ui.onShieldBreak?.();
+      this.emitHud();
+      return;
+    }
+
+    // 🎲 幸运补给「🛡 护心圣盾锦囊」：下局竞技首次误触免扣红心！
+    if (s.ticketShieldReady && !s.isShareChallenge) {
+      s.ticketShieldReady = false;
+      this.spawnRing(s.width * 0.5, s.height * 0.45, '#10B981', 3.0, 3.2);
+      this.spawnFloatText(s.width * 0.5, s.height * 0.26, '🛡 护心锦囊抵挡!', '#059669');
       this.ui.onShieldBreak?.();
       this.emitHud();
       return;

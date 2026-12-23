@@ -223,8 +223,9 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
   const heartsLeftEdge = heartRightCx - (totalHearts - 1) * heartGap - 12;
 
   const hasTowerShield = snap.mode === 'tower' && Boolean(snap.towerShieldReady);
-  const hasAssistShield = !hasTowerShield && (snap.failAssistShieldLeft || 0) > 0;
-  const showShieldSlot = hasTowerShield || hasAssistShield || Boolean(app._shieldBreakAnim);
+  const hasTicketShield = !hasTowerShield && Boolean(snap.ticketShieldReady);
+  const hasAssistShield = !hasTowerShield && !hasTicketShield && (snap.failAssistShieldLeft || 0) > 0;
+  const showShieldSlot = hasTowerShield || hasTicketShield || hasAssistShield || Boolean(app._shieldBreakAnim);
   const shieldCx = heartsLeftEdge - 10;
   const rightStatsLimit = showShieldSlot ? shieldCx - 16 : heartsLeftEdge - 8;
 
@@ -346,15 +347,17 @@ export function renderPlayScreen(app, ctx, W, H, snap, theme) {
     ctx.fillText(snap.feverActive ? `⚡×${snap.combo}` : `🔥×${snap.combo}`, rightStatsLimit, row2Y);
   }
 
-  // 试炼塔清音护盾 / 连败护航首错护盾 + 碎盾动效
+  // 试炼塔清音护盾 / 幸运护心锦囊 / 连败护航首错护盾 + 碎盾动效
   if (showShieldSlot) {
-    if (hasTowerShield || hasAssistShield) {
+    if (hasTowerShield || hasTicketShield || hasAssistShield) {
       drawVectorShield(ctx, shieldCx, row2Y, 8.2, true);
       app._addBtn(shieldCx - 11, row2Y - 11, 22, 22, () => {
         app._showToast(
           hasTowerShield
             ? '🛡 试炼塔清音护盾就绪：可抵挡 1 次失误免扣心'
-            : '🛡 连败护航已开启：本局首次误触免扣心',
+            : hasTicketShield
+              ? '🛡 护心圣盾锦囊就绪：本局首次误触免扣红心'
+              : '🛡 连败护航已开启：本局首次误触免扣心',
           2200
         );
       });
