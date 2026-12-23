@@ -218,17 +218,17 @@ function computeTowerTwistConfig(floor, isBoss, h) {
   if (floor === 4) return { ice: 2, chimes: 1 };
   if (isBoss) {
     if (floor <= 5) return { keys: 1, ice: 2, bombs: 1, chimes: 1 };
-    if (floor <= 10) return { keys: 1, ice: 2, bombs: 1, twins: 1, chimes: 1 };
-    return { keys: 2, ice: 3, bombs: 1, twins: 1, chimes: 2 };
+    if (floor <= 10) return { keys: 1, ice: 2, bombs: 1, prisms: 1, pierce: 1, chimes: 1 };
+    return { keys: 2, ice: 2, bombs: 1, twins: 1, prisms: 1, gates: 2, pierce: 1, mist: 3, chimes: 2 };
   }
   const pool = [
-    { keys: 1, ice: 2, chimes: 1 },
-    { bombs: 1, ice: 1, chimes: 1 },
-    { twins: 1, ice: 2, chimes: 1 },
-    { keys: 1, bombs: 1, chimes: 1 },
+    { keys: 1, ice: 2, chimes: 1, pierce: floor >= 6 ? 1 : 0 },
+    { bombs: 1, ice: 1, chimes: 1, prisms: floor >= 6 ? 1 : 0 },
+    { twins: 1, ice: 2, chimes: 1, gates: floor >= 7 ? 2 : 0 },
+    { keys: 1, bombs: 1, chimes: 1, prisms: floor >= 8 ? 1 : 0, pierce: floor >= 8 ? 1 : 0 },
   ];
-  if (floor >= 12) {
-    pool.push({ keys: 1, ice: 2, bombs: 1, twins: 1, chimes: 1 });
+  if (floor >= 10) {
+    pool.push({ keys: 1, ice: 2, bombs: 1, prisms: 1, gates: 2, mist: 3, chimes: 1 });
   }
   return pool[(h + floor) % pool.length];
 }

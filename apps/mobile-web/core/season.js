@@ -108,21 +108,95 @@ export function drawLuckyTicketBuff(seedInput, excludeId = '') {
   return list[list.length - 1];
 }
 
-/** 12 季轮转国风赛季主题名 */
+/** 12 季轮转国风赛季主题名 + 每月专属赛季环境词缀（真实对局生效！） */
 export const SEASON_THEMES = [
-  { name: '沧浪青瓷季', tagline: '执弦问鼎，初鸣清音', color: '#2563EB', accent: '#60A5FA' },
-  { name: '绯樱流萤季', tagline: '落樱拂弦，指尖竞速', color: '#DB2777', accent: '#F472B6' },
-  { name: '翠竹听泉季', tagline: '空山听竹，破阵如风', color: '#059669', accent: '#34D399' },
-  { name: '星河协奏季', tagline: '群星列阵，拔弦摘星', color: '#7C3AED', accent: '#A78BFA' },
-  { name: '金桂满月季', tagline: '秋声入阵，一矢定音', color: '#D97706', accent: '#FBBF24' },
-  { name: '踏雪寻梅季', tagline: '寒梅映雪，剑胆琴心', color: '#0284C7', accent: '#38BDF8' },
-  { name: '碧海潮生季', tagline: '沧海横流，声震九霄', color: '#0891B2', accent: '#22D3EE' },
-  { name: '丹枫雅集季', tagline: '霜叶如弦，宗师论剑', color: '#EA580C', accent: '#FB923C' },
-  { name: '云岫抚琴季', tagline: '云海翻涌，妙手破局', color: '#4F46E5', accent: '#818CF8' },
-  { name: '兰亭曲水季', tagline: '曲水流觞，雅律争锋', color: '#0D9488', accent: '#2DD4BF' },
-  { name: '琼楼玉宇季', tagline: '高台奏乐，谁主沉浮', color: '#9333EA', accent: '#C084FC' },
-  { name: '岁华盛典季', tagline: '年终论道，王者加冕', color: '#B45309', accent: '#FDE047' },
+  {
+    name: '沧浪青瓷季',
+    tagline: '执弦问鼎，初鸣清音',
+    color: '#2563EB',
+    accent: '#60A5FA',
+    mutator: { id: 'harmony_surge', icon: '✨', name: '清音潮汐', desc: '排位局内共鸣充能速度 +30%，更容易触发共鸣齐飞' },
+  },
+  {
+    name: '绯樱流萤季',
+    tagline: '落樱拂弦，指尖竞速',
+    color: '#DB2777',
+    accent: '#F472B6',
+    mutator: { id: 'combo_bravery', icon: '🔥', name: '流萤连击', desc: '排位最高连击 ≥5 获胜额外 +25 勇者积分' },
+  },
+  {
+    name: '翠竹听泉季',
+    tagline: '空山听竹，破阵如风',
+    color: '#059669',
+    accent: '#34D399',
+    mutator: { id: 'chime_double', icon: '🔔', name: '空山回响', desc: '放飞铃音箭额外 +15% 共鸣能量且破冰威力更强' },
+  },
+  {
+    name: '星河协奏季',
+    tagline: '群星列阵，拔弦摘星',
+    color: '#7C3AED',
+    accent: '#A78BFA',
+    mutator: { id: 'par_bravery', icon: '👑', name: '星河最优', desc: '以最优步数赢下排位额外 +35 勇者积分' },
+  },
+  {
+    name: '金桂满月季',
+    tagline: '秋声入阵，一矢定音',
+    color: '#D97706',
+    accent: '#FBBF24',
+    mutator: { id: 'golden_bounty', icon: '♪', name: '金桂丰收', desc: '排位胜局音符币额外 +5♪' },
+  },
+  {
+    name: '踏雪寻梅季',
+    tagline: '寒梅映雪，剑胆琴心',
+    color: '#0284C7',
+    accent: '#38BDF8',
+    mutator: { id: 'frost_thaw', icon: '❄', name: '暖梅融霜', desc: '排位开局冰封层数 -1，每次破冰附赠 +12% 共鸣' },
+  },
+  {
+    name: '碧海潮生季',
+    tagline: '沧海横流，声震九霄',
+    color: '#0891B2',
+    accent: '#22D3EE',
+    mutator: { id: 'tidal_time', icon: '⏳', name: '潮汐延缓', desc: '排位每局倒计时 +10 秒，从容推演空间机关' },
+  },
+  {
+    name: '丹枫雅集季',
+    tagline: '霜叶如弦，宗师论剑',
+    color: '#EA580C',
+    accent: '#FB923C',
+    mutator: { id: 'master_reverse', icon: '🔄', name: '枫林巧转', desc: '每局排位额外获赠 +1 次反转机会' },
+  },
+  {
+    name: '云岫抚琴季',
+    tagline: '云海翻涌，妙手破局',
+    color: '#4F46E5',
+    accent: '#818CF8',
+    mutator: { id: 'brilliant_boost', icon: '✨', name: '妙手生花', desc: '触发妙手破局额外 +18% 共鸣，胜局再 +15 勇者积分' },
+  },
+  {
+    name: '兰亭曲水季',
+    tagline: '曲水流觞，雅律争锋',
+    color: '#0D9488',
+    accent: '#2DD4BF',
+    mutator: { id: 'swift_start', icon: '🌊', name: '曲水先机', desc: '每局排位开局自带 25% 共鸣能量' },
+  },
+  {
+    name: '琼楼玉宇季',
+    tagline: '高台奏乐，谁主沉浮',
+    color: '#9333EA',
+    accent: '#C084FC',
+    mutator: { id: 'pierce_gift', icon: '🌀', name: '玉宇穿云', desc: '每局排位必赠 1 支穿云箭助你奇袭破障' },
+  },
+  {
+    name: '岁华盛典季',
+    tagline: '年终论道，王者加冕',
+    color: '#B45309',
+    accent: '#FDE047',
+    mutator: { id: 'festival_all', icon: '🎉', name: '岁华盛典', desc: '开局 +20% 共鸣，胜局勇者 +20 且音币 +4♪' },
+  },
 ];
+
+export const SEASON_MUTATORS = SEASON_THEMES.map((t) => t.mutator);
 
 /**
  * 7 大段位定义（totalStars 为单调非负整数：0..8初弦, 9..17轻音, 18..33雅律, 34..49惊鸿, 50..74天籁, 75..99宗师, 100+清音王者）
@@ -320,6 +394,7 @@ export function getSeasonMeta(seasonKey = getSeasonKey()) {
     tagline: theme.tagline,
     color: theme.color,
     accent: theme.accent,
+    mutator: theme.mutator,
     year,
     month,
   };
@@ -622,31 +697,50 @@ export function settleSeasonMatch(seasonState, matchOutcome) {
   };
 }
 
-function computeSeasonTwistConfig(tierIdx, h) {
-  if (tierIdx <= 0) return h % 2 === 0 ? { chimes: 1 } : null;
-  if (tierIdx === 1) return h % 2 === 0 ? { ice: 1, chimes: 1 } : { keys: 1 };
-  if (tierIdx === 2) {
+function computeSeasonTwistConfig(tierIdx, h, mutatorId = '') {
+  let cfg = null;
+  if (tierIdx <= 0) cfg = h % 2 === 0 ? { chimes: 1 } : null;
+  else if (tierIdx === 1) cfg = h % 2 === 0 ? { ice: 1, chimes: 1 } : { keys: 1 };
+  else if (tierIdx === 2) {
     const pool = [{ keys: 1, ice: 1 }, { ice: 2, chimes: 1 }, { bombs: 1, chimes: 1 }];
-    return pool[h % pool.length];
-  }
-  if (tierIdx === 3) {
-    const pool = [{ keys: 1, ice: 2 }, { bombs: 1, ice: 1, chimes: 1 }, { twins: 1, ice: 1 }];
-    return pool[h % pool.length];
-  }
-  if (tierIdx === 4) {
+    cfg = { ...pool[h % pool.length] };
+  } else if (tierIdx === 3) {
+    // 惊鸿铂金起引入「转向棱镜箭」与「穿云箭」空间机关
     const pool = [
-      { keys: 1, ice: 2, chimes: 1 },
-      { keys: 1, bombs: 1, ice: 1 },
-      { twins: 1, ice: 2, chimes: 1 },
+      { keys: 1, ice: 1, prisms: 1 },
+      { bombs: 1, ice: 1, pierce: 1, chimes: 1 },
+      { twins: 1, ice: 1, prisms: 1 },
     ];
-    return pool[h % pool.length];
+    cfg = { ...pool[h % pool.length] };
+  } else if (tierIdx === 4) {
+    // 天籁钻石起加入「节拍闸门箭」
+    const pool = [
+      { keys: 1, ice: 2, gates: 2, chimes: 1 },
+      { keys: 1, bombs: 1, prisms: 1, pierce: 1 },
+      { twins: 1, ice: 1, gates: 1, prisms: 1 },
+    ];
+    cfg = { ...pool[h % pool.length] };
+  } else if (tierIdx === 5) {
+    // 宗师星耀：棱镜 + 闸门 + 穿云全面联演
+    const pool = [
+      { keys: 1, ice: 2, bombs: 1, prisms: 1, pierce: 1, chimes: 1 },
+      { keys: 1, ice: 2, twins: 1, gates: 2, chimes: 1 },
+      { keys: 1, bombs: 1, prisms: 1, gates: 2, pierce: 1 },
+    ];
+    cfg = { ...pool[h % pool.length] };
+  } else {
+    // 清音王者：全系空间机制 + 迷雾暗箭巅峰博弈
+    const pool = [
+      { keys: 1, ice: 2, bombs: 1, prisms: 1, gates: 2, pierce: 1, mist: 3, chimes: 1 },
+      { keys: 1, ice: 2, twins: 1, prisms: 1, gates: 2, mist: 3, chimes: 1 },
+      { keys: 2, ice: 2, bombs: 1, pierce: 1, gates: 2, mist: 3 },
+    ];
+    cfg = { ...pool[h % pool.length] };
   }
-  const pool = [
-    { keys: 1, ice: 2, bombs: 1, chimes: 1 },
-    { keys: 1, ice: 2, twins: 1, chimes: 1 },
-    { keys: 2, ice: 2, bombs: 1 },
-  ];
-  return pool[h % pool.length];
+  if (mutatorId === 'pierce_gift') {
+    cfg = { ...(cfg || {}), pierce: Math.max(1, (cfg && cfg.pierce) || 0) };
+  }
+  return cfg;
 }
 
 /**
@@ -668,7 +762,7 @@ export function buildSeasonMatchSpec(seasonKey, tierIdxInput = 0, matchIndexInpu
   const shapeId = shapePool[(seed + matchIdx * 3) % shapePool.length];
   const baseScale = Math.min(1.24, 0.94 + tierIdx * 0.045 + (matchIdx % 3) * 0.02);
   const scale = shapeId === 'master_heart' ? Math.min(1.08, 0.98 + normD * 0.08) : Math.round(baseScale * 100) / 100;
-  const twistConfig = computeSeasonTwistConfig(tierIdx, seed);
+  const twistConfig = computeSeasonTwistConfig(tierIdx, seed, meta.mutator?.id || '');
   const diffTier =
     typeof formatDifficultyTierFn === 'function'
       ? formatDifficultyTierFn(difficulty)
@@ -681,6 +775,7 @@ export function buildSeasonMatchSpec(seasonKey, tierIdxInput = 0, matchIndexInpu
     seasonKey: meta.seasonKey,
     seasonCode: meta.code,
     seasonName: meta.name,
+    seasonMutator: meta.mutator,
     tierIdx,
     tierId: tier.id,
     tierName: `${meta.code} 排位 · ${tier.name}`,
@@ -695,7 +790,7 @@ export function buildSeasonMatchSpec(seasonKey, tierIdxInput = 0, matchIndexInpu
     scale,
     name: `${meta.code}排位 · ${shapeName}`,
     tag: `${tier.badge} ${tier.name}排位`,
-    desc: `⚔ ${meta.fullName} 1v1 竞速排位：抢在对手之前解救蓝箭即可获胜 +1★！`,
+    desc: `⚔ ${meta.fullName} · 词缀【${meta.mutator.icon}${meta.mutator.name}】：${meta.mutator.desc}`,
     handcrafted: false,
     seed,
     timeLimitSec: tier.timeLimitSec,

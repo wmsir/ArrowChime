@@ -403,6 +403,10 @@ function twistTagAndDesc(cfg, mode) {
   if (cfg.twins) parts.push('🔗双子');
   if (cfg.chimes) parts.push('🔔铃音');
   if (cfg.pitches) parts.push('🎼音高');
+  if (cfg.prisms) parts.push('🧭棱镜');
+  if (cfg.gates) parts.push('🚧闸门');
+  if (cfg.pierce) parts.push('🌀穿云');
+  if (cfg.mist) parts.push('🌫迷雾');
   const tag = parts.join('+');
 
   if (mode === 'concert') {
@@ -682,6 +686,7 @@ export function buildCustomSpec(opts = {}) {
   if (twistPreset === 'basic') twistConfig = { keys: 1, ice: 2, chimes: 1 };
   else if (twistPreset === 'all') twistConfig = { keys: 1, ice: 2, bombs: 1, twins: 1, chimes: 1 };
   else if (twistPreset === 'chime') twistConfig = { ice: 3, chimes: 2 };
+  else if (twistPreset === 'spatial') twistConfig = { prisms: 1, gates: 2, pierce: 1, mist: 3, chimes: 1 };
 
   const twistInfo = twistTagAndDesc(twistConfig, 'custom');
   const scale = shapeId === 'master_heart' ? 1.0 : Math.round((1.0 + normD * 0.36) * 100) / 100;
@@ -841,7 +846,14 @@ export function buildLevel(mode, levelIndexOrSpec) {
     const endgameShapes = ['diamond', 'star', 'heart', 'shield', 'crown', 'note', 'hourglass', 'bell', 'moon', 'lantern'];
     const shapeId = endgameShapes[h % endgameShapes.length];
     const difficulty = 4.6;
-    const twistPool = [null, { ice: 1 }, { keys: 1 }, { ice: 1, chimes: 1 }];
+    const twistPool = [
+      null,
+      { ice: 1 },
+      { keys: 1 },
+      { ice: 1, chimes: 1 },
+      { pierce: 1, gates: 1 },
+      { prisms: 1, mist: 2 },
+    ];
     const twistConfig = twistPool[(h >> 3) % twistPool.length];
     const globalPassRate = 16 + (h % 19); // 16%~34% 拟真一次破局率
     spec = {

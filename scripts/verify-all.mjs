@@ -2603,9 +2603,9 @@ for (const [W, H, mb, sb] of [
   eng.handleVictory('all_cleared');
   assert(Object.keys(eng.save.completed).length === 0 && eng.zenClearedSession === 1, 'T25a: Zen clear must not pollute campaign completed');
 
-  // T25c: Collection Codex shape discovery + 6 core mechanics
+  // T25c: Collection Codex shape discovery + 10 core mechanics
   const codex = eng.getCollectionCodex();
-  assert(codex.totalShapes === 22 && codex.discoveredShapeCount >= 1 && codex.totalMechanics === 6, 'T25c: Codex must track 22 shapes and 6 core mechanics');
+  assert(codex.totalShapes === 22 && codex.discoveredShapeCount >= 1 && codex.totalMechanics === 10, 'T25c: Codex must track 22 shapes and 10 core mechanics');
 
   // T25d: Musical Gift Card share-codec round-trip & anti-injection + zero FE0F
   assert(SAFE_GIFT_MESSAGES.length === 8 && SAFE_GIFT_MESSAGES.every((m) => !/[\uFE0E\uFE0F\u200D]/.test(m.label + m.text)), 'T25d: SAFE_GIFT_MESSAGES must be compliance-safe');
@@ -3132,6 +3132,101 @@ for (const [W, H, mb, sb] of [
     void egOverPayload;
   }
   console.log('[T28] Daily Endgame, Brilliant Move, Domino Chain, Boss Intent & Tower Dual-Blessing Synergies verified');
+
+  // === [T29] 阶段二：4大空间与规则机制（棱镜/闸门/穿云/迷雾）+ 12月赛季词缀全量校验 ===
+  {
+    const { SEASON_MUTATORS, getSeasonMeta } = await import('../packages/core/season.js');
+
+    // [T29a] 12 月赛季专属环境词缀完整性
+    assert(SEASON_MUTATORS.length === 12, `T29a: Expected 12 SEASON_MUTATORS, got ${SEASON_MUTATORS.length}`);
+    const mutIds = new Set(SEASON_MUTATORS.map((m) => m.id));
+    assert(mutIds.size === 12, 'T29a: All 12 SEASON_MUTATORS must have unique IDs');
+    const s7Meta = getSeasonMeta('2027-06'); // S7 碧海潮生季 (tidal_time)
+    assert(s7Meta.mutator && s7Meta.mutator.id === 'tidal_time', 'T29a: S7 must map to tidal_time mutator');
+
+    // [T29b] 工坊「空间奇阵」预设 100% 生成且 100% 可解
+    const spatialBuilt = buildLevel('custom', {
+      shapeId: 'crown',
+      difficulty: 6.0,
+      objective: 'free_blue',
+      twistPreset: 'spatial',
+      seed: 202605,
+    });
+    assert(spatialBuilt.report.allClearable === true, 'T29b: Custom spatial preset must be 100% solvable');
+    assert(
+      spatialBuilt.arrows.some((a) => a.kind === 'prism') &&
+        spatialBuilt.arrows.some((a) => a.kind === 'gate') &&
+        spatialBuilt.arrows.some((a) => a.kind === 'pierce') &&
+        spatialBuilt.arrows.some((a) => a.mistCovered),
+      'T29b: Custom spatial preset must inject prism, gate, pierce & mist arrows'
+    );
+
+    // [T29c] 赛季高段位 (T3~T6) 与试炼塔 F6~F12 空间机制 100% 可解
+    for (let t = 3; t <= 6; t++) {
+      for (let m = 0; m < 3; m++) {
+        const sb = buildLevel('season', { seasonKey: '2026-12', tierIdx: t, matchIdx: m });
+        assert(sb.report.allClearable === true, `T29c: Season T${t} M${m} with spatial twists must be 100% solvable`);
+      }
+    }
+    for (let f = 6; f <= 12; f++) {
+      const tb = buildLevel('tower', { weekKey: '2026-W50', floor: f });
+      assert(tb.report.allClearable === true, `T29c: Tower F${f} with spatial twists must be 100% solvable`);
+    }
+
+    // [T29d] 引擎交互单元测试：节拍闸门奇偶开关 + 穿云箭穿透破冰 + 棱镜箭远程翻转 + 迷雾消散
+    const e29 = new ArrowChimeEngine({
+      storage: { load: () => null, save: () => {} },
+      now: () => Date.UTC(2027, 5, 10, 4, 0, 0), // S7 tidal_time (+10s)
+    });
+    e29.startLevel('classic', 0, { skipAbandon: true });
+    e29.state.width = 8;
+    e29.state.height = 8;
+    e29.state.moves = 0; // 偶步
+    e29.state.arrows = [
+      // id=1: 奇步闸门箭（第0步应关闭不扣心，第1步开启）
+      { id: 1, cells: [[1, 1], [2, 1], [3, 1]], dir: [1, 0], kind: 'gate', gatePhase: 'odd', gateUnlocked: false, state: 'idle', iceCount: 0, keyUnlocked: true },
+      // id=2: 穿云箭，前方仅有 id=3 冰封箭阻挡 -> 可穿云直飞并融冰 -2
+      { id: 2, cells: [[1, 3], [2, 3], [3, 3]], dir: [1, 0], kind: 'pierce', state: 'idle', iceCount: 0, keyUnlocked: true },
+      // id=3: 冰封箭 (iceCount=3)，位于 x=5 挡住 id=2
+      { id: 3, cells: [[5, 2], [5, 3], [5, 4]], dir: [0, 1], kind: 'ice', iceCount: 3, state: 'idle', keyUnlocked: true },
+      // id=4: 转向棱镜箭（箭尖在 [1,6] 向左畅通飞出），配对 id=5
+      { id: 4, cells: [[3, 6], [2, 6], [1, 6]], dir: [-1, 0], kind: 'prism', pairId: 5, state: 'idle', iceCount: 0, keyUnlocked: true },
+      // id=5: 目标箭（被迷雾覆盖），飞出 id=4 后应翻转首尾且吹散迷雾
+      { id: 5, cells: [[6, 5], [6, 6], [6, 7]], dir: [0, 1], kind: 'normal', mistCovered: true, state: 'idle', iceCount: 0, keyUnlocked: true },
+      // id=6: 蓝箭
+      { id: 6, cells: [[0, 7], [1, 7]], dir: [-1, 0], kind: 'blue', state: 'idle', iceCount: 0, keyUnlocked: true },
+    ];
+    // 1) 第0步点奇步闸门箭 -> 关闸拦截但不扣心
+    e29.handleArrowTap(e29.state.arrows[0]);
+    assert(e29.state.lives === 3 && e29.state.arrows[0].state === 'idle', 'T29d: Closed gate tap must block without deducting hearts');
+    // 2) 点穿云箭 id=2 -> 穿透 id=3 飞出并融冰 (3 -> -2 pierce -> -1 move = 0)
+    e29.handleArrowTap(e29.state.arrows[1]);
+    assert(e29.state.arrows[1].state === 'exiting' && e29.state.arrows[2].iceCount === 0, 'T29d: Pierce arrow must escape through 1 blocker & melt ice');
+    // 3) 现在 moves=1（奇步），再次点奇步闸门箭 id=1 -> 成功飞出！
+    e29.handleArrowTap(e29.state.arrows[0]);
+    assert(e29.state.arrows[0].state === 'exiting', 'T29d: Odd gate must open on move 1');
+    // 4) 点棱镜箭 id=4 -> 翻转 id=5 首尾并清除其迷雾！
+    const prevHead5 = e29.state.arrows[4].cells[e29.state.arrows[4].cells.length - 1].join(',');
+    e29.handleArrowTap(e29.state.arrows[3]);
+    const newHead5 = e29.state.arrows[4].cells[e29.state.arrows[4].cells.length - 1].join(',');
+    assert(e29.state.arrows[3].state === 'exiting' && newHead5 !== prevHead5 && e29.state.arrows[4].mistCovered === false, 'T29d: Prism must flip paired target cells & clear mist');
+
+    // [T29e] 赛季词缀实战生效校验（S7 tidal_time: 倒计时 +10s；S8 master_reverse: 反转 +1）
+    e29.save.settings.unlockAllModes = true;
+    e29.startSeasonMatch({ skipTicket: true, skipAbandon: true });
+    assert(e29.state.seasonMatch.timeLimitSec === 105, `T29e: S7 tidal_time must grant +10s (95->105, got ${e29.state.seasonMatch.timeLimitSec})`);
+
+    const e29s8 = new ArrowChimeEngine({
+      storage: { load: () => null, save: () => {} },
+      now: () => Date.UTC(2027, 6, 10, 4, 0, 0), // S8 丹枫雅集季 master_reverse
+    });
+    e29s8.save.settings.unlockAllModes = true;
+    e29s8.startSeasonMatch({ skipTicket: true, skipAbandon: true });
+    assert(e29s8.state.reverseCharges === 2, `T29e: S8 master_reverse must grant +1 reverse (1->2, got ${e29s8.state.reverseCharges})`);
+    e29._clearTimers();
+    e29s8._clearTimers();
+  }
+  console.log('[T29] 4 Spatial Mechanics (Prism/Gate/Pierce/Mist) & 12 Monthly Season Mutators verified');
 }
 
 const sourceListingJson = JSON.parse(

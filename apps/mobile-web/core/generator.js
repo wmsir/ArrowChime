@@ -1018,6 +1018,122 @@ function injectTwists(arrows, width, height, twistConfig, rng, bombSlack = 4) {
     }
   }
 
+  // 7. 🧭 转向棱镜箭 (prism): 放飞时远程翻转配对目标箭的首尾朝向，严格经 verifyPuzzle 零死锁核验
+  const prismCount = twistConfig.prisms || 0;
+  if (prismCount > 0) {
+    const prismCands = clone
+      .filter((a) => !usedIds.has(a.id) && a.kind === 'normal' && a.cells.length >= 3)
+      .sort((a, b) => (orderIndex.get(a.id) ?? 0) - (orderIndex.get(b.id) ?? 0) || a.id - b.id);
+    let prismsPlaced = 0;
+    for (const prismCand of prismCands) {
+      if (prismsPlaced >= prismCount) break;
+      const pOrd = orderIndex.get(prismCand.id) ?? 0;
+      const targets = clone
+        .filter(
+          (t) =>
+            !usedIds.has(t.id) &&
+            t.id !== prismCand.id &&
+            t.kind === 'normal' &&
+            t.cells.length >= 3 &&
+            (orderIndex.get(t.id) ?? 0) > pOrd &&
+            !isAncestor(t.id, prismCand.id)
+        )
+        .sort((a, b) => (orderIndex.get(b.id) ?? 0) - (orderIndex.get(a.id) ?? 0) || a.id - b.id);
+      for (const targetCand of targets.slice(0, 8)) {
+        const revCells = targetCand.cells.slice().reverse();
+        if (isSelfBlocking({ ...targetCand, cells: revCells }, width, height)) continue;
+        const prevPrism = { ...prismCand };
+        const prevTargetCells = targetCand.cells.map((c) => [...c]);
+        prismCand.kind = 'prism';
+        prismCand.pairId = targetCand.id;
+        // 优先尝试“预翻转目标箭，放飞棱镜箭后翻正破局”，否则保持正向由棱镜换道
+        targetCand.cells = revCells;
+        if (verifyPuzzle(clone, width, height).allClearable) {
+          usedIds.add(prismCand.id);
+          usedIds.add(targetCand.id);
+          prismsPlaced++;
+          break;
+        }
+        targetCand.cells = prevTargetCells;
+        if (verifyPuzzle(clone, width, height).allClearable) {
+          usedIds.add(prismCand.id);
+          usedIds.add(targetCand.id);
+          prismsPlaced++;
+          break;
+        }
+        Object.assign(prismCand, prevPrism);
+        targetCand.cells = prevTargetCells;
+      }
+    }
+  }
+
+  // 8. 🚧 节拍闸门箭 (gate): 奇偶步数交替开闸，放置于前 75% 解序并经 verifyPuzzle 校验
+  const gateCount = twistConfig.gates || 0;
+  if (gateCount > 0) {
+    const maxOrd = Math.max(1, Math.floor(clone.length * 0.75));
+    const gateCands = clone
+      .filter((a) => !usedIds.has(a.id) && a.kind === 'normal' && a.cells.length >= 3 && (orderIndex.get(a.id) ?? 0) <= maxOrd)
+      .sort((a, b) => (orderIndex.get(a.id) ?? 0) - (orderIndex.get(b.id) ?? 0) || a.id - b.id);
+    let gatesPlaced = 0;
+    for (const cand of gateCands) {
+      if (gatesPlaced >= gateCount) break;
+      const prev = { ...cand };
+      cand.kind = 'gate';
+      cand.gatePhase = gatesPlaced % 2 === 0 ? 'odd' : 'even';
+      cand.gateUnlocked = false;
+      if (verifyPuzzle(clone, width, height).allClearable) {
+        usedIds.add(cand.id);
+        gatesPlaced++;
+      } else {
+        Object.assign(cand, prev);
+      }
+    }
+  }
+
+  // 9. 🌀 穿云箭 (pierce): 可穿透前方至多 1 支阻挡箭直飞脱困，优先选有阻挡的普通箭提供高燃捷径
+  const pierceCount = twistConfig.pierce || 0;
+  if (pierceCount > 0) {
+    const pierceCands = clone
+      .filter((a) => !usedIds.has(a.id) && a.kind === 'normal' && a.cells.length >= 3)
+      .sort((a, b) => {
+        const ba = blockedBy.get(a.id)?.size || 0;
+        const bb = blockedBy.get(b.id)?.size || 0;
+        const aIdeal = ba === 1 ? 2 : ba >= 2 ? 1 : 0;
+        const bIdeal = bb === 1 ? 2 : bb >= 2 ? 1 : 0;
+        if (bIdeal !== aIdeal) return bIdeal - aIdeal;
+        return (orderIndex.get(a.id) ?? 0) - (orderIndex.get(b.id) ?? 0) || a.id - b.id;
+      });
+    let piercePlaced = 0;
+    for (const cand of pierceCands) {
+      if (piercePlaced >= pierceCount) break;
+      const prev = { ...cand };
+      cand.kind = 'pierce';
+      if (verifyPuzzle(clone, width, height).allClearable) {
+        usedIds.add(cand.id);
+        piercePlaced++;
+      } else {
+        Object.assign(cand, prev);
+      }
+    }
+  }
+
+  // 10. 🌫 迷雾暗箭 (mistCovered): 视觉云雾遮罩，清除邻近 2 格内任意箭头即吹散，零改 DAG 100% 可解
+  const mistCount = twistConfig.mist || 0;
+  if (mistCount > 0) {
+    const mistCands = clone
+      .filter(
+        (a) =>
+          a.kind !== 'blue' &&
+          a.kind !== 'bomb' &&
+          a.kind !== 'pitch' &&
+          (orderIndex.get(a.id) ?? 0) >= 2
+      )
+      .sort((a, b) => (orderIndex.get(b.id) ?? 0) - (orderIndex.get(a.id) ?? 0) || a.id - b.id);
+    for (let i = 0; i < Math.min(mistCount, mistCands.length); i++) {
+      mistCands[i].mistCovered = true;
+    }
+  }
+
   return clone;
 }
 

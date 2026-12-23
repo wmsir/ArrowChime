@@ -87,13 +87,60 @@ export function findFirstBlocker(arrow, occ, width, height) {
 }
 
 /**
- * Evaluate whether an arrow can currently escape, respecting all Twist Lab mechanics:
+ * Cast ray from arrow's head to collect up to `maxCount` unique blocking arrow IDs.
+ */
+export function findRayBlockers(arrow, occ, width, height, maxCount = 2) {
+  const [hx, hy] = getHead(arrow);
+  const [dx, dy] = getDirection(arrow);
+  let x = hx + dx;
+  let y = hy + dy;
+  let gap = 0;
+  let firstGap = -1;
+  let firstHitCell = null;
+  let selfBlocked = false;
+  const blockerIds = [];
+  const seen = new Set();
+
+  while (x >= 0 && x < width && y >= 0 && y < height) {
+    const id = occ[y * width + x];
+    if (id !== -1) {
+      if (firstGap === -1) {
+        firstGap = gap;
+        firstHitCell = [x, y];
+      }
+      if (id === arrow.id) {
+        selfBlocked = true;
+        break;
+      }
+      if (!seen.has(id)) {
+        seen.add(id);
+        blockerIds.push(id);
+        if (blockerIds.length >= maxCount) break;
+      }
+    }
+    gap++;
+    x += dx;
+    y += dy;
+  }
+  return {
+    selfBlocked,
+    blockerIds,
+    gap: firstGap === -1 ? gap : firstGap,
+    hitCell: firstHitCell,
+  };
+}
+
+/**
+ * Evaluate whether an arrow can currently escape, respecting all Twist Lab & Spatial mechanics:
  *  - ice: frozen until iceCount === 0
  *  - lock: locked until keyUnlocked === true
+ *  - gate: rhythm gate open only on odd/even move parity (auto-opens on last arrow or gateUnlocked)
+ *  - pierce: winged spear that can pierce through at most 1 blocking arrow along its ray
+ *  - prism: escapes normally and flips its paired target arrow on escape
  *  - twin: BOTH twin partner arrows must have clear rays (neither blocked)
  *  - chime: golden bell arrow; escapes normally and emits healing resonance wave
  */
-export function checkArrowEscape(arrow, activeMap, occ, width, height) {
+export function checkArrowEscape(arrow, activeMap, occ, width, height, moveStep = null) {
   if (arrow.state && arrow.state !== 'idle') {
     return { ok: false, reason: 'busy' };
   }
@@ -103,9 +150,28 @@ export function checkArrowEscape(arrow, activeMap, occ, width, height) {
   if (arrow.kind === 'lock' && !arrow.keyUnlocked) {
     return { ok: false, reason: 'locked', pairId: arrow.pairId };
   }
+  if (arrow.kind === 'gate' && !arrow.gateUnlocked && moveStep != null && activeMap && activeMap.size > 1) {
+    const phase = moveStep % 2 === 0 ? 'even' : 'odd';
+    const want = arrow.gatePhase || 'even';
+    if (phase !== want) {
+      return { ok: false, reason: 'gate_closed', gatePhase: want };
+    }
+  }
 
   const rayCheck = findFirstBlocker(arrow, occ, width, height);
   if (rayCheck.blocked) {
+    if (arrow.kind === 'pierce') {
+      const multi = findRayBlockers(arrow, occ, width, height, 2);
+      if (!multi.selfBlocked && multi.blockerIds.length === 1) {
+        return {
+          ok: true,
+          reason: 'pierce',
+          gap: multi.gap,
+          piercedId: multi.blockerIds[0],
+          hitCell: multi.hitCell,
+        };
+      }
+    }
     return { ok: false, reason: 'blocked', ...rayCheck };
   }
 
@@ -131,12 +197,12 @@ export function checkArrowEscape(arrow, activeMap, occ, width, height) {
 /**
  * Return all currently unobstructed idle arrows on the board.
  */
-export function getFreeArrows(activeArrows, width, height) {
+export function getFreeArrows(activeArrows, width, height, moveStep = null) {
   if (!activeArrows || activeArrows.length === 0) return [];
   const activeMap = new Map(activeArrows.map((a) => [a.id, a]));
   const occ = buildOccupancyGrid(activeArrows, width, height);
   return activeArrows.filter(
-    (a) => (!a.state || a.state === 'idle') && checkArrowEscape(a, activeMap, occ, width, height).ok
+    (a) => (!a.state || a.state === 'idle') && checkArrowEscape(a, activeMap, occ, width, height, moveStep).ok
   );
 }
 
@@ -263,9 +329,11 @@ export function verifyPuzzle(arrows, width, height) {
   for (const a of arrows) {
     activeMap.set(a.id, {
       ...a,
+      cells: a.cells.map((c) => [c[0], c[1]]),
       iceCount: a.iceCount || 0,
       bombFuse: a.bombFuse || 0,
       keyUnlocked: a.kind === 'lock' ? Boolean(a.keyUnlocked) : true,
+      gateUnlocked: Boolean(a.gateUnlocked),
     });
   }
 
@@ -283,9 +351,25 @@ export function verifyPuzzle(arrows, width, height) {
     const occ = buildOccupancyGrid(activeList, width, height);
 
     const free = [];
+    const freeChecks = new Map();
     for (const a of activeList) {
-      if (checkArrowEscape(a, activeMap, occ, width, height).ok) {
+      const chk = checkArrowEscape(a, activeMap, occ, width, height, stepCount);
+      if (chk.ok) {
         free.push(a);
+        freeChecks.set(a.id, chk);
+      }
+    }
+    // 节拍闸门终局防软锁：若场上所有几何畅通箭均被奇偶闸门暂锁，自动开闸放行
+    if (free.length === 0) {
+      for (const a of activeList) {
+        if (a.kind === 'gate' && !a.gateUnlocked) {
+          const chk = checkArrowEscape(a, activeMap, occ, width, height, null);
+          if (chk.ok) {
+            a.gateUnlocked = true;
+            free.push(a);
+            freeChecks.set(a.id, chk);
+          }
+        }
       }
     }
 
@@ -319,11 +403,16 @@ export function verifyPuzzle(arrows, width, height) {
       const bKey = b.kind === 'key' ? 1 : 0;
       if (aKey !== bKey) return bKey - aKey;
 
+      const aPrism = a.kind === 'prism' ? 1 : 0;
+      const bPrism = b.kind === 'prism' ? 1 : 0;
+      if (aPrism !== bPrism) return bPrism - aPrism;
+
       const diff = (blocks.get(b.id)?.size || 0) - (blocks.get(a.id)?.size || 0);
       return diff !== 0 ? diff : a.id - b.id;
     });
 
     const chosen = free[0];
+    const chosenCheck = freeChecks.get(chosen.id);
     stepCount++;
     solveOrder.push(chosen.id);
 
@@ -343,6 +432,32 @@ export function verifyPuzzle(arrows, width, height) {
       }
       if (rem.kind === 'key' && rem.pairId != null && activeMap.has(rem.pairId)) {
         activeMap.get(rem.pairId).keyUnlocked = true;
+      }
+      if (rem.kind === 'prism' && rem.pairId != null && activeMap.has(rem.pairId)) {
+        const target = activeMap.get(rem.pairId);
+        target.cells = target.cells.slice().reverse();
+        if (isSelfBlocking(target, width, height)) {
+          return {
+            allClearable: false,
+            blueClearable: false,
+            hasOverlap,
+            hasSelfBlock: true,
+            bombExploded,
+            remainingCount: activeMap.size,
+            remainingIds: Array.from(activeMap.keys()),
+            solveOrder,
+            blueDepth,
+            blueDepsCount: blueDeps.size,
+            minMovesToFreeBlue: 0,
+            blueFreedAtStep,
+          };
+        }
+      }
+    }
+    if (chosenCheck && chosenCheck.reason === 'pierce' && chosenCheck.piercedId != null && activeMap.has(chosenCheck.piercedId)) {
+      const pierced = activeMap.get(chosenCheck.piercedId);
+      if (pierced.kind === 'ice' && pierced.iceCount > 0) {
+        pierced.iceCount = Math.max(0, pierced.iceCount - 2);
       }
     }
 
@@ -417,6 +532,8 @@ export function validateReverseMove(activeArrows, targetArrowId, width, height) 
     pairId: a.pairId,
     iceCount: a.iceCount || 0,
     keyUnlocked: a.kind === 'lock' ? Boolean(a.keyUnlocked) : true,
+    gatePhase: a.gatePhase,
+    gateUnlocked: Boolean(a.gateUnlocked),
     bombFuse: 99, // ignore fuse timing so players can reverse freely without false bomb rejections
     cells: a.id === targetArrowId ? reversedCells : a.cells,
   }));
@@ -494,12 +611,12 @@ export function verifyEchoOrder(arrows, width, height) {
   return { ok: next > total, flown: next - 1, total };
 }
 
-export function getOptimalHint(activeArrows, width, height, objective = 'free_blue') {
+export function getOptimalHint(activeArrows, width, height, objective = 'free_blue', moveStep = null) {
   if (activeArrows.length === 0) return null;
   const activeMap = new Map(activeArrows.map((a) => [a.id, a]));
   const { occ, blockedBy, blocks } = buildBlockingGraph(activeArrows, width, height);
 
-  const free = activeArrows.filter((a) => checkArrowEscape(a, activeMap, occ, width, height).ok);
+  const free = activeArrows.filter((a) => checkArrowEscape(a, activeMap, occ, width, height, moveStep).ok);
   if (free.length === 0) return null;
 
   // 1. Save an imminent bomb first if it's free

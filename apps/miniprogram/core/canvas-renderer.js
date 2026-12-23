@@ -1255,7 +1255,8 @@ export class BoardRenderer {
 
       const isTwin = a.kind === 'twin';
       const isKeyLock = (a.kind === 'key' && partner.kind === 'lock') || (a.kind === 'lock' && partner.kind === 'key');
-      if (!isTwin && !isKeyLock) continue;
+      const isPrism = a.kind === 'prism' || partner.kind === 'prism';
+      if (!isTwin && !isKeyLock && !isPrism) continue;
 
       const isHovered = hoveredId === a.id || hoveredId === partner.id;
       if (isKeyLock && !isHovered) continue;
@@ -1266,7 +1267,13 @@ export class BoardRenderer {
       const [bx, by] = this.gridToScreen(midB[0], midB[1]);
 
       ctx.save();
-      ctx.strokeStyle = isTwin ? theme.twinTether : 'rgba(217, 119, 6, 0.42)';
+      ctx.strokeStyle = isTwin
+        ? theme.twinTether
+        : isPrism
+          ? isHovered
+            ? 'rgba(20, 184, 166, 0.82)'
+            : 'rgba(20, 184, 166, 0.34)'
+          : 'rgba(217, 119, 6, 0.42)';
       ctx.lineWidth = isHovered ? 2.2 : 1.3;
       ctx.setLineDash([5, 5]);
       ctx.lineDashOffset = -nowSec * 18;
@@ -1298,7 +1305,10 @@ export class BoardRenderer {
     let glowBlur = 0;
     let widthMul = 1;
 
-    if (arrow.kind === 'blue') {
+    if (arrow.mistCovered) {
+      color = theme.isDark ? '#64748B' : '#94A3B8';
+      widthMul = 1.06;
+    } else if (arrow.kind === 'blue') {
       color = theme.blue;
       glowColor = theme.blueGlow;
       glowBlur = 10;
@@ -1334,6 +1344,25 @@ export class BoardRenderer {
       glowColor = 'rgba(6, 182, 212, 0.34)';
       glowBlur = 7 + Math.sin(nowSec * 5.5) * 2;
       widthMul = 1.14;
+    } else if (arrow.kind === 'prism') {
+      color = theme.isDark ? '#2DD4BF' : '#0D9488';
+      glowColor = 'rgba(20, 184, 166, 0.36)';
+      glowBlur = 7;
+      widthMul = 1.14;
+    } else if (arrow.kind === 'gate') {
+      const phase = ((state.moves || 0) % 2 === 0) ? 'even' : 'odd';
+      const gateOpen = Boolean(arrow.gateUnlocked) || phase === (arrow.gatePhase || 'even');
+      color = gateOpen ? (theme.isDark ? '#34D399' : '#059669') : (theme.isDark ? '#FB7185' : '#9F1239');
+      if (gateOpen) {
+        glowColor = 'rgba(16, 185, 129, 0.34)';
+        glowBlur = 6;
+      }
+      widthMul = 1.12;
+    } else if (arrow.kind === 'pierce') {
+      color = theme.isDark ? '#818CF8' : '#4F46E5';
+      glowColor = 'rgba(245, 158, 11, 0.42)';
+      glowBlur = 8 + Math.sin(nowSec * 6) * 2;
+      widthMul = 1.18;
     }
 
     if (arrow.flashTimer > 0) {
@@ -1448,8 +1477,15 @@ export class BoardRenderer {
       ctx.restore();
     }
 
-    // 冰封晶体外壳
-    if (arrow.kind === 'ice' && (arrow.iceCount || 0) > 0) {
+    // 冰封晶体外壳 / 迷雾水墨云罩
+    if (arrow.mistCovered) {
+      ctx.save();
+      ctx.strokeStyle = theme.isDark ? 'rgba(148, 163, 184, 0.34)' : 'rgba(148, 163, 184, 0.42)';
+      ctx.lineWidth = strokeW * 2.75;
+      this._traceRoundedScreenPath(ctx, pts, alreadySimplified);
+      ctx.stroke();
+      ctx.restore();
+    } else if (arrow.kind === 'ice' && (arrow.iceCount || 0) > 0) {
       ctx.save();
       ctx.strokeStyle = theme.iceShell;
       ctx.lineWidth = strokeW * 2.85;
@@ -1471,7 +1507,14 @@ export class BoardRenderer {
 
     ctx.strokeStyle = color;
     ctx.lineWidth = strokeW;
-    if (arrow.kind === 'lock' && !arrow.keyUnlocked) {
+    const gateClosed =
+      !arrow.mistCovered &&
+      arrow.kind === 'gate' &&
+      !arrow.gateUnlocked &&
+      (((state.moves || 0) % 2 === 0 ? 'even' : 'odd') !== (arrow.gatePhase || 'even'));
+    if (arrow.mistCovered) {
+      ctx.setLineDash([this.cellSize * 0.22, this.cellSize * 0.16]);
+    } else if ((arrow.kind === 'lock' && !arrow.keyUnlocked) || gateClosed) {
       ctx.setLineDash([this.cellSize * 0.26, this.cellSize * 0.15]);
     } else if (this.colorblindMode && arrow.kind === 'bomb') {
       ctx.setLineDash([this.cellSize * 0.34, this.cellSize * 0.14, this.cellSize * 0.1, this.cellSize * 0.14]);
@@ -1495,7 +1538,7 @@ export class BoardRenderer {
       ctx.fill();
     }
 
-    // 燕尾流线雕塑箭头（比生硬三角更有锐气与高级感）
+    // 燕尾流线雕塑箭头（迷雾暗箭隐藏箭尖方向，改绘水墨圆珠待拨云见箭！）
     const [hx, hy] = this.gridToScreen(headGx, headGy);
     const tipLen = this.cellSize * (arrow.kind === 'blue' ? 0.38 : 0.33);
     const backLen = this.cellSize * (arrow.kind === 'blue' ? 0.24 : 0.22);
@@ -1505,13 +1548,19 @@ export class BoardRenderer {
     const py = dx;
 
     ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.moveTo(hx + dx * tipLen, hy + dy * tipLen);
-    ctx.lineTo(hx - dx * backLen + px * wingHalf, hy - dy * backLen + py * wingHalf);
-    ctx.lineTo(hx - dx * notchLen, hy - dy * notchLen);
-    ctx.lineTo(hx - dx * backLen - px * wingHalf, hy - dy * backLen - py * wingHalf);
-    ctx.closePath();
-    ctx.fill();
+    if (arrow.mistCovered) {
+      ctx.beginPath();
+      ctx.arc(hx, hy, Math.max(3.2, strokeW * 0.85), 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(hx + dx * tipLen, hy + dy * tipLen);
+      ctx.lineTo(hx - dx * backLen + px * wingHalf, hy - dy * backLen + py * wingHalf);
+      ctx.lineTo(hx - dx * notchLen, hy - dy * notchLen);
+      ctx.lineTo(hx - dx * backLen - px * wingHalf, hy - dy * backLen - py * wingHalf);
+      ctx.closePath();
+      ctx.fill();
+    }
 
     // 皮肤箭锋高光镶边（非经典素墨皮肤时绘制精致箭尖纹饰）
     if (skin.accent && arrow.kind === 'normal') {
@@ -1555,7 +1604,7 @@ export class BoardRenderer {
     ctx.shadowOffsetY = 0;
 
     if (arrow.state !== 'exiting') {
-      this._drawSpecialBadge(ctx, arrow, u, L, dx, dy, color, theme);
+      this._drawSpecialBadge(ctx, arrow, u, L, dx, dy, color, theme, state);
     }
 
     ctx.restore();
@@ -1592,15 +1641,19 @@ export class BoardRenderer {
     ctx.lineTo(screenPts[n - 1][0], screenPts[n - 1][1]);
   }
 
-  _drawSpecialBadge(ctx, arrow, u, L, dx, dy, color, theme) {
-    const isIce = arrow.kind === 'ice' && (arrow.iceCount || 0) > 0;
-    const isLock = arrow.kind === 'lock' && !arrow.keyUnlocked;
-    const isKey = arrow.kind === 'key';
-    const isBomb = arrow.kind === 'bomb';
-    const isTwin = arrow.kind === 'twin';
-    const isChime = arrow.kind === 'chime';
-    const isPitch = arrow.kind === 'pitch';
-    if (!isIce && !isLock && !isKey && !isBomb && !isTwin && !isChime && !isPitch) return;
+  _drawSpecialBadge(ctx, arrow, u, L, dx, dy, color, theme, state = null) {
+    const isMist = Boolean(arrow.mistCovered);
+    const isIce = !isMist && arrow.kind === 'ice' && (arrow.iceCount || 0) > 0;
+    const isLock = !isMist && arrow.kind === 'lock' && !arrow.keyUnlocked;
+    const isKey = !isMist && arrow.kind === 'key';
+    const isBomb = !isMist && arrow.kind === 'bomb';
+    const isTwin = !isMist && arrow.kind === 'twin';
+    const isChime = !isMist && arrow.kind === 'chime';
+    const isPitch = !isMist && arrow.kind === 'pitch';
+    const isPrism = !isMist && arrow.kind === 'prism';
+    const isGate = !isMist && arrow.kind === 'gate';
+    const isPierce = !isMist && arrow.kind === 'pierce';
+    if (!isMist && !isIce && !isLock && !isKey && !isBomb && !isTwin && !isChime && !isPitch && !isPrism && !isGate && !isPierce) return;
 
     // 缓存最长直段锚点，确保机关徽章端正镶嵌于直段中心，绝不压在丑陋的拐角上！
     if (arrow._badgeAnchor == null || arrow._badgeAnchorLen !== arrow.cells.length) {
@@ -1634,18 +1687,31 @@ export class BoardRenderer {
       return;
     }
 
-    ctx.fillStyle = isBomb
-      ? '#DC2626'
-      : isIce
-        ? '#0284C7'
-        : isChime
-          ? '#EAB308'
-          : isPitch
-            ? '#0891B2'
-            : isKey
-              ? '#F59E0B'
-              : '#92400E';
-    ctx.strokeStyle = theme.badgeBg;
+    const curMoves = state ? state.moves || 0 : 0;
+    const gateOpen = isGate && (Boolean(arrow.gateUnlocked) || ((curMoves % 2 === 0 ? 'even' : 'odd') === (arrow.gatePhase || 'even')));
+
+    ctx.fillStyle = isMist
+      ? '#64748B'
+      : isBomb
+        ? '#DC2626'
+        : isIce
+          ? '#0284C7'
+          : isChime
+            ? '#EAB308'
+            : isPitch
+              ? '#0891B2'
+              : isPrism
+                ? '#0D9488'
+                : isGate
+                  ? gateOpen
+                    ? '#059669'
+                    : '#9F1239'
+                  : isPierce
+                    ? '#4F46E5'
+                    : isKey
+                      ? '#F59E0B'
+                      : '#92400E';
+    ctx.strokeStyle = isPierce ? '#FDE047' : theme.badgeBg;
     ctx.lineWidth = 2;
 
     // 色弱友好模式：为不同机关绘制独特几何底框（炸弹=三角、冰封=菱形、锁门=方形、钥匙=六边形）
@@ -1678,11 +1744,14 @@ export class BoardRenderer {
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = isChime ? '#1E293B' : '#FFFFFF';
+    ctx.fillStyle = isChime ? '#1E293B' : isPierce ? '#FDE047' : '#FFFFFF';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
-    if (isIce || isBomb) {
+    if (isMist) {
+      ctx.font = `bold ${Math.round(r * 1.25)}px sans-serif`;
+      ctx.fillText('?', bx, by + 0.5);
+    } else if (isIce || isBomb) {
       const label = isIce ? String(arrow.iceCount) : String(arrow.bombFuse);
       ctx.font = `bold ${Math.round(r * 1.22)}px sans-serif`;
       ctx.fillText(label, bx, by + (this.colorblindMode && isBomb ? 2 : 0.5));
@@ -1692,6 +1761,15 @@ export class BoardRenderer {
     } else if (isChime) {
       ctx.font = `bold ${Math.round(r * 1.32)}px sans-serif`;
       ctx.fillText('♪', bx, by + 0.5);
+    } else if (isPrism) {
+      ctx.font = `bold ${Math.round(r * 1.15)}px sans-serif`;
+      ctx.fillText('⇄', bx, by + 0.5);
+    } else if (isGate) {
+      ctx.font = `bold ${Math.round(r * 1.08)}px sans-serif`;
+      ctx.fillText((arrow.gatePhase || 'even') === 'odd' ? '奇' : '偶', bx, by + 0.5);
+    } else if (isPierce) {
+      ctx.font = `bold ${Math.round(r * 1.2)}px sans-serif`;
+      ctx.fillText('≫', bx, by + 0.5);
     } else if (isKey) {
       ctx.strokeStyle = '#FFFFFF';
       ctx.lineWidth = 1.6;

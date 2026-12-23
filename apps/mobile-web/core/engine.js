@@ -87,6 +87,7 @@ import {
   MAX_DAILY_STREAK_TICKET_REFUNDS,
   MAX_DAILY_TICKET_AD_REFILLS,
   SEASON_MILESTONES,
+  SEASON_MUTATORS,
   SEASON_TIERS,
   settleSeasonMatch,
   TICKET_COIN_REFILL_COST,
@@ -121,6 +122,7 @@ export {
   drawLuckyTicketBuff,
   MAX_DAILY_SEASON_COINS,
   SEASON_MILESTONES,
+  SEASON_MUTATORS,
   SEASON_TIERS,
   getRankFromTotalStars,
   getSeasonDaysLeft,
@@ -239,6 +241,34 @@ export const MECHANIC_INTRO_CARDS = {
     title: '新玩法 · 听音复刻',
     summary: '开局会示范一句旋律：标着 ♪ 的青色音符箭按顺序依次发光并奏响。记住顺序，再按同样顺序把它们放飞，就能把旋律原样奏回来！',
     tip: '普通黑箭可以随时放飞来开路；音符箭放错顺序会扣 1 颗心并自动重放示范。记不住时点「🎧 重听」。',
+  },
+  prism: {
+    id: 'prism',
+    icon: '🧭',
+    title: '新机关 · 转向棱镜箭',
+    summary: '青碧色带 ⇄ 徽章的棱镜箭与另一支目标箭通过光束相连：放飞棱镜箭后，目标箭会瞬间远程翻转首尾朝向，为你开辟全新逃生路线！',
+    tip: '悬停棱镜箭时会高亮连线标出配对目标箭，请先预判翻转后的逃出方向。',
+  },
+  gate: {
+    id: 'gate',
+    icon: '🚧',
+    title: '新机关 · 节拍闸门箭',
+    summary: '带有「奇 / 偶」节拍灯的闸门箭会随你的操作步数交替开关：绿灯时畅通可飞，红灯时暂闭，下一拍自动开启！',
+    tip: '点击红灯关闭的闸门箭不会扣心，先放飞 1 支其他箭切换节拍即可通行。',
+  },
+  pierce: {
+    id: 'pierce',
+    icon: '🌀',
+    title: '新机关 · 穿云破障箭',
+    summary: '靛蓝镶金的 ≫ 穿云箭锋芒毕露：即使前方有 1 支箭头挡路也能凌空穿云直飞，并顺势融化穿透目标 2 层冰封！',
+    tip: '若前方有 2 支或以上阻挡则仍无法穿透，善用穿云箭往往能省出 2~3 步神速破局。',
+  },
+  mist: {
+    id: 'mist',
+    icon: '🌫',
+    title: '新机关 · 迷雾暗箭',
+    summary: '笼罩在水墨云雾中的「?」暗箭隐藏了箭头朝向与属性：放飞周围 2 格内任意箭头即可吹散云雾，露出真容！',
+    tip: '也可以开启射线或靠空间推理直接放飞暗箭，云散时还会伴随清风特效。',
   },
 };
 
@@ -1440,7 +1470,7 @@ export class ArrowChimeEngine {
         realmShort: realm ? `${realm.badge}${realm.short}` : '工坊',
       };
     });
-    const coreMechIds = ['keys', 'ice', 'bombs', 'twins', 'chimes', 'pitches'];
+    const coreMechIds = ['keys', 'ice', 'bombs', 'twins', 'chimes', 'pitches', 'prism', 'gate', 'pierce', 'mist'];
     const mechanics = coreMechIds
       .map((id) => MECHANIC_INTRO_CARDS[id])
       .filter(Boolean)
@@ -2437,12 +2467,28 @@ export class ArrowChimeEngine {
     const progressRatio = won ? 1 : Math.min(0.99, clearedArrows / totalArrows);
     const leadSec = won ? Math.max(0, Number((sm.ghost.finishSec - s.elapsedSec).toFixed(1))) : 0;
 
-    // 🎲 应用本局激活的奇遇锦囊（🔥 勇者暴击：胜局额外 +50 勇者积分）
+    // 🎲 应用本局激活的奇遇锦囊 + 🎭 每月赛季专属词缀结算加成
     const activeBuff = s.activeTicketBuff || null;
+    const activeMut = s.spec?.seasonMutator || getSeasonMeta(sm.seasonKey || sv.seasonKey).mutator || null;
     let buffBraveryBonus = 0;
     if (won && activeBuff && activeBuff.id === 'bravery_burst') {
       sv.bravery = (sv.bravery || 0) + 50;
-      buffBraveryBonus = 50;
+      buffBraveryBonus += 50;
+    }
+    if (won && activeMut) {
+      if (activeMut.id === 'combo_bravery' && (s.maxCombo || 0) >= 5) {
+        sv.bravery = (sv.bravery || 0) + 25;
+        buffBraveryBonus += 25;
+      } else if (activeMut.id === 'par_bravery' && s.moves > 0 && s.moves <= s.parMoves) {
+        sv.bravery = (sv.bravery || 0) + 35;
+        buffBraveryBonus += 35;
+      } else if (activeMut.id === 'brilliant_boost' && sm.brilliantTriggered) {
+        sv.bravery = (sv.bravery || 0) + 15;
+        buffBraveryBonus += 15;
+      } else if (activeMut.id === 'festival_all') {
+        sv.bravery = (sv.bravery || 0) + 20;
+        buffBraveryBonus += 20;
+      }
     }
 
     const { nextState, summary } = settleSeasonMatch(sv, {
@@ -2470,6 +2516,11 @@ export class ArrowChimeEngine {
       if (activeBuff && activeBuff.id === 'double_bounty') {
         buffCoinsBonus = coinsEarned + 15;
         coinsEarned += buffCoinsBonus;
+      }
+      if (activeMut && activeMut.id === 'golden_bounty') {
+        coinsEarned += 5;
+      } else if (activeMut && activeMut.id === 'festival_all') {
+        coinsEarned += 4;
       }
       this.save.coins += coinsEarned;
     }
@@ -3612,6 +3663,26 @@ export class ArrowChimeEngine {
     const isEndgame = mode === 'endgame';
     const relayLives = relayOpt ? Math.max(1, Math.min(3, Number(relayOpt.lives) || 3)) : 0;
 
+    // 🎭 赛季专属环境词缀开局加成
+    const seasonMutator =
+      mode === 'season' && !isShareChallenge
+        ? built.spec.seasonMutator || getSeasonMeta(built.spec.seasonKey || this._getSeasonKey()).mutator
+        : null;
+    if (seasonMutator && seasonMutator.id === 'frost_thaw') {
+      for (const a of runtimeArrows) {
+        if (a.kind === 'ice' && (a.iceCount || 0) > 0) {
+          a.iceCount = Math.max(0, a.iceCount - 1);
+        }
+      }
+    }
+    if (seasonMutator && seasonMutator.id === 'swift_start') {
+      preCharge = Math.max(preCharge, 25);
+    } else if (seasonMutator && seasonMutator.id === 'festival_all') {
+      preCharge = Math.max(preCharge, 20);
+    }
+    const seasonMutTimeBonus = seasonMutator && seasonMutator.id === 'tidal_time' ? 10 : 0;
+    const seasonMutReverseBonus = seasonMutator && seasonMutator.id === 'master_reverse' ? 1 : 0;
+
     // 🎲 应用已装备的幸运奇遇锦囊（仅限竞技模式且非好友分享/续波）
     const activeTicketBuff =
       !isShareChallenge && !options.continueRush && (mode === 'season' || mode === 'rush' || mode === 'tower')
@@ -3620,7 +3691,8 @@ export class ArrowChimeEngine {
     if (mode === 'rush' && !options.continueRush && activeTicketBuff && activeTicketBuff.id === 'chrono_sand') {
       this.rushTimeLeft = 72.0;
     }
-    const seasonTimeBonus = mode === 'season' && activeTicketBuff && activeTicketBuff.id === 'chrono_sand' ? 12 : 0;
+    const seasonTimeBonus =
+      (mode === 'season' && activeTicketBuff && activeTicketBuff.id === 'chrono_sand' ? 12 : 0) + seasonMutTimeBonus;
     const seasonGhostDelay = mode === 'season' && activeTicketBuff && activeTicketBuff.id === 'chrono_sand' ? 4 : 0;
     const ticketShieldReady = Boolean(activeTicketBuff && activeTicketBuff.id === 'guardian_shield');
     const seasonGhost =
@@ -3742,7 +3814,8 @@ export class ArrowChimeEngine {
         isEndgame || relayOpt
           ? 0
           : (built.spec.reverseCharges != null ? built.spec.reverseCharges : mode === 'rush' ? 1 : 2) +
-            (hasIronAegis ? 1 : 0),
+            (hasIronAegis ? 1 : 0) +
+            seasonMutReverseBonus,
       spec: built.spec,
       shape: built.shape,
       musicTier: 0,
@@ -3854,6 +3927,10 @@ export class ArrowChimeEngine {
       ['bombs', (a) => a.kind === 'bomb'],
       ['twins', (a) => a.kind === 'twin'],
       ['chimes', (a) => a.kind === 'chime'],
+      ['prism', (a) => a.kind === 'prism'],
+      ['gate', (a) => a.kind === 'gate'],
+      ['pierce', (a) => a.kind === 'pierce'],
+      ['mist', (a) => Boolean(a.mistCovered)],
       this.mode === 'echo' ? ['echo', (a) => a.kind === 'pitch'] : ['pitches', (a) => a.kind === 'pitch'],
     ];
     for (const [mechId, pred] of checks) {
@@ -3993,7 +4070,7 @@ export class ArrowChimeEngine {
     if (objective === 'echo' && s.echo) {
       return getEchoHint(active, s.width, s.height, s.nextPitchOrder || 1);
     }
-    return getOptimalHint(active, s.width, s.height, objective);
+    return getOptimalHint(active, s.width, s.height, objective, s.moves);
   }
 
   // ───────────────────────── 👥 群接龙破阵 ─────────────────────────
@@ -4582,6 +4659,9 @@ export class ArrowChimeEngine {
         iceCount: a.iceCount || 0,
         bombFuse: a.bombFuse || 0,
         keyUnlocked: a.keyUnlocked,
+        gatePhase: a.gatePhase,
+        gateUnlocked: Boolean(a.gateUnlocked),
+        mistCovered: Boolean(a.mistCovered),
         _pitchCoinGranted: Boolean(a._pitchCoinGranted),
         state: a.state === 'exiting' || a.state === 'gone' ? 'gone' : 'idle',
         cells: a.cells.map((c) => [c[0], c[1]]),
@@ -4615,7 +4695,8 @@ export class ArrowChimeEngine {
       new Map(active.map((a) => [a.id, a])),
       buildOccupancyGrid(active, s.width, s.height),
       s.width,
-      s.height
+      s.height,
+      s.moves
     );
     s.preview = {
       arrowId: arrow.id,
@@ -4636,7 +4717,9 @@ export class ArrowChimeEngine {
         ? `❄ 冰封中：再放飞 ${res.iceCount} 支其它箭即可解冻`
         : res.reason === 'locked'
           ? '🔒 上锁中：先放飞对应的钥匙箭'
-          : res.reason === 'twin_blocked'
+          : res.reason === 'gate_closed'
+            ? `🚧 节拍闸门关闭：须在${res.gatePhase === 'odd' ? '单数' : '双数'}步通行`
+            : res.reason === 'twin_blocked'
             ? '👯 双子箭的另一支前方被挡住了'
             : '';
     if (why) this._ignoredInputFeedback(why, `preview_${res.reason}`);
@@ -4742,7 +4825,7 @@ export class ArrowChimeEngine {
       const active = this.getActiveArrows();
       const activeMap = new Map(active.map((a) => [a.id, a]));
       const occ = buildOccupancyGrid(active, s.width, s.height);
-      const check = checkArrowEscape(hit, activeMap, occ, s.width, s.height);
+      const check = checkArrowEscape(hit, activeMap, occ, s.width, s.height, s.moves);
       if (!check.ok) {
         // 正常解谜期若顺着受阻箭方向精准强拨，触发公平阻挡反馈（避免乱划清屏作弊）
         if (!isFreeBonusStrum && check.reason === 'blocked' && dirDot >= 0.68 && this._lastStrumBounceId !== hit.id) {
@@ -4760,7 +4843,7 @@ export class ArrowChimeEngine {
         this.save.stats.maxStrumEver = this._strumCountInGesture;
       }
       this._recordDailyQuest('maxStrum', this._strumCountInGesture, 'max');
-      this.launchArrowEscape(hit, activeMap, { isStrum: true });
+      this.launchArrowEscape(hit, activeMap, { isStrum: true, escapeCheck: check });
 
       if (this._strumCountInGesture === 4) {
         const [hx, hy] = getHead(hit);
@@ -4818,10 +4901,18 @@ export class ArrowChimeEngine {
     const active = this.getActiveArrows();
     const activeMap = new Map(active.map((a) => [a.id, a]));
     const occ = buildOccupancyGrid(active, this.state.width, this.state.height);
-    const check = checkArrowEscape(arrow, activeMap, occ, this.state.width, this.state.height);
+    const check = checkArrowEscape(arrow, activeMap, occ, this.state.width, this.state.height, this.state.moves);
 
     if (check.ok) {
-      this.launchArrowEscape(arrow, activeMap, { wasHintedArrow });
+      this.launchArrowEscape(arrow, activeMap, { wasHintedArrow, escapeCheck: check });
+    } else if (check.reason === 'gate_closed') {
+      arrow.flashTimer = 0.28;
+      arrow.flashColor = '#F43F5E';
+      if (arrow.mistCovered) arrow.mistCovered = false;
+      this.audio.playBlocked?.();
+      this.haptic.light?.();
+      const mid = arrow.cells[Math.floor(arrow.cells.length / 2)];
+      this.spawnFloatText(mid[0], mid[1], `🚧 ${check.gatePhase === 'odd' ? '单数' : '双数'}步开闸!`, '#E11D48');
     } else if (check.reason === 'ice') {
       arrow.flashTimer = 0.25;
       arrow.flashColor = '#38BDF8';
@@ -4849,6 +4940,10 @@ export class ArrowChimeEngine {
         this.triggerBlockedBounce(arrow, check, false);
       }
     } else {
+      if (arrow.mistCovered) {
+        arrow.mistCovered = false;
+        this.state.boardRevision = (this.state.boardRevision || 0) + 1;
+      }
       this.triggerBlockedBounce(arrow, check, false);
     }
   }
@@ -4889,7 +4984,7 @@ export class ArrowChimeEngine {
     const activeAfter = this.getActiveArrows();
     const activeMap = new Map(activeAfter.map((a) => [a.id, a]));
     const occ = buildOccupancyGrid(activeAfter, this.state.width, this.state.height);
-    const nowFree = checkArrowEscape(arrow, activeMap, occ, this.state.width, this.state.height).ok;
+    const nowFree = checkArrowEscape(arrow, activeMap, occ, this.state.width, this.state.height, this.state.moves).ok;
     this.spawnFloatText(hx, hy, nowFree ? '🔄 反转畅通!' : '🔄 已反转', '#7C3AED');
     this.emitHud();
   }
@@ -4900,8 +4995,12 @@ export class ArrowChimeEngine {
     const activeBeforeList =
       !options.isChordBurst && !options.freeMove && !s.bonusClearing ? this.getActiveArrows() : null;
     const beforeFreeIds = activeBeforeList
-      ? new Set(getFreeArrows(activeBeforeList, s.width, s.height).map((a) => a.id))
+      ? new Set(getFreeArrows(activeBeforeList, s.width, s.height, s.moves).map((a) => a.id))
       : null;
+    const seasonMut =
+      this.mode === 'season' && !s.isShareChallenge
+        ? s.spec?.seasonMutator || getSeasonMeta(s.seasonMatch?.seasonKey || this._getSeasonKey()).mutator
+        : null;
 
     if (!options.skipUndo) {
       this._pushUndoSnapshot();
@@ -5019,6 +5118,11 @@ export class ArrowChimeEngine {
       } else if (this._hasTowerBlessing('strum_wind')) {
         gain = Math.round(gain * 1.35);
       }
+      if (seasonMut && seasonMut.id === 'harmony_surge') {
+        gain = Math.round(gain * 1.3);
+      } else if (seasonMut && seasonMut.id === 'chime_double' && firedChime) {
+        gain += 15;
+      }
       if (s.relay || (s.echo && !s.bonusClearing)) gain = 0; // 接龙/复刻不开放共鸣齐飞（逐支计数 / 不打乱听音）
       s.harmonyCharge = Math.min(100, s.harmonyCharge + gain);
       if (s.harmonyCharge >= 100 && !s.chordReady) {
@@ -5123,6 +5227,58 @@ export class ArrowChimeEngine {
         this.spawnFloatText(lMid[0], lMid[1], '🔓 已解锁!', '#D97706');
         this.audio.playKeyUnlock?.();
       }
+
+      // 🧭 转向棱镜箭：飞出时远程翻转配对目标箭的首尾朝向
+      if (a.kind === 'prism' && a.pairId != null && activeMap.has(a.pairId)) {
+        const targetArrow = activeMap.get(a.pairId);
+        if (targetArrow && targetArrow.state === 'idle') {
+          targetArrow.cells = targetArrow.cells.slice().reverse();
+          targetArrow._simplifiedGrid = null;
+          targetArrow._badgeAnchor = null;
+          targetArrow.mistCovered = false;
+          targetArrow.flashTimer = 0.5;
+          targetArrow.flashColor = '#14B8A6';
+          const pMid = a.cells[Math.floor(a.cells.length / 2)];
+          const tMid = targetArrow.cells[Math.floor(targetArrow.cells.length / 2)];
+          this.state.effects.push({
+            type: 'orb',
+            sx: pMid[0],
+            sy: pMid[1],
+            ex: tMid[0],
+            ey: tMid[1],
+            color: '#14B8A6',
+            age: 0,
+            life: 0.36,
+          });
+          this.spawnRing(tMid[0], tMid[1], '#14B8A6', 1.6, 2.4);
+          this.spawnFloatText(tMid[0], tMid[1], '🧭 棱镜转向!', '#0D9488');
+          this.audio.playReverse?.();
+        }
+      }
+    }
+
+    // 🌀 穿云箭穿透破障特效（融冰 -2 / 弹信 +1 / 共鸣 +10%）
+    const esc = options.escapeCheck;
+    if (esc && esc.reason === 'pierce' && esc.piercedId != null && activeMap.has(esc.piercedId)) {
+      const pierced = activeMap.get(esc.piercedId);
+      if (pierced && pierced.state === 'idle') {
+        const pMid = pierced.cells[Math.floor(pierced.cells.length / 2)];
+        pierced.mistCovered = false;
+        pierced.flashTimer = 0.45;
+        pierced.flashColor = '#F59E0B';
+        if (pierced.kind === 'ice' && (pierced.iceCount || 0) > 0) {
+          pierced.iceCount = Math.max(0, pierced.iceCount - 2);
+        } else if (pierced.kind === 'bomb') {
+          pierced.bombFuse = (pierced.bombFuse || 4) + 1;
+        }
+        this.spawnSparks(pMid[0], pMid[1], '#F59E0B', 14);
+        this.spawnRing(pMid[0], pMid[1], '#4F46E5', 1.6, 2.5);
+        this.spawnFloatText(pMid[0], pMid[1] - 0.35, '🌀 穿云破障!', '#4F46E5');
+        if (!s.relay && !(s.echo && !s.bonusClearing)) {
+          s.harmonyCharge = Math.min(100, s.harmonyCharge + 10);
+          if (s.harmonyCharge >= 100 && !s.chordReady) s.chordReady = true;
+        }
+      }
     }
 
     // 更新冰封与炸弹（铃音箭释放时：冰封 -2，炸弹引信 +2！）
@@ -5130,9 +5286,10 @@ export class ArrowChimeEngine {
     let anyIceMelted = false;
     let anyIceCracked = false;
     let lowestBomb = Infinity;
-    const iceDelta = firedChime ? 2 : 1;
+    const iceDelta = firedChime ? (seasonMut && seasonMut.id === 'chime_double' ? 3 : 2) : 1;
 
     const hasFrostChimeSynergy = this._hasTowerSynergy('frost_chime');
+    const hasFrostThawMut = Boolean(seasonMut && seasonMut.id === 'frost_thaw');
     for (const rem of remainingActive) {
       if (rem.kind === 'ice' && (rem.iceCount || 0) > 0) {
         rem.iceCount = Math.max(0, rem.iceCount - iceDelta);
@@ -5142,8 +5299,8 @@ export class ArrowChimeEngine {
           anyIceMelted = true;
           this.spawnRing(mid[0], mid[1], '#0EA5E9', 1.15);
           this.spawnFloatText(mid[0], mid[1], '❄ 破冰!', '#0284C7');
-          if (hasFrostChimeSynergy && !s.chordReady) {
-            s.harmonyCharge = Math.min(100, s.harmonyCharge + 18);
+          if ((hasFrostChimeSynergy || hasFrostThawMut) && !s.chordReady) {
+            s.harmonyCharge = Math.min(100, s.harmonyCharge + (hasFrostChimeSynergy ? 18 : 12));
             if (s.harmonyCharge >= 100) s.chordReady = true;
           }
         } else {
@@ -5172,6 +5329,50 @@ export class ArrowChimeEngine {
       this.audio.playBombTick?.(lowestBomb <= 2);
     }
 
+    // 🌫 迷雾消散：任意箭飞出时吹散曼哈顿距离 <= 2 内的迷雾暗箭（且第4步起自由暗箭自动明朗）
+    if (remainingActive.some((r) => r.mistCovered)) {
+      const launchedCells = [];
+      for (const la of launching) {
+        for (const c of la.cells) launchedCells.push(c);
+      }
+      const curFreeIds =
+        s.moves >= 4 ? new Set(getFreeArrows(remainingActive, s.width, s.height, s.moves).map((a) => a.id)) : null;
+      for (const rem of remainingActive) {
+        if (!rem.mistCovered) continue;
+        let reveal = Boolean(curFreeIds && curFreeIds.has(rem.id));
+        if (!reveal) {
+          outerMist: for (const [rx, ry] of rem.cells) {
+            for (const [lx, ly] of launchedCells) {
+              if (Math.abs(rx - lx) + Math.abs(ry - ly) <= 2) {
+                reveal = true;
+                break outerMist;
+              }
+            }
+          }
+        }
+        if (reveal) {
+          rem.mistCovered = false;
+          const mMid = rem.cells[Math.floor(rem.cells.length / 2)];
+          this.spawnRing(mMid[0], mMid[1], '#94A3B8', 1.3, 2.0);
+          this.spawnFloatText(mMid[0], mMid[1], '🌫 云散见箭', '#475569');
+        }
+      }
+    }
+
+    // 🚧 节拍闸门终局防软锁：若场上无其他可走箭且仅有红灯闸门几何畅通，自动清音开闸
+    if (remainingActive.length > 0 && remainingActive.some((r) => r.kind === 'gate' && !r.gateUnlocked)) {
+      const freeNow = getFreeArrows(remainingActive, s.width, s.height, s.moves);
+      if (freeNow.length === 0) {
+        const freeNoGate = getFreeArrows(remainingActive, s.width, s.height, null);
+        if (freeNoGate.some((a) => a.kind === 'gate')) {
+          for (const g of remainingActive) {
+            if (g.kind === 'gate') g.gateUnlocked = true;
+          }
+          this.spawnFloatText(s.width * 0.5, s.height * 0.25, '🚧 终局清音开闸!', '#059669');
+        }
+      }
+    }
+
     // ✨「妙手破局」检测：不靠提示一手解放 ≥3 支原本受阻的箭头 → 金光夸赞 + 额外充能 + 打断关主蓄力！
     let scoredBrilliant = false;
     if (
@@ -5181,7 +5382,7 @@ export class ArrowChimeEngine {
       s.status === 'playing' &&
       remainingActive.length > 0
     ) {
-      const afterFree = getFreeArrows(remainingActive, s.width, s.height);
+      const afterFree = getFreeArrows(remainingActive, s.width, s.height, s.moves);
       const newlyFreed = afterFree.filter((a) => !beforeFreeIds.has(a.id)).length;
       if (newlyFreed >= 3) {
         scoredBrilliant = true;
@@ -5190,9 +5391,11 @@ export class ArrowChimeEngine {
         this.spawnRing(bhx, bhy, '#F59E0B', 2.4, 2.8);
         this.spawnFloatText(bhx, bhy - 0.7, `✨ 妙手破局! +${newlyFreed}路通`, '#D97706');
         if (!s.relay && !(s.echo && !s.bonusClearing)) {
-          s.harmonyCharge = Math.min(100, s.harmonyCharge + 12);
+          const brBonus = seasonMut && seasonMut.id === 'brilliant_boost' ? 30 : 12;
+          s.harmonyCharge = Math.min(100, s.harmonyCharge + brBonus);
           if (s.harmonyCharge >= 100 && !s.chordReady) s.chordReady = true;
         }
+        if (s.seasonMatch) s.seasonMatch.brilliantTriggered = true;
       }
     }
 
@@ -5319,7 +5522,7 @@ export class ArrowChimeEngine {
     }
     if (s.echo && s.echo.demoActive) return false;
 
-    const initialFree = getFreeArrows(this.getActiveArrows(), s.width, s.height);
+    const initialFree = getFreeArrows(this.getActiveArrows(), s.width, s.height, s.moves);
     if (initialFree.length === 0) {
       this.ui.onToast?.('当前暂无可直接齐飞的自由箭头！');
       return false;
@@ -5354,7 +5557,7 @@ export class ArrowChimeEngine {
       const active = this.getActiveArrows();
       if (active.length === 0) return;
       const best = isDomino
-        ? getFreeArrows(active, this.state.width, this.state.height).find((a) => a.kind === 'normal' && a.state === 'idle')
+        ? getFreeArrows(active, this.state.width, this.state.height, this.state.moves).find((a) => a.kind === 'normal' && a.state === 'idle')
         : this._bestHint(active, objective);
       if (!best || best.state !== 'idle') return;
       const activeMap = new Map(active.map((a) => [a.id, a]));
@@ -5461,6 +5664,9 @@ export class ArrowChimeEngine {
       arrow.iceCount = saved.iceCount;
       arrow.bombFuse = saved.bombFuse;
       arrow.keyUnlocked = saved.keyUnlocked;
+      arrow.gatePhase = saved.gatePhase;
+      arrow.gateUnlocked = Boolean(saved.gateUnlocked);
+      arrow.mistCovered = Boolean(saved.mistCovered);
       arrow._pitchCoinGranted = Boolean(saved._pitchCoinGranted);
       arrow.state = saved.state;
       arrow.cells = saved.cells.map((c) => [c[0], c[1]]);

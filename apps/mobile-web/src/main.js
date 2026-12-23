@@ -1698,7 +1698,9 @@ class MobileApp {
     } else {
       this.dom.seasonPromoPill.classList.add('hidden');
     }
-    this.dom.seasonTagline.textContent = st.streak >= 2 ? `🔥 当前 ${st.streak} 连胜 · 勇者积分加成中` : st.meta.tagline;
+    const mut = st.meta.mutator;
+    const mutTxt = mut ? `${mut.icon} 赛季词缀【${mut.name}】：${mut.desc}` : st.meta.tagline;
+    this.dom.seasonTagline.textContent = st.streak >= 2 ? `🔥 当前 ${st.streak} 连胜 · ${mutTxt}` : mutTxt;
 
     const brPct = Math.min(100, Math.round(((st.bravery || 0) / Math.max(1, st.braveryCap || 100)) * 100));
     this.dom.seasonBraveryLabel.textContent = `🛡 勇者积分 ${st.bravery}/${st.braveryCap}`;

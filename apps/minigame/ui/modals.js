@@ -1727,6 +1727,7 @@ function renderLevelsModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
       { id: 'chime', lbl: '🔔 铃音融冰阵' },
       { id: 'basic', lbl: '🔑 钥匙+冰封+铃音' },
       { id: 'all', lbl: '🔥 全系复合机关' },
+      { id: 'spatial', lbl: '🧭 空间奇阵(棱镜/闸门/穿云/迷雾)' },
     ];
     const tIdx = Math.max(0, twistOptions.findIndex((t) => t.id === co.twistPreset));
     drawStepper(
@@ -3063,9 +3064,11 @@ function renderSeasonHubModal(app, ctx, W, mx, my, mw, mh, snap) {
         heroY + 81
       );
     } else {
-      ctx.fillStyle = '#E2E8F0';
-      ctx.font = '11px sans-serif';
-      const streakStr = st.streak >= 2 ? `🔥 当前 ${st.streak} 连胜 · 勇者加成中` : meta.tagline;
+      ctx.fillStyle = '#FEF08A';
+      ctx.font = 'bold 10px sans-serif';
+      const mut = meta.mutator;
+      const mutStr = mut ? `${mut.icon}季词缀·${mut.name}：${mut.desc}` : meta.tagline;
+      const streakStr = st.streak >= 2 ? `🔥 ${st.streak}连胜 · ${mut ? `${mut.icon}${mut.name}` : meta.tagline}` : mutStr;
       ctx.fillText(fitCanvasText(ctx, streakStr, mw - 124), tx, heroY + 80);
     }
 
