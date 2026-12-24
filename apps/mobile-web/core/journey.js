@@ -70,7 +70,7 @@ export const JOURNEY_UNLOCK_INFO = {
   daily: { icon: '📅', name: '每日挑战', pitch: '每天一道全球同题，连签拿奖励' },
   echo: { icon: '🎧', name: '听音复刻', pitch: '听一句名曲，按顺序把它奏回来' },
   relay: { icon: '👥', name: '群接龙破阵', pitch: '每人 4 支箭，和群友接力救蓝箭' },
-  twist: { icon: '🧩', name: '机关奇遇', pitch: '钥匙、冰封、炸弹等六大机关轮番登场' },
+  twist: { icon: '🧩', name: '机关奇遇', pitch: '金钥、冰封、棱镜、穿云等十大机关轮番登场' },
   weekly: { icon: '🗓', name: '每周试炼', pitch: '一周一题的高难同题挑战' },
   concert: { icon: '🎼', name: '音律乐章', pitch: '踩着真节拍放飞，冲击 SSS 评级' },
   rush: { icon: '⚡', name: '限时冲刺', pitch: '60 秒连闯，越快越高分' },

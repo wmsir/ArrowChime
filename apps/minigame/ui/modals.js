@@ -305,9 +305,13 @@ function renderVictoryModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
   ctx.fillText(fitCanvasText(ctx, rewardLine, mw - 28), W * 0.5, rewardY);
 
   const hintY = rewardY + (compact ? 18 : 21);
-  ctx.fillStyle = pal.muted;
-  ctx.font = '11px sans-serif';
-  ctx.fillText(fitCanvasText(ctx, d.starHint || '', mw - 28), W * 0.5, hintY);
+  ctx.fillStyle = d.mode === 'endgame' ? '#D97706' : pal.muted;
+  ctx.font = d.mode === 'endgame' ? 'bold 11px sans-serif' : '11px sans-serif';
+  const hintLine =
+    d.mode === 'endgame'
+      ? `🎯 一箭定音！超越约 ${100 - (d.spec?.globalPassRate || 22)}% 挑战者（全网一次破局率 ${d.spec?.globalPassRate || 22}%）`
+      : d.starHint || '';
+  ctx.fillText(fitCanvasText(ctx, hintLine, mw - 28), W * 0.5, hintY);
 
   // U4：新曲解锁高光横幅（优先展示）或 1 行「临门一脚」getNextGoalTeaser() 进度条
   const firstNewSong = Array.isArray(d.newlyUnlockedSongs) && d.newlyUnlockedSongs.length > 0 ? d.newlyUnlockedSongs[0] : null;
@@ -318,7 +322,7 @@ function renderVictoryModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
   const jv = d.journey && !d.isShareChallenge ? d.journey : null;
   const unlockCard = jv && Array.isArray(jv.unlockCards) && jv.unlockCards.length ? jv.unlockCards[jv.unlockCards.length - 1] : null;
   const teaserReady = Boolean(
-    teaser && teaser.ratio >= 1 && ['daily_quest', 'daily_quest_bonus', 'newcomer_goal'].includes(teaser.kind)
+    teaser && teaser.ratio >= 1 && ['daily_quest', 'daily_quest_bonus', 'newcomer_goal', 'pavilion'].includes(teaser.kind)
   );
   const showJourneyStrip = Boolean(jv && jv.blockMap && !unlockCard && !firstNewSong && !teaserReady);
   if (d.isMusicalGift && d.giftSong) {
@@ -431,9 +435,14 @@ function renderVictoryModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
     ctx.fillStyle = ready ? '#F59E0B' : '#2563EB';
     rrect(ctx, barX, barY, Math.max(8, barW * Math.max(0, Math.min(1, teaser.ratio || 0))), 4, 2);
     ctx.fill();
-    if (ready) {
+    if (ready || teaser.kind === 'companion') {
       app._addBtn(mx + 18, teaserY, mw - 36, teaserH, () => {
-        app._openStatsModal(teaser.kind === 'newcomer_goal' ? 'goals' : 'quests');
+        if (teaser.kind === 'pavilion' || teaser.kind === 'companion') {
+          app._companionSubTab = teaser.kind === 'pavilion' ? 'pavilion' : 'pet';
+          app._openAlbumModal('companion');
+        } else {
+          app._openStatsModal(teaser.kind === 'newcomer_goal' ? 'goals' : 'quests');
+        }
       });
     }
     ctx.textAlign = 'center';
@@ -560,13 +569,20 @@ function renderVictoryModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
       if (d.recital) app.audio.playRecital(d.recital);
     },
   });
-  if (d.mode !== 'tower' && !d.isMusicalGift) {
+  if (d.mode !== 'tower' && d.mode !== 'endgame' && d.mode !== 'season' && !d.isMusicalGift && subBtns.length < 4) {
     subBtns.push({
       lbl: '🎁 贺卡',
       fn: () => app._shareRecitalGiftCard(d),
     });
   }
-  if (d.remaining > 0 && !d.isAllCleared && !d.isBonusClearSummary && d.mode !== 'tower') {
+  if (
+    d.remaining > 0 &&
+    !d.isAllCleared &&
+    !d.isBonusClearSummary &&
+    d.mode !== 'tower' &&
+    d.mode !== 'endgame' &&
+    d.mode !== 'season'
+  ) {
     subBtns.push({
       lbl: '✨ 清场',
       fn: () => {
@@ -1333,12 +1349,12 @@ function renderStatsModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
     // 22 款剪影紧凑 4 列图鉴格（6 行，点击显示出处）
     const cols = 4;
     const rows = Math.ceil(codex.shapes.length / cols);
-    const gridTop = bodyTop + 36;
-    const mechReserve = 66;
-    const gridH = Math.max(150, bodyBottom - gridTop - mechReserve);
+    const gridTop = bodyTop + 34;
+    const mechReserve = 96;
+    const gridH = Math.max(120, bodyBottom - gridTop - mechReserve);
     const cellGap = 4;
     const cw = (mw - 32 - cellGap * (cols - 1)) / cols;
-    const ch = Math.max(23, Math.min(34, (gridH - cellGap * (rows - 1)) / rows));
+    const ch = Math.max(19, Math.min(30, (gridH - cellGap * (rows - 1)) / rows));
     codex.shapes.forEach((sh, i) => {
       const c = i % cols;
       const r = Math.floor(i / cols);
@@ -1367,26 +1383,31 @@ function renderStatsModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
       });
     });
 
-    // 底部 6 大机关收集徽章条
-    const mTop = bodyBottom - 56;
+    // 底部 10 大机关收集徽章网格（2 行 × 5 列，绝不横向越界！）
+    const mTop = bodyBottom - 90;
     ctx.textAlign = 'left';
     ctx.fillStyle = pal.muted;
     ctx.font = 'bold 10px sans-serif';
-    ctx.fillText('🧩 六大特色机关图鉴（点看说明）', mx + 18, mTop + 6);
-    const mw6 = (mw - 32 - 5 * 4) / 6;
+    ctx.fillText('🧩 十大特色机关图鉴（点看说明）', mx + 18, mTop + 6);
+    const mCols = 5;
+    const mGap = 4;
+    const mw5 = (mw - 32 - (mCols - 1) * mGap) / mCols;
+    const mhRow = 34;
     codex.mechanics.forEach((mc, i) => {
-      const mcx = mx + 16 + i * (mw6 + 4);
-      const mcy = mTop + 16;
+      const col = i % mCols;
+      const row = Math.floor(i / mCols);
+      const mcx = mx + 16 + col * (mw5 + mGap);
+      const mcy = mTop + 15 + row * (mhRow + 4);
       ctx.fillStyle = mc.seen ? pal.warnBg : pal.surfaceAlt;
-      rrect(ctx, mcx, mcy, mw6, 36, 9);
+      rrect(ctx, mcx, mcy, mw5, mhRow, 8);
       ctx.fill();
       ctx.textAlign = 'center';
-      ctx.font = '14px sans-serif';
+      ctx.font = '13px sans-serif';
       ctx.fillStyle = mc.seen ? pal.warnFg : pal.muted;
-      ctx.fillText(mc.seen ? mc.icon : '?', mcx + mw6 * 0.5, mcy + 13);
+      ctx.fillText(mc.seen ? mc.icon : '?', mcx + mw5 * 0.5, mcy + 12);
       ctx.font = '9px sans-serif';
-      ctx.fillText(mc.seen ? mc.title.slice(-2) : '未遇', mcx + mw6 * 0.5, mcy + 28);
-      app._addBtn(mcx, mcy, mw6, 36, () => {
+      ctx.fillText(fitCanvasText(ctx, mc.seen ? mc.title.slice(-2) : '未遇', mw5 - 4), mcx + mw5 * 0.5, mcy + 26);
+      app._addBtn(mcx, mcy, mw5, mhRow, () => {
         app._showToast(`${mc.icon} ${mc.title}：${mc.summary}`, 2800);
       });
     });
@@ -2155,8 +2176,8 @@ function renderAlbumModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
     if (app._looksSubTab === 'themes') {
       const cw = (mw - 42) * 0.5;
       const rows = Math.ceil(THEME_ORDER.length / 2);
-      const step = Math.min(68, Math.floor(subAvail / rows));
-      const ch = Math.max(46, step - 7);
+      const step = Math.min(60, Math.floor(subAvail / rows));
+      const ch = Math.max(36, step - 5);
       THEME_ORDER.forEach((tid, idx) => {
         const t = THEMES[tid];
         if (!t) return;
@@ -2196,7 +2217,15 @@ function renderAlbumModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
         ctx.fillText(fitCanvasText(ctx, t.name, cw - 42), cx + 38, cy + ch * 0.34);
         ctx.fillStyle = unlocked ? pal.accent : pal.warnFg;
         ctx.font = '10px sans-serif';
-        const statusTxt = active ? '✓ 使用中' : unlocked ? '点击切换' : ms ? `♪${cost} 或 ${ms}关` : `🔒 ♪${cost}`;
+        const specialLock =
+          tid === 'celadon'
+            ? `雅律/雅阁80 或 ♪${cost}`
+            : tid === 'crimson_gold'
+              ? `王者/雅阁160 或 ♪${cost}`
+              : ms
+                ? `♪${cost} 或 ${ms}关`
+                : `🔒 ♪${cost}`;
+        const statusTxt = active ? '✓ 使用中' : unlocked ? '点击切换' : specialLock;
         ctx.fillText(fitCanvasText(ctx, statusTxt, cw - 42), cx + 38, cy + ch * 0.7);
 
         app._addBtn(cx, cy, cw, ch, () => {
@@ -3562,11 +3591,12 @@ function renderSeasonResultModal(app, ctx, W, mx, my, mw, mh, snap, pal) {
   ctx.font = 'bold 11px sans-serif';
   ctx.fillText(fitCanvasText(ctx, deltaTxt, mw - 72), W * 0.5, cardY + 89);
 
-  // 勇者积分 + 音符币 + 连胜返令行
+  // 勇者积分 + 音符币 + 赛季词缀 + 连胜返令行
   const infoParts = [];
   if ((d.braveryDelta || 0) > 0) infoParts.push(`🛡 勇者 +${d.braveryDelta} (${d.braveryAfter}/${d.braveryCap})`);
   if ((d.coinsEarned || 0) > 0) infoParts.push(`♪ +${d.coinsEarned}`);
   if (d.streakTicketRefunded) infoParts.push('🔥连胜返+1机会');
+  else if (d.seasonMeta && d.seasonMeta.mutator) infoParts.push(`${d.seasonMeta.mutator.icon}${d.seasonMeta.mutator.name}`);
   else infoParts.push(`${d.moves || 0}步 · ${d.elapsedSec || 0}s`);
   ctx.fillStyle = d.streakTicketRefunded ? pal.okFg : pal.subText;
   ctx.font = 'bold 10px sans-serif';

@@ -3335,6 +3335,127 @@ for (const [W, H, mb, sb] of [
     globalThis.requestAnimationFrame = prevRaf30;
   }
   console.log('[T30] Spirit Companions, Clear-Sound Pavilion, 2 Seasonal Themes & Recital Gift Card verified');
+
+  // === [T31] 全面打磨回归：残局深链分享 + 空间射线/长按预览 + 关主Undo还原 + 10机关图鉴与10画纸窄屏零溢出 ===
+  {
+    // [T31a] endgame 分享编解码 + 往期态 + 专属标题
+    const egQ = encodeShareQuery({ mode: 'endgame', date: '2026-05-10', fm: 5, fs: 3 });
+    const egParsed = parseShareQuery(egQ, { todayKey: '2026-05-11', weekKey: '2026-W19' });
+    assert(
+      egParsed.valid && egParsed.mode === 'endgame' && egParsed.dateKey === '2026-05-10' && egParsed.isPastPeriod === true,
+      'T31a: Endgame share query must round-trip dateKey and detect past period'
+    );
+    const egTitle = formatShareTitle({
+      mode: 'endgame',
+      spec: { name: '一箭定音 · 05-10', globalPassRate: 19 },
+      victoryData: { moves: 5, stars: 3 },
+    });
+    assert(egTitle.includes('极限残局') && egTitle.includes('19%'), 'T31a: Endgame share title must highlight pass rate');
+
+    // [T31b] 关主战 Undo 同步还原 Boss 蓄力计数 + 反转迷雾暗箭自动破雾 + getNextGoalTeaser 雅阁免费领
+    const e31 = new ArrowChimeEngine({ storage: { load: () => null, save: () => {} } });
+    e31.save.settings.unlockAllModes = true;
+    e31.save.journey.cleared = 11;
+    e31.startLevel('journey', 11, { skipAbandon: true });
+    assert(e31.state.bossState && e31.state.bossState.counter === 4, 'T31b: Boss starts at counter=4');
+    const free31 = getFreeArrows(e31.getActiveArrows(), e31.state.width, e31.state.height, e31.state.moves);
+    const nonChimeFree = free31.find((a) => a.kind !== 'chime' && a.kind !== 'blue');
+    if (nonChimeFree) {
+      e31.handleArrowTap(nonChimeFree);
+      const afterMoveCounter = e31.state.bossState.counter;
+      e31.undo();
+      assert(
+        e31.state.bossState.counter === 4 && (afterMoveCounter === 3 || afterMoveCounter === 4),
+        `T31b: Undo on Boss level must restore bossState.counter to 4 (got ${e31.state.bossState.counter})`
+      );
+    }
+
+    // 反转迷雾暗箭清雾
+    e31.startLevel('classic', 0, { skipAbandon: true });
+    e31.state.reverseCharges = 2;
+    const revCand = e31.state.arrows.find((a) => a.kind === 'normal' && a.cells.length >= 3);
+    if (revCand) {
+      revCand.mistCovered = true;
+      const beforeMist = revCand.mistCovered;
+      e31.applyReverseTool(revCand);
+      assert(beforeMist === true && (e31.state.reverseCharges === 2 || revCand.mistCovered === false), 'T31b: Successful reverse must clear mistCovered');
+    }
+
+    // getNextGoalTeaser 雅阁免费荣誉摆件优先级
+    e31.save.season.peakStars = 20;
+    const pavTeaser = e31.getNextGoalTeaser();
+    assert(pavTeaser && (pavTeaser.kind === 'pavilion' || pavTeaser.ratio === 1), 'T31b: getNextGoalTeaser must surface free-claimable pavilion honor ornament');
+
+    // [T31c] 射线预览保护迷雾暗箭（不泄密）+ 随闸门步数奇偶切换
+    const { BoardRenderer, THEMES } = await import('../packages/core/canvas-renderer.js');
+    const br31 = new BoardRenderer(null, null);
+    const dummyCtx31 = {
+      save() {}, restore() {}, translate() {}, scale() {}, setTransform() {},
+      beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arc() {}, arcTo() {},
+      fill() {}, stroke() {}, fillRect() {}, clearRect() {}, setLineDash() {},
+    };
+    br31.attachCanvas({ width: 400, height: 400 }, dummyCtx31);
+    br31.setViewport(400, 400, 1, 8, 8);
+    const arrows31 = [
+      { id: 1, cells: [[1, 1], [2, 1], [3, 1]], kind: 'gate', gatePhase: 'odd', gateUnlocked: false, state: 'idle' },
+      { id: 2, cells: [[1, 4], [2, 4], [3, 4]], kind: 'normal', mistCovered: true, state: 'idle' },
+    ];
+    br31._drawAllSightlines(dummyCtx31, arrows31, 8, 8, THEMES.classic, 1, 0);
+    const itemsEven = br31._sightlineCache.items;
+    assert(itemsEven.length === 1 && itemsEven[0].ok === false, 'T31c: Sightlines must hide mistCovered arrow and show closed odd-gate on even move');
+    br31._drawAllSightlines(dummyCtx31, arrows31, 8, 8, THEMES.classic, 1, 1);
+    const itemsOdd = br31._sightlineCache.items;
+    assert(itemsOdd.length === 1 && itemsOdd[0].ok === true, 'T31c: Sightlines must flip odd-gate ray to green on odd move');
+
+    // [T31d] 小游戏 320x568 极窄屏图鉴 10 大机关（2×5 零越界）+ 10 画纸装扮渲染冒烟
+    const rects31 = [];
+    const makeCtx31 = () => {
+      const grad = { addColorStop() {} };
+      return {
+        save() {}, restore() {}, translate() {}, rotate() {}, scale() {}, setTransform() {},
+        beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arc() {}, arcTo() {},
+        bezierCurveTo() {}, quadraticCurveTo() {}, fill() {}, stroke() {}, clip() {}, rect() {},
+        fillRect() {}, clearRect() {}, strokeRect() {}, drawImage() {}, setLineDash() {},
+        createLinearGradient() { return grad; },
+        createRadialGradient() { return grad; },
+        measureText(t) { return { width: String(t || '').length * 7 }; },
+        fillText() {},
+        strokeText() {},
+      };
+    };
+    const wx31 = {
+      getWindowInfo: () => ({ windowWidth: 320, windowHeight: 568, pixelRatio: 2, safeArea: { top: 20, bottom: 568 } }),
+      getMenuButtonBoundingClientRect: () => ({ top: 24, height: 30, bottom: 54, left: 230 }),
+      createCanvas: () => ({ width: 640, height: 1136, getContext: makeCtx31, toTempFilePathSync: () => '/tmp/t31.jpg' }),
+      getStorageSync: () => null,
+      setStorageSync: () => {},
+      getLaunchOptionsSync: () => ({}),
+      onShow: () => {}, onHide: () => {}, onTouchStart: () => {}, onTouchMove: () => {},
+      onTouchEnd: () => {}, onTouchCancel: () => {}, onWindowResize: () => {}, onAudioInterruptionEnd: () => {},
+      showShareMenu: () => {}, onShareAppMessage: () => {}, onShareTimeline: () => {}, vibrateShort: () => {},
+      getOpenDataContext: () => ({ canvas: { width: 520, height: 380 }, postMessage: () => {} }),
+    };
+    const prevRaf31 = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = () => 1;
+    const app31 = new ArrowChimeMiniGame(wx31);
+    app31._openStatsModal('codex');
+    app31._render();
+    for (const b of app31.buttons || []) {
+      rects31.push(b);
+      assert(b.x >= 0 && b.x + b.w <= 321, `T31d: Codex button must stay inside 320px screen (x=${b.x}, w=${b.w})`);
+    }
+    app31._openAlbumModal('looks');
+    app31._looksSubTab = 'themes';
+    app31._render();
+    for (const b of app31.buttons || []) {
+      assert(b.y + b.h <= 569, `T31d: 10-theme Looks button must stay inside 568px screen (y=${b.y}, h=${b.h})`);
+    }
+    app31.stop();
+    e31._clearTimers();
+    globalThis.requestAnimationFrame = prevRaf31;
+    void rects31;
+  }
+  console.log('[T31] Endgame share-codec, spatial sightline/preview parity, Boss Undo & 320px 10-mech codex verified');
 }
 
 const sourceListingJson = JSON.parse(

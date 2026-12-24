@@ -454,7 +454,7 @@ export function renderHomeScreen(app, ctx, W, H, snap) {
     {
       id: 'stats',
       label: '🎯 悬赏与手账',
-      sub: totalRedDot > 0 ? `有 ${totalRedDot} 项奖励待领取！` : '今日悬赏 · 月历 · 18成就',
+      sub: totalRedDot > 0 ? `有 ${totalRedDot} 项奖励待领取！` : '悬赏 · 月历 · 28成就',
       bg: 'rgba(255,255,255,0.17)',
       border: totalRedDot > 0 ? 'rgba(251, 191, 36, 0.72)' : 'rgba(255,255,255,0.22)',
       liveCal: false,
@@ -528,7 +528,7 @@ export function renderHomeScreen(app, ctx, W, H, snap) {
     { id: 'rush', icon: '⚡', lbl: '冲刺' },
     { id: 'weekly', icon: '', liveWeek: true, lbl: snap.weeklyCompletedThisWeek ? '周✓' : '周试' },
   ];
-  const mpGap = 4;
+  const mpGap = W <= 340 ? 3 : 4;
   const mpW = (contentW - mpGap * (modePills.length - 1)) / modePills.length;
   modePills.forEach((mp, idx) => {
     const mx = padX + idx * (mpW + mpGap);
@@ -545,17 +545,17 @@ export function renderHomeScreen(app, ctx, W, H, snap) {
     ctx.stroke();
 
     ctx.fillStyle = unlocked ? '#FFFFFF' : 'rgba(255,255,255,0.62)';
-    ctx.font = 'bold 10px sans-serif';
+    ctx.font = W <= 340 ? 'bold 9px sans-serif' : 'bold 10px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    if (mp.liveWeek && unlocked && typeof app.gfx.drawLiveWeekBadge === 'function') {
+    if (mp.liveWeek && unlocked && mpW >= 42 && typeof app.gfx.drawLiveWeekBadge === 'function') {
       const badgeSize = Math.min(14, lay.modeStripH - 13);
       app.gfx.drawLiveWeekBadge(ctx, mx + 11, my + lay.modeStripH * 0.5, badgeSize, weekNumLabel);
       ctx.fillText(fitCanvasText(ctx, mp.lbl, mpW - 19), mx + mpW * 0.5 + 6, my + lay.modeStripH * 0.5);
     } else {
-      const txt = unlocked ? `${mp.icon}${mp.lbl}` : `🔒${mp.lbl}`;
+      const txt = unlocked ? `${mp.liveWeek ? '🏅' : mp.icon}${mp.lbl}` : `🔒${mp.lbl}`;
       if (isNextUnlock) ctx.fillStyle = '#FDE047';
-      ctx.fillText(fitCanvasText(ctx, txt, mpW - 4), mx + mpW * 0.5, my + lay.modeStripH * 0.5);
+      ctx.fillText(fitCanvasText(ctx, txt, mpW - 3), mx + mpW * 0.5, my + lay.modeStripH * 0.5);
     }
 
     app._addBtn(mx, my, mpW, lay.modeStripH, () => {

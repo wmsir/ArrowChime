@@ -1789,6 +1789,33 @@ export class ArrowChimeEngine {
       };
     }
 
+    const freePavItem = this.getPavilionState().items.find((it) => it.freeClaimable);
+    if (freePavItem) {
+      return {
+        kind: 'pavilion',
+        icon: '🏯',
+        label: `雅阁可免费领荣誉摆件：${freePavItem.icon}${freePavItem.name}`,
+        current: 1,
+        target: 1,
+        ratio: 1,
+      };
+    }
+
+    const activePet = this.getCompanionState().active;
+    if (activePet && activePet.stage && !activePet.stage.isMax) {
+      const remXp = Math.max(0, activePet.stage.nextXp - activePet.stage.xp);
+      if (remXp > 0 && remXp <= 30) {
+        return {
+          kind: 'companion',
+          icon: activePet.icon,
+          label: `${activePet.name}再攒 ${remXp} 灵气晋阶 Lv.${activePet.stage.level + 1}`,
+          current: activePet.stage.xp,
+          target: activePet.stage.nextXp,
+          ratio: Math.max(0.1, Math.min(0.99, activePet.stage.progress)),
+        };
+      }
+    }
+
     const nextUnlock = this.getUnlockState().nextUnlock;
     if (nextUnlock && nextUnlock.stepsLeft <= 6) {
       const jc = this.getJourneyCleared();
@@ -5018,6 +5045,7 @@ export class ArrowChimeEngine {
       goodCount: s.goodCount || 0,
       nextPitchOrder: s.nextPitchOrder || 1,
       pitchBonusEarned: s.pitchBonusEarned || 0,
+      bossCounter: s.bossState ? s.bossState.counter : null,
       noteCursor: this.melody.noteCursor,
       recordedNotesLen: this.melody.recordedNotes.length,
       statsSnap: {
@@ -5087,14 +5115,17 @@ export class ArrowChimeEngine {
       this.save.stats.previewUsed = 1;
       this.persistSave();
     }
-    const why =
-      res.reason === 'ice'
-        ? `❄ 冰封中：再放飞 ${res.iceCount} 支其它箭即可解冻`
-        : res.reason === 'locked'
-          ? '🔒 上锁中：先放飞对应的钥匙箭'
-          : res.reason === 'gate_closed'
-            ? `🚧 节拍闸门关闭：须在${res.gatePhase === 'odd' ? '单数' : '双数'}步通行`
-            : res.reason === 'twin_blocked'
+    const why = arrow.mistCovered
+      ? '🌫 迷雾暗箭：放飞周边 2 格内任意箭即可吹散云雾'
+      : res.reason === 'pierce'
+        ? '🌀 穿云破障：可穿透前方 1 支阻挡直飞并融冰 -2!'
+        : res.reason === 'ice'
+          ? `❄ 冰封中：再放飞 ${res.iceCount} 支其它箭即可解冻`
+          : res.reason === 'locked'
+            ? '🔒 上锁中：先放飞对应的钥匙箭'
+            : res.reason === 'gate_closed'
+              ? `🚧 节拍闸门关闭：须在${res.gatePhase === 'odd' ? '单数' : '双数'}步通行`
+              : res.reason === 'twin_blocked'
             ? '👯 双子箭的另一支前方被挡住了'
             : '';
     if (why) this._ignoredInputFeedback(why, `preview_${res.reason}`);
@@ -5344,6 +5375,7 @@ export class ArrowChimeEngine {
 
     this._pushUndoSnapshot();
     arrow.cells = arrow.cells.slice().reverse();
+    arrow.mistCovered = false;
     arrow._simplifiedGrid = null;
     arrow._badgeAnchor = null;
     this.state.boardRevision = (this.state.boardRevision || 0) + 1;
@@ -6008,6 +6040,9 @@ export class ArrowChimeEngine {
     s.goodCount = snap.goodCount || 0;
     s.nextPitchOrder = snap.nextPitchOrder || 1;
     s.pitchBonusEarned = snap.pitchBonusEarned || 0;
+    if (s.bossState && typeof snap.bossCounter === 'number') {
+      s.bossState.counter = snap.bossCounter;
+    }
     if (typeof snap.noteCursor === 'number') {
       this.melody.noteCursor = snap.noteCursor;
     }

@@ -701,7 +701,15 @@ export class BoardRenderer {
 
     // 1. 智能分色射线预览 & 提示引导线
     if (state.showSightlines) {
-      this._drawAllSightlines(ctx, activeArrows, state.width, state.height, theme, state.boardRevision || 0);
+      this._drawAllSightlines(
+        ctx,
+        activeArrows,
+        state.width,
+        state.height,
+        theme,
+        state.boardRevision || 0,
+        state.moves || 0
+      );
     }
     if (state.hintArrowId != null) {
       let hintArrow = null;
@@ -1081,11 +1089,12 @@ export class BoardRenderer {
     ctx.restore();
   }
 
-  _drawAllSightlines(ctx, arrows, width, height, theme, boardRevision = 0) {
+  _drawAllSightlines(ctx, arrows, width, height, theme, boardRevision = 0, moveStep = 0) {
     let idleCount = 0;
     let bounceCount = 0;
     let iceSum = 0;
     let unlockSum = 0;
+    let mistCount = 0;
     let idHash = 0;
     for (let i = 0; i < arrows.length; i++) {
       const a = arrows[i];
@@ -1094,11 +1103,12 @@ export class BoardRenderer {
         else bounceCount++;
         iceSum += a.iceCount || 0;
         if (a.keyUnlocked) unlockSum++;
+        if (a.mistCovered) mistCount++;
         idHash = ((idHash * 31) + (a.id + 1)) | 0;
       }
     }
 
-    const cacheKey = `${boardRevision}:${width}x${height}:${idleCount}:${bounceCount}:${iceSum}:${unlockSum}:${idHash}`;
+    const cacheKey = `${boardRevision}:${width}x${height}:${idleCount}:${bounceCount}:${iceSum}:${unlockSum}:${mistCount}:${moveStep & 1}:${idHash}`;
     if (this._sightlineCache.key !== cacheKey) {
       const activeIdle = arrows.filter((a) => a.state === 'idle' || a.state === 'bouncing');
       const occ = buildOccupancyGrid(activeIdle, width, height);
@@ -1106,14 +1116,15 @@ export class BoardRenderer {
       const items = [];
 
       for (const a of activeIdle) {
-        if (a.state !== 'idle') continue;
+        if (a.state !== 'idle' || a.mistCovered) continue;
         const [hx, hy] = getHead(a);
         const [dx, dy] = getDirection(a);
-        const check = checkArrowEscape(a, activeMap, occ, width, height);
+        const check = checkArrowEscape(a, activeMap, occ, width, height, moveStep);
         if (check.ok) {
           const ray = getRayCells(a, width, height);
           items.push({
             ok: true,
+            pierce: check.reason === 'pierce',
             sxG: hx + dx * 0.4,
             syG: hy + dy * 0.4,
             exG: hx + dx * (ray.length + 0.9),
@@ -1129,6 +1140,14 @@ export class BoardRenderer {
               syG: hy + dy * 0.4,
               exG: hx + dx * stopDist,
               eyG: hy + dy * stopDist,
+            });
+          } else if (check.reason === 'gate_closed') {
+            items.push({
+              ok: false,
+              sxG: hx + dx * 0.4,
+              syG: hy + dy * 0.4,
+              exG: hx + dx * 0.95,
+              eyG: hy + dy * 0.95,
             });
           }
         }
@@ -1237,20 +1256,39 @@ export class BoardRenderer {
       return [ex, ey];
     };
     if (!overlay) {
+      if (arrow.mistCovered) return;
       if (preview.reason === 'blocked' || preview.reason === 'ok') {
         drawRay(arrow, preview.reason === 'blocked' ? preview.hitCell : null, preview.ok ? okColor : badColor);
-      }
-      if (preview.reason === 'twin_blocked' && preview.twinId != null) {
+      } else if (preview.reason === 'pierce') {
+        drawRay(arrow, null, '#F59E0B');
+      } else if (preview.reason === 'twin_blocked' && preview.twinId != null) {
         const twin = activeArrows.find((a) => a.id === preview.twinId);
         drawRay(arrow, null, okColor);
         if (twin) drawRay(twin, preview.hitCell, badColor);
       }
       return;
     }
-    // 覆盖层：挡路点脉冲红圈 + 被选箭头描边
+    // 覆盖层：挡路点脉冲红圈 / 穿云金环 / 闸门红圈 / 迷雾提示圈
     const r = this.cellSize * (0.42 + Math.sin(nowSec * 7) * 0.05);
     ctx.save();
-    if (preview.hitCell) {
+    if (arrow.mistCovered) {
+      const mid = arrow.cells[Math.floor(arrow.cells.length / 2)];
+      const [cx, cy] = this.gridToScreen(mid[0], mid[1]);
+      ctx.strokeStyle = '#64748B';
+      ctx.lineWidth = Math.max(2, this.cellSize * 0.09);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (preview.reason === 'pierce' && preview.hitCell) {
+      const [cx, cy] = this.gridToScreen(preview.hitCell[0], preview.hitCell[1]);
+      ctx.strokeStyle = '#F59E0B';
+      ctx.lineWidth = Math.max(2.2, this.cellSize * 0.11);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.18)';
+      ctx.fill();
+    } else if (preview.hitCell) {
       const [cx, cy] = this.gridToScreen(preview.hitCell[0], preview.hitCell[1]);
       ctx.strokeStyle = badColor;
       ctx.lineWidth = Math.max(2, this.cellSize * 0.1);
@@ -1263,6 +1301,14 @@ export class BoardRenderer {
       const [hx, hy] = getHead(arrow);
       const [cx, cy] = this.gridToScreen(hx, hy);
       ctx.strokeStyle = okColor;
+      ctx.lineWidth = Math.max(2, this.cellSize * 0.1);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (preview.reason === 'gate_closed') {
+      const [hx, hy] = getHead(arrow);
+      const [cx, cy] = this.gridToScreen(hx, hy);
+      ctx.strokeStyle = '#F43F5E';
       ctx.lineWidth = Math.max(2, this.cellSize * 0.1);
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);

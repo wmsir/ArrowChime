@@ -1189,8 +1189,8 @@ export class ArrowChimeMiniGame {
         });
         return;
       }
-      if (parsed.mode === 'daily') {
-        this._enterPlayMode('daily', parsed.dateKey, {
+      if (parsed.mode === 'daily' || parsed.mode === 'endgame') {
+        this._enterPlayMode(parsed.mode, parsed.dateKey, {
           isShareChallenge: Boolean(parsed.isChallenge),
           challengeMeta: parsed.challengeMeta,
         });
@@ -1995,7 +1995,9 @@ export class ArrowChimeMiniGame {
       date:
         mode === 'daily'
           ? (spec.id && spec.id.startsWith('daily-') ? spec.id.slice(6) : getTodayKey())
-          : undefined,
+          : mode === 'endgame'
+            ? (spec.id && spec.id.startsWith('endgame-') ? spec.id.slice(8) : getTodayKey())
+            : undefined,
       week:
         mode === 'weekly'
           ? (spec.id && spec.id.startsWith('weekly-') ? spec.id.slice(7) : getWeekKey())

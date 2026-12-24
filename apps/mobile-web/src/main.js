@@ -352,8 +352,8 @@ class MobileApp {
       });
       return;
     }
-    if (mode === 'daily') {
-      this.engine.startLevel('daily', parsed.dateKey || getTodayKey(), {
+    if (mode === 'daily' || mode === 'endgame') {
+      this.engine.startLevel(mode, parsed.dateKey || getTodayKey(), {
         isShareChallenge: Boolean(parsed.isChallenge),
         challengeMeta: parsed.challengeMeta,
       });
@@ -884,11 +884,15 @@ class MobileApp {
     } else if (towerInfo.bestFloor > 0) {
       this.dom.homeTowerMeta.textContent = `本周最高 F${towerInfo.bestFloor} · 余 ${getNextWeeklyCountdownText()}`;
     } else {
-      this.dom.homeTowerMeta.textContent = `周同塔爬层 · 6 祝福流派`;
+      this.dom.homeTowerMeta.textContent = `周同塔爬层 · 6祝福+4觉醒`;
     }
 
     const unlockedSongCnt = SONGS.filter((s) => this.engine.isSongUnlocked(s.id)).length;
-    this.dom.homeAlbumMeta.textContent = `已收藏 ${unlockedSongCnt}/${SONGS.length} 首名曲`;
+    const activePet = snap.companion?.active;
+    const pavSum = snap.pavilion?.summary;
+    this.dom.homeAlbumMeta.textContent = activePet && pavSum
+      ? `${unlockedSongCnt}/${SONGS.length}曲 · ${activePet.icon}Lv.${activePet.stage?.level || 1} · 雅阁${pavSum.ownedCount}/${pavSum.totalCount}`
+      : `已收藏 ${unlockedSongCnt}/${SONGS.length} 首名曲`;
 
     const claimableGoals = this.engine.getNewcomerGoalStatuses().filter((g) => g.done && !g.claimed).length;
     const totalClaimable = (snap.dailyQuestClaimable || 0) + claimableGoals;
@@ -906,7 +910,7 @@ class MobileApp {
       const btn = document.createElement('button');
       btn.type = 'button';
       if (m.fullRow) btn.style.gridColumn = '1 / -1';
-      const isFreshNew = unlocked && (m.id === 'echo' || m.id === 'relay') && !this.engine._hasModeProgress(m.id);
+      const isFreshNew = unlocked && (m.id === 'echo' || m.id === 'relay' || m.id === 'endgame') && !this.engine._hasModeProgress(m.id);
       const isNextUnlock = !unlocked && m.id === nextUnlockId;
       btn.className =
         'home-mode-btn' +
@@ -919,6 +923,7 @@ class MobileApp {
         const st = snap.season || this.engine.getSeasonState();
         hint = `${st.meta.code} · ${st.rank.badge}${st.rank.shortLabel} · 余${st.daysLeft}天`;
       }
+      if (unlocked && m.id === 'endgame') hint = snap.endgameCompletedToday ? '✓ 今日已破' : '1心限步 · 脑力残局';
       if (unlocked && m.id === 'zen') hint = '无扣心自动续盘 · 调性轻音';
       if (unlocked && m.id === 'custom') hint = '22剪影 · 打包送歌';
       if (unlocked && m.id === 'echo') hint = '听旋律·记顺序';
@@ -2032,7 +2037,10 @@ class MobileApp {
       this.dom.victoryUnlockPitch.textContent = unlockCard.pitch;
     }
 
-    this.dom.victoryStarReason.textContent = data.starHint || '❤️ 满血通关可得 ★★★';
+    this.dom.victoryStarReason.textContent =
+      data.mode === 'endgame'
+        ? `🎯 一箭定音！超越约 ${100 - (data.spec?.globalPassRate || 22)}% 挑战者（全网一次破局率 ${data.spec?.globalPassRate || 22}%）`
+        : data.starHint || '❤️ 满血通关可得 ★★★';
     this.dom.statMoves.textContent = String(data.moves);
     this.dom.statPar.textContent = String(data.parMoves);
     this.dom.statTime.textContent = `${data.elapsedSec.toFixed(1)}秒`;
@@ -2059,7 +2067,13 @@ class MobileApp {
     this.dom.btnPlayRecital.classList.toggle('hidden', !hasRecital);
     this.dom.btnPlayRecital.innerHTML = '🎧<span>回放</span>';
 
-    const canKeep = !data.isAllCleared && !data.isBonusClearSummary && data.remaining > 0 && data.mode !== 'tower';
+    const canKeep =
+      !data.isAllCleared &&
+      !data.isBonusClearSummary &&
+      data.remaining > 0 &&
+      data.mode !== 'tower' &&
+      data.mode !== 'endgame' &&
+      data.mode !== 'season';
     this.dom.btnKeepClearing.classList.toggle('hidden', !canKeep);
 
     this.dom.victoryShareLabel.textContent = data.isMusicalGift ? '回赠一首歌' : data.pkWon ? '回敬战书' : data.isHelpSolved ? '晒破局' : '战绩图';
@@ -2465,7 +2479,14 @@ class MobileApp {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'theme-card' + (tid === curTheme ? ' active' : '');
-      const lockText = ms ? `🔒 ${cost}🎵/${ms}关` : `🔒 ${cost}🎵`;
+      const lockText =
+        tid === 'celadon'
+          ? `🔒 雅律/雅阁80或${cost}🎵`
+          : tid === 'crimson_gold'
+            ? `🔒 王者/雅阁160或${cost}🎵`
+            : ms
+              ? `🔒 ${cost}🎵/${ms}关`
+              : `🔒 ${cost}🎵`;
       btn.innerHTML = `
         <span class="theme-swatch" style="background:${t.bg};">
           <span class="theme-swatch-dot" style="background:${t.blue};"></span>
@@ -3071,7 +3092,11 @@ class MobileApp {
         ? spec?.id?.startsWith('daily-')
           ? spec.id.slice(6)
           : getTodayKey()
-        : undefined;
+        : mode === 'endgame'
+          ? spec?.id?.startsWith('endgame-')
+            ? spec.id.slice(8)
+            : getTodayKey()
+          : undefined;
     const weekKey =
       mode === 'weekly' || mode === 'tower'
         ? spec?.weekKey || (spec?.id?.startsWith('weekly-') ? spec.id.slice(7) : getWeekKey())
@@ -3877,6 +3902,12 @@ class MobileApp {
       } else if (kind === 'song_unlock') {
         this.hideAllModals();
         this.openMusicModal('songs');
+      } else if (kind === 'pavilion') {
+        this.hideAllModals();
+        this.openMusicModal('pavilion');
+      } else if (kind === 'companion') {
+        this.hideAllModals();
+        this.openMusicModal('companion');
       } else if (kind === 'cosmetic') {
         this.hideAllModals();
         this.openSettingsModal();

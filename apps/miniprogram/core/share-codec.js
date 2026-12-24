@@ -283,7 +283,7 @@ export function encodeShareQuery(opts = {}) {
       ['rpc', String(rpc)],
       ['rst', rst]
     );
-  } else if (mode === 'daily') {
+  } else if (mode === 'daily' || mode === 'endgame') {
     const dateKey = isValidDateKey(opts.date) ? opts.date : getTodayKey();
     pairs.push(['date', dateKey]);
   } else if (mode === 'weekly') {
@@ -339,6 +339,7 @@ export function parseShareQuery(input, options = {}) {
 
   const hasTarget =
     rawMode === 'daily' ||
+    rawMode === 'endgame' ||
     rawMode === 'weekly' ||
     rawMode === 'custom' ||
     rawMode === 'relay' ||
@@ -391,7 +392,7 @@ export function parseShareQuery(input, options = {}) {
       status: raw.rst === 'd' ? 'done' : raw.rst === 'f' ? 'failed' : 'active',
     };
     levelNum = seed;
-  } else if (rawMode === 'daily') {
+  } else if (rawMode === 'daily' || rawMode === 'endgame') {
     dateKey = isValidDateKey(raw.date) ? raw.date : todayKey;
     isPastPeriod = dateKey !== todayKey;
   } else if (rawMode === 'weekly') {
@@ -497,6 +498,9 @@ export function formatShareLevelLabel(data = {}) {
   if (mode === 'daily') {
     return stripVariationSelectors(spec.name || `每日挑战 · ${data.date || getTodayKey()}`);
   }
+  if (mode === 'endgame') {
+    return stripVariationSelectors(spec.name || `每日极限残局 · ${data.date || getTodayKey()}`);
+  }
   if (mode === 'weekly') {
     return stripVariationSelectors(spec.name || `每周试炼 · ${data.week || getWeekKey()}`);
   }
@@ -558,6 +562,12 @@ export function formatShareTitle(data = {}) {
     );
   }
 
+  if (mode === 'endgame' && data.victoryData) {
+    const rate = data.spec?.globalPassRate || 22;
+    return stripVariationSelectors(
+      `🎯 我在《箭弦清音》仅用 ${data.victoryData.moves} 步一箭破掉今日极限残局（全网一次破局率仅${rate}%），敢接招吗？`
+    );
+  }
   if (mode === 'tower' && (data.towerFloor || data.victoryData)) {
     const fl = data.towerFloor || data.spec?.floor || 1;
     const build = data.towerBuild ? `【${data.towerBuild}】` : '';
