@@ -3456,6 +3456,61 @@ for (const [W, H, mb, sb] of [
     void rects31;
   }
   console.log('[T31] Endgame share-codec, spatial sightline/preview parity, Boss Undo & 320px 10-mech codex verified');
+
+  // === [T32] 广告生命周期安全联动：Banner 仅在无弹窗/非 L1 忠告局内展示 + 激励视频期间自动隐藏并在结束恢复 ===
+  {
+    const { MiniGameAdManager } = await import('../apps/minigame/utils/mg-ad.js');
+    let bannerShows = 0;
+    let bannerHides = 0;
+    let bannerDestroyed = false;
+    let rewardCloseCb = null;
+    const mockAdApi = {
+      createBannerAd: () => ({
+        style: { left: 0, top: 0, width: 320 },
+        onResize: () => {},
+        onError: () => {},
+        show: () => {
+          bannerShows++;
+          return Promise.resolve();
+        },
+        hide: () => {
+          bannerHides++;
+        },
+        destroy: () => {
+          bannerDestroyed = true;
+        },
+      }),
+      createRewardedVideoAd: () => ({
+        onError: () => {},
+        onClose: (cb) => {
+          rewardCloseCb = cb;
+        },
+        load: () => Promise.resolve(),
+        show: () => Promise.resolve(),
+      }),
+    };
+    const adMgr32 = new MiniGameAdManager(
+      { enabled: true, rewardedUnitId: 'adunit-test-rv', bannerUnitId: 'adunit-test-bn' },
+      { api: mockAdApi, storage: { load: () => null, save: () => {} } }
+    );
+    adMgr32.init(375, 667, 0);
+    assert(bannerShows === 0, 'T32: Banner must NOT auto-show on init before entering play screen');
+    adMgr32.setBannerVisible(false);
+    assert(bannerShows === 0, 'T32: Banner stays hidden on Home / L1 Health Notice / Modals');
+    adMgr32.setBannerVisible(true);
+    assert(bannerShows === 1, 'T32: Banner must show when entering normal play without modal');
+    // 播放激励视频时自动隐藏 Banner，结束后自动恢复
+    const rvPromise = adMgr32.showRewardedVideo('refill_tickets');
+    assert(bannerHides === 1, 'T32: Banner must auto-hide while rewarded video is playing');
+    rewardCloseCb({ isEnded: true });
+    const rvRes = await rvPromise;
+    assert(rvRes.rewarded === true && bannerShows === 2, 'T32: Banner must restore after rewarded video closes when still in play');
+    adMgr32.setBannerVisible(false);
+    assert(bannerHides === 2, 'T32: Banner must hide when opening a modal or returning Home');
+    adMgr32.destroy();
+    assert(bannerDestroyed === true, 'T32: destroy() must dispose native bannerAd cleanly');
+  }
+  console.log('[T32] Banner scene-aware auto-show/hide lifecycle & rewarded video coordination verified');
 }
 
 const sourceListingJson = JSON.parse(

@@ -3791,10 +3791,23 @@ class MobileApp {
       if (e.key === 'Enter') handleJump();
     });
 
-    // 工具栏
+    // 工具栏（已挂载外部激励广告桥时优先看视频免费补给，未接广告时走音符币兑换）
     this.dom.btnHint.addEventListener('click', async () => {
       const res = this.engine.triggerHint();
       if (res && res.needRefill) {
+        const bridge = getExternalAdBridge();
+        if (bridge && bridge.hasRewardedAd()) {
+          const adRes = await bridge.showRewardedVideo('refill_hints');
+          if (adRes && adRes.rewarded) {
+            this.engine.grantExtraHints(3, { source: adRes.fallback ? 'fallback' : 'ad' });
+            this.engine.triggerHint();
+            return;
+          }
+          if (adRes && adRes.reason !== 'busy') {
+            this.showToast('完整观看视频即可免费补充 +3 次提示');
+          }
+          return;
+        }
         const ok = await this.openConfirmDialog({
           title: '兑换智能提示',
           message: `今日免费提示已用完，是否花费 ${HINT_PACK_COST} 🎵 音符币兑换 +3 次智能提示？`,
@@ -3808,6 +3821,23 @@ class MobileApp {
     this.dom.btnSightlines.addEventListener('click', () => this.engine.toggleSightlines());
     this.dom.btnReverse.addEventListener('click', async () => {
       if (this.engine.state.reverseCharges <= 0 && this.engine.state.toolMode !== 'reverse') {
+        if (this.engine.mode === 'season' || this.engine.mode === 'endgame') {
+          this.engine.toggleReverseMode();
+          return;
+        }
+        const bridge = getExternalAdBridge();
+        if (bridge && bridge.hasRewardedAd()) {
+          const adRes = await bridge.showRewardedVideo('refill_reverse');
+          if (adRes && adRes.rewarded) {
+            this.engine.grantExtraReverse(1, { source: adRes.fallback ? 'fallback' : 'ad' });
+            this.engine.toggleReverseMode();
+            return;
+          }
+          if (adRes && adRes.reason !== 'busy') {
+            this.showToast('完整观看视频即可免费补充 +1 次反转');
+          }
+          return;
+        }
         const ok = await this.openConfirmDialog({
           title: '补充安全反转',
           message: `本关安全反转已用完，是否花费 ${REVERSE_PACK_COST} 🎵 音符币补充 +1 次安全反转？`,
@@ -3822,6 +3852,23 @@ class MobileApp {
     });
     this.dom.btnUndo.addEventListener('click', async () => {
       if (this.engine.state.undoCharges <= 0 && this.engine.state.undoStack.length > 0) {
+        if (this.engine.mode === 'season') {
+          this.engine.undo();
+          return;
+        }
+        const bridge = getExternalAdBridge();
+        if (bridge && bridge.hasRewardedAd()) {
+          const adRes = await bridge.showRewardedVideo('refill_undo');
+          if (adRes && adRes.rewarded) {
+            this.engine.grantExtraUndo(1, { source: adRes.fallback ? 'fallback' : 'ad' });
+            this.engine.undo();
+            return;
+          }
+          if (adRes && adRes.reason !== 'busy') {
+            this.showToast('完整观看视频即可免费补充 +1 次撤回');
+          }
+          return;
+        }
         const ok = await this.openConfirmDialog({
           title: '补充战术撤回',
           message: `本关战术撤回已用完，是否花费 ${UNDO_PACK_COST} 🎵 音符币补充 +1 次撤回？`,

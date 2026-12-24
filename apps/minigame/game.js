@@ -480,6 +480,7 @@ export class ArrowChimeMiniGame {
         this.audio.stopRecital();
         this.audio.stopAmbient();
         this.social.stopRecording();
+        this.adManager?.setBannerVisible(false);
       });
     }
     if (typeof api.onWindowResize === 'function') {
@@ -753,6 +754,7 @@ export class ArrowChimeMiniGame {
     this.audio?.stopAmbient();
     this.engine?._clearTimers();
     this.social?.destroy();
+    this.adManager?.destroy();
   }
 
   _markDirty() {
@@ -2649,6 +2651,13 @@ export class ArrowChimeMiniGame {
     // 原生游戏圈悬浮按钮仅在首页且无任何弹窗时显示，非首页（含新号 L1 冷启动）强制隐藏！
     if (this.social) {
       this.social.setGameClubVisible(this.screen === 'home' && !this.modal);
+    }
+
+    // 底部 Banner 广告仅在正常局内、无弹窗、非后台且非 L1 健康忠告期间展示，严防遮挡首页忠告或弹窗按钮！
+    if (this.adManager) {
+      this.adManager.setBannerVisible(
+        this.screen === 'play' && !this.modal && !this._hidden && !snap.showL1HealthNotice
+      );
     }
 
     // Toast 气泡（若局内顶部存在 Ghost PK 胶囊则自动下移 30px，绝不互挡！）

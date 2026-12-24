@@ -60,6 +60,8 @@ export class MiniGameAdManager {
     this.interstitialAd = null;
     this._rewardResolver = null;
     this._showingRewarded = false;
+    this._bannerDesired = false;
+    this._bannerVisible = false;
     this._activeScene = '';
     this._lastInterstitialTs = 0;
     this._clearsSinceInterstitial = 0;
@@ -134,6 +136,7 @@ export class MiniGameAdManager {
           const scene = this._activeScene || 'unknown';
           this._activeScene = '';
           this._showingRewarded = false;
+          this._applyBannerVisibility();
           this._emit(completed ? 'ad_complete' : 'ad_cancel', { type: 'rewarded', scene });
           if (this._rewardResolver) {
             const resolve = this._rewardResolver;
@@ -163,7 +166,9 @@ export class MiniGameAdManager {
           }
         });
         this.bannerAd.onError?.(() => {});
-        this.bannerAd.show?.().catch(() => {});
+        // 严禁 init() 时盲目 show() 遮挡首页 32 字健康忠告或弹窗：统一由 setBannerVisible() 按场景显隐！
+        this._bannerVisible = false;
+        this._applyBannerVisibility();
       } catch {
         this.bannerAd = null;
       }
@@ -176,6 +181,42 @@ export class MiniGameAdManager {
       } catch {
         this.interstitialAd = null;
       }
+    }
+  }
+
+  _applyBannerVisibility() {
+    if (!this.bannerAd) return;
+    const shouldShow = Boolean(this._bannerDesired && !this._showingRewarded);
+    if (shouldShow === this._bannerVisible) return;
+    this._bannerVisible = shouldShow;
+    try {
+      if (shouldShow) {
+        Promise.resolve(this.bannerAd.show?.()).catch(() => {
+          this._bannerVisible = false;
+        });
+      } else {
+        this.bannerAd.hide?.();
+      }
+    } catch {
+      this._bannerVisible = false;
+    }
+  }
+
+  /** 场景级 Banner 显隐控制：仅在正常局内且无弹窗/无 L1 健康忠告时展示，首页与任意弹窗强制隐藏 */
+  setBannerVisible(visible) {
+    this._bannerDesired = Boolean(visible);
+    this._applyBannerVisibility();
+  }
+
+  destroy() {
+    this._bannerDesired = false;
+    this._bannerVisible = false;
+    if (this.bannerAd) {
+      try {
+        this.bannerAd.hide?.();
+        this.bannerAd.destroy?.();
+      } catch {}
+      this.bannerAd = null;
     }
   }
 
@@ -201,6 +242,7 @@ export class MiniGameAdManager {
     }
     this._showingRewarded = true;
     this._activeScene = scene;
+    this._applyBannerVisibility();
     this._emit('ad_show', { type: 'rewarded', scene });
     return new Promise((resolve) => {
       this._rewardResolver = resolve;
@@ -208,6 +250,7 @@ export class MiniGameAdManager {
         this._rewardResolver = null;
         this._showingRewarded = false;
         this._activeScene = '';
+        this._applyBannerVisibility();
         this._emit('ad_fail', {
           type: 'rewarded',
           scene,
